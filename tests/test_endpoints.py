@@ -98,6 +98,25 @@ class TestPublicEndpoints:
         for claim in ("Instant Engagement", "Viral Score", "Instant Results", "watch-time"):
             assert claim not in response.text
 
+    def test_methodology_page_is_public_and_explains_estimates(self, client):
+        from utils.revenue_model import DEFAULT_PARAMETERS
+
+        response = client.get("/methodology")
+
+        assert response.status_code == 200
+        assert "<title>Earnings Methodology | ViralVibes</title>" in response.text
+        assert "brandingSettings.channel.country" in response.text
+        assert "not a measure of where viewers live" in response.text
+        assert "scenario" in response.text
+        assert "not a probability" in response.text
+        assert DEFAULT_PARAMETERS.version in response.text
+        assert "support.google.com/youtube/answer/72902" in response.text
+        assert "support.google.com/youtube/answer/12504220" in response.text
+        assert "support.google.com/youtube/answer/9314357" in response.text
+        for internal_detail in ("$1.70", "0.55 (tier 2)", "60% weight", "subscriber_exponent"):
+            assert internal_detail not in response.text
+        assert not re.search(r"<title>[^<]*\$\s?[\d,]+", response.text)
+
     def test_analysis_restored_sections_render_for_signed_in_user(self, monkeypatch):
         from fasthtml.common import to_xml
 
