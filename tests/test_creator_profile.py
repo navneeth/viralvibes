@@ -876,6 +876,60 @@ class TestCreatorProfile:
         assert 'property="og:image"' in r.text
         assert 'content="https://example.com/thumb.jpg"' in r.text
 
+    def test_profile_does_not_link_to_blueprint(self, client, monkeypatch):
+        """Crawler-visible profile links should not lead into Blueprint pages."""
+        self._patch_profile_db(monkeypatch)
+        r = client.get(f"/creator/{FAKE_CREATOR_UUID}")
+        assert r.status_code == 200
+        assert f'href="/creator/{FAKE_CREATOR_UUID}/blueprint' not in r.text
+
+    @pytest.mark.parametrize(
+        "creator, profile_path",
+        [
+            (FAKE_CREATOR, "/creators/@testchannel"),
+            ({**FAKE_CREATOR, "custom_url": ""}, f"/creator/{FAKE_CREATOR_UUID}"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "query, should_noindex",
+        [
+            ("", False),
+            ("?name=Test+Channel", True),
+            ("?from=%2Fcreators%2F%40testchannel", True),
+        ],
+    )
+    def test_blueprint_has_profile_canonical_and_noindexes_variants(
+        self, client, monkeypatch, creator, profile_path, query, should_noindex
+    ):
+        """Blueprint pages canonicalize to profiles; query variants are noindex."""
+        from fasthtml.common import P
+
+        from routes.creators import CreatorBlueprintResult
+
+        monkeypatch.setattr(
+            main,
+            "blueprint_route",
+            lambda *args, **kwargs: CreatorBlueprintResult(P("Blueprint content"), creator),
+        )
+
+        r = client.get(f"/creator/{FAKE_CREATOR_UUID}/blueprint{query}")
+
+        assert r.status_code == 200
+        assert (
+            f'rel="canonical" href="https://www.viralvibes.fyi{profile_path}"' in r.text
+        )
+        assert ('name="robots" content="noindex, follow"' in r.text) is should_noindex
+
+    def test_unknown_parameterized_blueprint_is_noindex(self, client, monkeypatch):
+        from fasthtml.common import P
+
+        monkeypatch.setattr(main, "blueprint_route", lambda *args, **kwargs: P("Creator not found"))
+
+        r = client.get(f"/creator/{FAKE_CREATOR_UUID}/blueprint?name=Missing")
+
+        assert r.status_code == 200
+        assert 'name="robots" content="noindex, follow"' in r.text
+
     def test_unknown_creator_returns_200_not_500(self, client, monkeypatch):
         """Unknown UUIDs must return a friendly component, not raise a server error."""
         self._patch_profile_db(monkeypatch, creator=None)
