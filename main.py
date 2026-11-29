@@ -2616,7 +2616,7 @@ def methodology(req, sess):
         title,
         *page_seo_tags(
             title,
-            "How ViralVibes models monthly YouTube ad-revenue scenarios, country and niche RPM, and confidence labels.",
+            "How ViralVibes estimates monthly YouTube ad-revenue scenarios from public channel data, including the assumptions and limitations.",
             "/methodology",
         ),
         Container(

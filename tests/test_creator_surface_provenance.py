@@ -111,11 +111,13 @@ def test_revenue_card_and_profile_use_same_ad_only_estimate():
     )
 
     creator = _creator(growth_window_days=30)
-    expected = _format_ad_revenue_range(estimate_creator_ad_revenue(creator))
+    estimate = estimate_creator_ad_revenue(creator)
+    expected = _format_ad_revenue_range(estimate)
     card = to_xml(_render_creator_card(creator))
     profile = to_xml(render_creator_profile_page(creator))
 
     assert expected in card
+    assert f"Confidence: {estimate.confidence.replace('_', ' ').capitalize()}" in card
     assert expected in profile
     assert 'href="/methodology"' in card
     assert 'href="/methodology"' in profile
@@ -125,3 +127,20 @@ def test_revenue_card_and_profile_use_same_ad_only_estimate():
     assert "AdSense — long-form" not in profile
     assert "not a confidence interval" in profile
     assert "$" not in creator_profile_page_title(creator)
+
+
+def test_unavailable_profile_revenue_has_no_month_unit():
+    from views.creators import render_creator_profile_page
+
+    creator = _creator(growth_window_days=30)
+    creator.update(
+        current_subscribers=0,
+        current_view_count=None,
+        current_video_count=None,
+        channel_age_days=0,
+    )
+
+    profile = to_xml(render_creator_profile_page(creator))
+
+    assert "Unavailable" in profile
+    assert "Unavailable/mo" not in profile

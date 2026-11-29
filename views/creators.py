@@ -2135,6 +2135,10 @@ def _build_performance_metrics(
                 ),
             ),
             Div(
+                P(
+                    f"Confidence: {revenue_estimate.confidence.replace('_', ' ').capitalize()}",
+                    cls="text-xs text-green-600 dark:text-green-400",
+                ),
                 P("/month scenario range", cls="text-xs text-green-600 dark:text-green-400"),
                 cls="flex flex-col items-center",
             ),
@@ -3975,6 +3979,8 @@ def render_creator_profile_page(
             "Est. Ad Revenue Range",
             (
                 f"{_format_ad_revenue_range(revenue_estimate)}/mo"
+                if revenue_estimate.low_usd is not None and revenue_estimate.high_usd is not None
+                else _format_ad_revenue_range(revenue_estimate)
             ),
             None,
             "text-emerald-600 dark:text-emerald-400",
