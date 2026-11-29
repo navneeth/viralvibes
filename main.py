@@ -128,6 +128,7 @@ from routes.blog import (
 )
 from routes.contact import contact_page_content, post_contact
 from routes.creators import (
+    CreatorBlueprintResult,
     CreatorProfileResult,
     CreatorsLikeResult,
     CreatorsTopResult,
@@ -189,6 +190,7 @@ from validators import YoutubePlaylist, YoutubePlaylistValidator
 from views.creators import (
     creator_profile_head,
     creator_profile_page_title,
+    creator_profile_url,
     creators_like_head,
     creators_like_page_title,
     creators_top_head,
@@ -2191,13 +2193,20 @@ def creator_blueprint(req, sess, creator_id: str):
     """
     auth = sess.get("auth") if sess else None
     channel_name = req.query_params.get("name", "Growth Blueprint")
-    page_content = blueprint_route(req, creator_id, auth=auth)
+    result = blueprint_route(req, creator_id, auth=auth)
+    page_content = result.body if isinstance(result, CreatorBlueprintResult) else result
+    head_tags = []
+    if isinstance(result, CreatorBlueprintResult):
+        head_tags.append(Canonical(creator_profile_url(result.creator)))
+    if req.url.query:
+        head_tags.append(Meta(name="robots", content="noindex, follow"))
     page = Titled(
         f"{channel_name} — Growth Blueprint — ViralVibes",
         Container(
             NavComponent(oauth, req, sess),
             page_content,
         ),
+        *head_tags,
     )
     return _public_cached_response(sess, page, _CC_STD)
 

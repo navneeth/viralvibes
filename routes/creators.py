@@ -145,6 +145,14 @@ class CreatorProfileResult:
     creator: dict
 
 
+@dataclass(frozen=True)
+class CreatorBlueprintResult:
+    """Bundle a rendered Blueprint with the creator row used for SEO tags."""
+
+    body: Any
+    creator: dict
+
+
 # ---------------------------------------------------------------------------
 # Natural-language country extraction
 # ---------------------------------------------------------------------------
@@ -1100,13 +1108,16 @@ def blueprint_route(request, creator_id: str, auth=None):
     bp_qs = request.url.query
     return_url = f"{bp_path}?{bp_qs}" if bp_qs else bp_path
 
-    return render_blueprint_page(
-        creator,
-        signals=signals,
-        actions=actions,
-        back_url=back_url,
-        auth=bool(auth),
-        return_url=return_url,
+    return CreatorBlueprintResult(
+        body=render_blueprint_page(
+            creator,
+            signals=signals,
+            actions=actions,
+            back_url=back_url,
+            auth=bool(auth),
+            return_url=return_url,
+        ),
+        creator=creator,
     )
 
 
