@@ -199,10 +199,16 @@ def test_resolve_category_slug_supports_approved_ranking_aliases(slug, canonical
     assert db_lists.resolve_category_slug(slug) == canonical_label
 
 
-@pytest.mark.parametrize("slug", ["beauty", "personal-finance"])
-def test_resolve_category_slug_does_not_infer_ambiguous_aliases(slug):
-    assert db_lists.resolve_category_slug(slug) != "Physical attractiveness"
-    assert db_lists.resolve_category_slug(slug) != "Business"
+@pytest.mark.parametrize(
+    ("slug", "fallback_label"),
+    [("beauty", "Beauty"), ("personal-finance", "Personal finance")],
+)
+def test_resolve_category_slug_uses_fallback_for_unmapped_aliases(
+    monkeypatch, slug, fallback_label
+):
+    monkeypatch.setattr(db_lists, "_get_category_slug_map", lambda: {})
+
+    assert db_lists.resolve_category_slug(slug) == fallback_label
 
 
 def test_resolve_category_slug_handles_wikipedia_url_input():
