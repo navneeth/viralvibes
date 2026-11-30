@@ -2975,16 +2975,45 @@ def get_favourite_creators_with_stats(user_id: str, limit: int = 50) -> List[Dic
 
         creator_ids = [r["creator_id"] for r in rows]
 
-        creators_resp = (
-            supabase_client.table(CREATOR_TABLE)
-            .select(
-                "id, channel_name, channel_thumbnail_url, current_subscribers, "
-                "subscribers_change_30d, growth_window_days, hidden_subscriber_count, "
-                "sync_status, engagement_score, quality_grade, country_code, primary_category"
-            )
-            .in_("id", creator_ids)
-            .execute()
+        creator_columns = (
+            "id, channel_name, channel_thumbnail_url, current_subscribers, "
+            "subscribers_change_30d, growth_window_days, hidden_subscriber_count, "
+            "sync_status, engagement_score, quality_grade, country_code, "
+            "primary_category, category"
         )
+        try:
+            creators_resp = (
+                supabase_client.table(CREATOR_TABLE)
+                .select(creator_columns)
+                .in_("id", creator_ids)
+                .execute()
+            )
+        except Exception as exc:
+            # Migration 075 adds growth_window_days. During a rolling deploy, keep
+            # saved creators visible and mark their growth unavailable until the
+            # schema is ready. Do not retry unrelated database failures.
+            message = str(exc).lower()
+            missing_growth_window = "growth_window_days" in message and (
+                "does not exist" in message
+                or "schema cache" in message
+                or getattr(exc, "code", None) in {"42703", "PGRST204"}
+            )
+            if not missing_growth_window:
+                raise
+            logger.warning(
+                "[Favourites] growth_window_days is unavailable; returning saved creators "
+                "without normalized growth during schema rollout"
+            )
+            creators_resp = (
+                supabase_client.table(CREATOR_TABLE)
+                .select(
+                    "id, channel_name, channel_thumbnail_url, current_subscribers, "
+                    "subscribers_change_30d, hidden_subscriber_count, sync_status, "
+                    "engagement_score, quality_grade, country_code, primary_category, category"
+                )
+                .in_("id", creator_ids)
+                .execute()
+            )
         return creators_resp.data or []
 
     except Exception as exc:
