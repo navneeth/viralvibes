@@ -13,6 +13,7 @@ from typing import Callable, NamedTuple
 from urllib.parse import unquote, urlparse
 
 from constants import BROWSEABLE_SYNC_STATUSES
+from services.rankings import resolve_ranking_category_slug
 from utils import normalize_category_name, safe_get_value, slugify
 
 logger = logging.getLogger(__name__)
@@ -335,6 +336,10 @@ def resolve_category_slug(slug: str) -> str | None:
     slug_key = topic_category_slug(label or raw)
     if not slug_key:
         return None
+
+    alias_label = resolve_ranking_category_slug(slug_key)
+    if alias_label:
+        return alias_label
 
     fixed = _FIXED_TOPIC_CATEGORY_SLUG_MAP.get(slug_key)
     if fixed:

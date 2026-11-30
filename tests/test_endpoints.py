@@ -265,16 +265,31 @@ class TestListPageTitleCounts:
     def test_category_title_includes_count_when_nonzero(self, client, monkeypatch):
         """Category title must contain count suffix when route returns > 0."""
         monkeypatch.setattr(main, "category_detail_route", lambda req, slug: ("", 1500))
-        r = client.get("/lists/category/gaming")
+        r = client.get("/lists/category/video-game-culture")
         assert r.status_code == 200
         assert "1,500" in r.text
 
     def test_category_title_omits_suffix_when_count_zero(self, client, monkeypatch):
         """Category title must NOT include '(0 channels)' when route returns 0."""
         monkeypatch.setattr(main, "category_detail_route", lambda req, slug: ("", 0))
-        r = client.get("/lists/category/gaming")
+        r = client.get("/lists/category/video-game-culture")
         assert r.status_code == 200
         assert "(0 channels)" not in r.text
+
+    def test_category_alias_redirects_to_canonical_url_preserving_query(self, client, monkeypatch):
+        category_route = MagicMock(return_value=("", 10))
+        monkeypatch.setattr(main, "category_detail_route", category_route)
+
+        response = client.get(
+            "/lists/category/gaming?page=2&sort=subscribers",
+            follow_redirects=False,
+        )
+
+        assert response.status_code == 301
+        assert response.headers["location"] == (
+            "/lists/category/video-game-culture?page=2&sort=subscribers"
+        )
+        category_route.assert_not_called()
 
 
 # ============================================================

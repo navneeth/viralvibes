@@ -1,7 +1,15 @@
+import importlib.util
+import sys
+from pathlib import Path
+from types import ModuleType
+
+from fasthtml.common import to_xml
+
 from services.rankings import (
     country_slug,
     ranking_category_slug,
     ranking_path,
+    ranking_category_search_terms,
     resolve_country_slug,
     resolve_ranking_category_slug,
 )
@@ -22,3 +30,33 @@ def test_ranking_category_aliases_use_search_friendly_terms():
     assert resolve_ranking_category_slug("gaming") == "Video game culture"
     assert resolve_ranking_category_slug("fitness") == "Physical fitness"
     assert ranking_category_slug("Lifestyle (sociology)") == "lifestyle"
+
+
+def test_category_explorer_row_search_attribute_includes_approved_aliases(monkeypatch):
+    creators_view_stub = ModuleType("views.creators")
+    creators_view_stub.get_topic_category_emoji = lambda _: "🎮"
+    monkeypatch.setitem(sys.modules, "views.creators", creators_view_stub)
+
+    view_path = Path(__file__).parents[1] / "views" / "lists.py"
+    spec = importlib.util.spec_from_file_location("_lists_view_for_alias_test", view_path)
+    assert spec is not None and spec.loader is not None
+    lists_view = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lists_view)
+    lists_view.UkIcon = lambda *_args, **_kwargs: lists_view.Span()
+    lists_view.Card = lambda content, **_kwargs: lists_view.Div(content)
+
+    html = to_xml(lists_view.render_categories_explorer_page([("Video game culture", 12)]))
+
+    assert 'data-name="video game culture gaming games video-games video games"' in html
+    assert 'href="/lists/category/video-game-culture"' in html
+    assert ">Video game culture<" in html
+
+
+def test_category_explorer_search_terms_include_approved_aliases():
+    assert ranking_category_search_terms("Video game culture") == (
+        "video game culture",
+        "gaming",
+        "games",
+        "video-games",
+        "video games",
+    )
