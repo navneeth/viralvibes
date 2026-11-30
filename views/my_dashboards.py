@@ -4,13 +4,14 @@ My Dashboards page - user's playlist analysis history.
 
 import json
 import logging
+import math
 
 from fasthtml.common import *
 from monsterui.all import *
 
 from components.tables import Badge
-from utils.dates import format_date_relative, parse_iso_utc
 from utils import format_date_simple, format_number
+from utils.dates import format_date_relative, parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
@@ -419,24 +420,55 @@ def _flag(country_code: str | None) -> str:
         return ""
 
 
-def _growth_cell(delta: int | None) -> Span:
+def _estimated_30_day_subscriber_growth(creator: dict) -> int | None:
+    """Normalize an observed subscriber delta to an estimated 30-day rate."""
+    if creator.get("hidden_subscriber_count") or creator.get("sync_status") == "synced_partial":
+        return None
+
+    try:
+        delta = float(creator["subscribers_change_30d"])
+        window_days = float(creator["growth_window_days"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+    if not math.isfinite(delta) or not math.isfinite(window_days) or window_days < 7:
+        return None
+    return round(delta * 30 / window_days)
+
+
+def _growth_cell(delta: int | None, window_days: float | None) -> Span:
     if delta is None:
-        return Span("─  n/a", cls="text-gray-400 text-sm tabular-nums")
+        return Span(
+            "─  n/a",
+            title="A reliable subscriber-growth estimate is not available yet.",
+            cls="text-gray-400 text-sm tabular-nums",
+        )
+    estimate = f"~ {delta:+,}"
+    observation = f"Estimated 30-day rate from a {window_days:g}-day observation window."
     if delta > 0:
-        return Span(f"▲ +{delta:,}", cls="text-emerald-600 font-semibold text-sm tabular-nums")
+        return Span(
+            f"▲ {estimate}",
+            title=observation,
+            cls="text-emerald-600 font-semibold text-sm tabular-nums",
+        )
     if delta < 0:
-        return Span(f"▼ {delta:,}", cls="text-red-500 font-semibold text-sm tabular-nums")
-    return Span("─  0", cls="text-gray-400 text-sm tabular-nums")
+        return Span(
+            f"▼ {estimate}",
+            title=observation,
+            cls="text-red-500 font-semibold text-sm tabular-nums",
+        )
+    return Span(f"─  {estimate}", title=observation, cls="text-gray-400 text-sm tabular-nums")
 
 
 def _pulse_row(creator: dict) -> Div:
     thumb = creator.get("channel_thumbnail_url") or ""
     name = creator.get("channel_name") or "Unknown"
-    delta = creator.get("subscribers_change_30d")
+    delta = creator.get("_pulse_growth_30d")
+    window_days = creator.get("growth_window_days")
     eng = float(creator.get("engagement_score") or 0)
     code = creator.get("country_code") or ""
     flag = _flag(code)
-    cat = creator.get("category") or ""
+    cat = creator.get("primary_category") or creator.get("category") or ""
 
     avatar = (
         Img(src=thumb, alt=name, cls="w-9 h-9 rounded-full object-cover flex-shrink-0")
@@ -450,7 +482,7 @@ def _pulse_row(creator: dict) -> Div:
     return Div(
         avatar,
         Span(name, cls="flex-1 font-medium text-sm truncate min-w-0"),
-        _growth_cell(delta),
+        _growth_cell(delta, window_days),
         *(
             [Span(f"{eng:.1f}/10", cls="text-xs text-muted-foreground tabular-nums")]
             if eng > 0
@@ -485,7 +517,7 @@ def render_watchlist_pulse(creators: list[dict], plan: str) -> Div:
                     Span("🔒", cls="text-xl mr-3"),
                     Div(
                         P(
-                            "Track subscriber growth for your saved creators.",
+                            "Compare estimated monthly growth across your 50 most recently saved creators.",
                             cls="text-sm text-gray-600",
                         ),
                         P("Available on Pro and Agency plans.", cls="text-xs text-gray-400 mt-0.5"),
@@ -523,11 +555,31 @@ def render_watchlist_pulse(creators: list[dict], plan: str) -> Div:
             cls="mb-10",
         )
 
-    rows = [_pulse_row(c) for c in creators[:8]]
+    ranked_creators = [
+        {
+            **creator,
+            "_pulse_growth_30d": _estimated_30_day_subscriber_growth(creator),
+        }
+        for creator in creators[:50]
+    ]
+    ranked_creators.sort(
+        key=lambda creator: (
+            creator["_pulse_growth_30d"] is not None,
+            creator["_pulse_growth_30d"] or 0,
+        ),
+        reverse=True,
+    )
+    rows = [_pulse_row(c) for c in ranked_creators[:8]]
+    rows_intro = P(
+        "Estimated 30-day subscriber growth, normalized from each channel's latest "
+        "observation window. Your 50 most recently saved creators are ranked; unavailable measurements "
+        "show as n/a.",
+        cls="text-xs text-muted-foreground mb-2",
+    )
     footer_link = (
         Div(
             A(
-                f"View all {len(creators)} saved creators →",
+                "Manage saved creators →",
                 href="/me/favourites",
                 cls="text-xs text-red-500 hover:underline font-medium",
             ),
@@ -540,6 +592,7 @@ def render_watchlist_pulse(creators: list[dict], plan: str) -> Div:
     return Div(
         label,
         Div(
+            rows_intro,
             Div(*rows),
             *(([footer_link]) if footer_link else []),
             cls="p-4 rounded-xl border border-border bg-white",

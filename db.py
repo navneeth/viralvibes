@@ -2947,14 +2947,16 @@ def get_user_favourite_creators(user_id: str, limit: int = 50) -> List[Dict[str,
 
 def get_favourite_creators_with_stats(user_id: str, limit: int = 50) -> List[Dict[str, Any]]:
     """
-    Return saved creators for a user, sorted by 30-day subscriber growth (highest first).
+    Return a bounded set of saved creators and the fields needed for Watchlist Pulse.
 
     Fetches a focused set of columns needed for the Watchlist Pulse card:
         channel_name, channel_thumbnail_url, current_subscribers,
-        subscribers_change_30d, engagement_score, quality_grade, country_code, category
+        subscribers_change_30d, growth_window_days, engagement_score,
+        quality_grade, country_code, primary_category
 
     Two-query pattern (same as get_user_favourite_creators) because supabase-py
-    does not support cross-table ORDER BY in a single .select() call.
+    does not support cross-table ORDER BY in a single .select() call. The caller
+    ranks the bounded set using normalized growth, not raw deltas.
     """
     if not supabase_client or not user_id:
         return []
@@ -2963,6 +2965,7 @@ def get_favourite_creators_with_stats(user_id: str, limit: int = 50) -> List[Dic
             supabase_client.table(_USER_FAVOURITE_CREATORS_TABLE)
             .select("creator_id")
             .eq("user_id", user_id)
+            .order("created_at", desc=True)
             .limit(limit)
             .execute()
         )
@@ -2976,10 +2979,10 @@ def get_favourite_creators_with_stats(user_id: str, limit: int = 50) -> List[Dic
             supabase_client.table(CREATOR_TABLE)
             .select(
                 "id, channel_name, channel_thumbnail_url, current_subscribers, "
-                "subscribers_change_30d, engagement_score, quality_grade, country_code, category"
+                "subscribers_change_30d, growth_window_days, hidden_subscriber_count, "
+                "sync_status, engagement_score, quality_grade, country_code, primary_category"
             )
             .in_("id", creator_ids)
-            .order("subscribers_change_30d", desc=True, nullsfirst=False)
             .execute()
         )
         return creators_resp.data or []
