@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fasthtml.common import *
 from monsterui.all import *
+
 from services.pricing import PRO_PRICE_USD
 
 # ---------------------------------------------------------------------------
@@ -190,7 +191,10 @@ def _pro_card(is_authenticated: bool) -> Div:
         Ul(
             _feature("Everything in Free", bold=True, color="red"),
             _feature("Export playlist analysis as CSV or JSON", color="red"),
-            _feature("Watchlist Pulse: saved creators ranked by 30-day growth", color="red"),
+            _feature(
+                "Watchlist Pulse: estimated 30-day growth ranking for your 50 most recently saved creators",
+                color="red",
+            ),
             cls="space-y-3",
         ),
         cls=(

@@ -2,6 +2,7 @@
 
 import sys
 import threading
+import time
 import types
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -420,7 +421,12 @@ def test_country_creators_marks_stale_fallback_degraded(monkeypatch):
     monkeypatch.setattr(
         db_lists,
         "_country_creators_cache",
-        {("US", 20, 0, True): (0.0, stale_result)},
+        {
+            ("US", 20, 0, True): (
+                time.monotonic() - db_lists._COUNTRY_CREATORS_TTL_SECONDS - 1,
+                stale_result,
+            )
+        },
     )
     client = _FakeSupabaseClient(TimeoutError("Supabase read timed out"))
     monkeypatch.setattr(db_lists, "_get_supabase_client", lambda: client)

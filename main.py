@@ -1393,8 +1393,6 @@ def get_share_modal(dashboard_id: str, req, sess):
     # Get playlist name from cache
     cached = get_cached_playlist_stats(playlist_url)
     playlist_name = cached.get("title", "YouTube Playlist") if cached else "YouTube Playlist"
-
-    # Build full URL
     dashboard_url = f"{req.base_url}d/{dashboard_id}"
 
     return ShareModal(
@@ -1404,55 +1402,64 @@ def get_share_modal(dashboard_id: str, req, sess):
     )
 
 
+def _get_pro_export_dashboard(dashboard_id: str, sess, format_name: str):
+    """Authenticate, authorize and load the saved snapshot for an export."""
+    user_id = sess.get("user_id") if sess else None
+    if not (sess and sess.get("auth") and user_id):
+        return RedirectResponse("/login", status_code=303)
+
+    blocked = gate_plan(
+        user_id,
+        required="pro",
+        redirect_url=f"/export/{dashboard_id}/{format_name}",
+    )
+    if blocked:
+        return blocked
+
+    data = load_dashboard_by_id(dashboard_id, user_id=user_id)
+    if not data:
+        return Response("Dashboard not found", status_code=404)
+    return data
+
+
 @rt("/modal/export/{dashboard_id}")
 def get_export_modal(dashboard_id: str, req, sess):
     """Show export modal for dashboard."""
+    user_id = sess.get("user_id") if sess else None
+    if not (sess and sess.get("auth") and user_id):
+        return RedirectResponse("/login", status_code=303)
 
-    # Resolve dashboard info
-    playlist_url = resolve_playlist_url_from_dashboard_id(dashboard_id)
-
-    if not playlist_url:
+    data = load_dashboard_by_id(dashboard_id, user_id=user_id)
+    if not data:
         return Alert(P("Dashboard not found."), cls=AlertT.error)
 
-    # Get playlist name from cache
-    cached = get_cached_playlist_stats(playlist_url)
-    playlist_name = cached.get("title", "YouTube Playlist") if cached else "YouTube Playlist"
+    blocked = gate_plan(user_id, required="pro", redirect_url=f"/d/{dashboard_id}")
 
     return ExportModal(
-        dashboard_id=dashboard_id, playlist_name=playlist_name, modal_id="export-modal"
+        dashboard_id=dashboard_id,
+        playlist_name=data["playlist_name"],
+        can_export=blocked is None,
+        modal_id="export-modal",
     )
 
 
 @rt("/export/{dashboard_id}/csv")
 def export_csv(dashboard_id: str, req, sess):
     """Export dashboard data as CSV — requires Pro plan."""
+    data = _get_pro_export_dashboard(dashboard_id, sess, "csv")
+    if isinstance(data, Response):
+        return data
 
-    user_id = sess.get("user_id") if sess else None
+    rows = data["df"]
+    fieldnames = list(dict.fromkeys(key for row in rows for key in row))
+    output = io.StringIO(newline="")
+    writer = csv.DictWriter(output, fieldnames=fieldnames, extrasaction="ignore")
+    if fieldnames:
+        writer.writeheader()
+        writer.writerows(rows)
 
-    # Auth check
-    if not (sess and sess.get("auth")):
-        return RedirectResponse("/login", status_code=303)
-
-    # Plan gate: CSV export is a Pro+ feature
-    blocked = gate_plan(user_id, required="pro", redirect_url=f"/export/{dashboard_id}/csv")
-    if blocked:
-        return blocked
-
-    # Get data
-    playlist_url = resolve_playlist_url_from_dashboard_id(dashboard_id, user_id=user_id)
-    if not playlist_url:
-        return Response("Dashboard not found", status_code=404)
-
-    # Pass user_id
-    data = load_cached_or_stub(playlist_url, 1, user_id=user_id)
-    df = data["df"]
-
-    # Convert to CSV
-    csv_content = df.write_csv()
-
-    # Return as download
     return Response(
-        content=csv_content,
+        content=output.getvalue(),
         media_type="text/csv",
         headers={"Content-Disposition": f"attachment; filename=viralvibes-{dashboard_id}.csv"},
     )
@@ -1461,36 +1468,16 @@ def export_csv(dashboard_id: str, req, sess):
 @rt("/export/{dashboard_id}/json")
 def export_json(dashboard_id: str, req, sess):
     """Export dashboard data as JSON — requires Pro plan."""
+    data = _get_pro_export_dashboard(dashboard_id, sess, "json")
+    if isinstance(data, Response):
+        return data
 
-    # Extract user_id
-    user_id = sess.get("user_id") if sess else None
-
-    # Auth check
-    if not (sess and sess.get("auth")):
-        return RedirectResponse("/login", status_code=303)
-
-    # Plan gate: JSON export is a Pro+ feature
-    blocked = gate_plan(user_id, required="pro", redirect_url=f"/export/{dashboard_id}/json")
-    if blocked:
-        return blocked
-
-    # Get data
-    playlist_url = resolve_playlist_url_from_dashboard_id(dashboard_id, user_id=user_id)
-    if not playlist_url:
-        return Response("Dashboard not found", status_code=404)
-
-    # Pass user_id
-    data = load_cached_or_stub(playlist_url, 1, user_id=user_id)
-    df = data["df"]
-    summary_stats = data["summary_stats"]
-
-    # Convert to JSON
     export_data = {
         "dashboard_id": dashboard_id,
         "playlist_name": data["playlist_name"],
         "channel_name": data["channel_name"],
-        "summary_stats": summary_stats,
-        "videos": df.to_dicts(),
+        "summary_stats": data["summary_stats"],
+        "videos": data["df"],
     }
 
     json_content = json.dumps(export_data, indent=2)

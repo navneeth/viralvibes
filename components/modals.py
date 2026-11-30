@@ -150,7 +150,12 @@ def ShareModal(dashboard_url: str, playlist_name: str, modal_id: str = "share-mo
     )
 
 
-def ExportModal(dashboard_id: str, playlist_name: str, modal_id: str = "export-modal"):
+def ExportModal(
+    dashboard_id: str,
+    playlist_name: str,
+    modal_id: str = "export-modal",
+    can_export: bool = True,
+):
     """
     Pre-built export modal for downloading data.
 
@@ -158,15 +163,10 @@ def ExportModal(dashboard_id: str, playlist_name: str, modal_id: str = "export-m
         dashboard_id: Dashboard ID for export endpoints
         playlist_name: Name of the playlist
         modal_id: Unique ID for this modal instance
+        can_export: Whether the current user has a plan that includes exports
     """
 
-    return Modal(
-        "Export Data",
-        P(
-            f"Download data for '{playlist_name}' in your preferred format:",
-            cls="text-gray-600 mb-6",
-        ),
-        # Export options
+    export_actions = (
         Div(
             # JSON Export
             A(
@@ -191,7 +191,28 @@ def ExportModal(dashboard_id: str, playlist_name: str, modal_id: str = "export-m
                 cls="p-6 border-2 border-gray-200 rounded-lg opacity-50 cursor-not-allowed",
             ),
             cls="grid grid-cols-1 md:grid-cols-2 gap-4",
+        )
+        if can_export
+        else Div(
+            P(
+                "Playlist exports are available on Pro and Agency plans.",
+                cls="text-sm text-gray-600",
+            ),
+            A(
+                "View plans",
+                href="/pricing?upgrade=pro",
+                cls="inline-flex mt-3 px-4 py-2 rounded-lg bg-red-500 text-white font-semibold hover:bg-red-600",
+            ),
+        )
+    )
+
+    return Modal(
+        "Export Data",
+        P(
+            f"Download data for '{playlist_name}' in your preferred format:",
+            cls="text-gray-600 mb-6",
         ),
+        export_actions,
         modal_id=modal_id,
     )
 
