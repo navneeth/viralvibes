@@ -183,6 +183,28 @@ def test_resolve_category_slug_matches_slugify_catalogue(monkeypatch):
     assert db_lists.resolve_category_slug("unknown-niche") == "Unknown niche"
 
 
+@pytest.mark.parametrize(
+    ("slug", "canonical_label"),
+    [
+        ("gaming", "Video game culture"),
+        ("games", "Video game culture"),
+        ("video-games", "Video game culture"),
+        ("lifestyle", "Lifestyle (sociology)"),
+        ("fitness", "Physical fitness"),
+        ("tech", "Technology"),
+        ("sports", "Sports game"),
+    ],
+)
+def test_resolve_category_slug_supports_approved_ranking_aliases(slug, canonical_label):
+    assert db_lists.resolve_category_slug(slug) == canonical_label
+
+
+@pytest.mark.parametrize("slug", ["beauty", "personal-finance"])
+def test_resolve_category_slug_does_not_infer_ambiguous_aliases(slug):
+    assert db_lists.resolve_category_slug(slug) != "Physical attractiveness"
+    assert db_lists.resolve_category_slug(slug) != "Business"
+
+
 def test_resolve_category_slug_handles_wikipedia_url_input():
     assert (
         db_lists.resolve_category_slug("https://en.wikipedia.org/wiki/Video_game_culture")

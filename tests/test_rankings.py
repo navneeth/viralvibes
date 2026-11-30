@@ -2,6 +2,7 @@ from services.rankings import (
     country_slug,
     ranking_category_slug,
     ranking_path,
+    ranking_category_search_terms,
     resolve_country_slug,
     resolve_ranking_category_slug,
 )
@@ -22,3 +23,13 @@ def test_ranking_category_aliases_use_search_friendly_terms():
     assert resolve_ranking_category_slug("gaming") == "Video game culture"
     assert resolve_ranking_category_slug("fitness") == "Physical fitness"
     assert ranking_category_slug("Lifestyle (sociology)") == "lifestyle"
+
+
+def test_category_explorer_search_terms_include_approved_aliases():
+    assert ranking_category_search_terms("Video game culture") == (
+        "video game culture",
+        "gaming",
+        "games",
+        "video-games",
+        "video games",
+    )

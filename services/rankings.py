@@ -78,6 +78,26 @@ def resolve_ranking_category_slug(slug: str) -> str | None:
     return _CATEGORY_SLUG_ALIASES.get(slugify(str(slug or "")))
 
 
+def ranking_category_aliases(category_name: str) -> tuple[str, ...]:
+    """Return approved search aliases for a canonical topic category label."""
+    return tuple(
+        alias
+        for alias, canonical_name in _CATEGORY_SLUG_ALIASES.items()
+        if canonical_name == str(category_name or "")
+    )
+
+
+def ranking_category_search_terms(category_name: str) -> tuple[str, ...]:
+    """Return lowercase canonical and approved alias terms for category search."""
+    terms = [str(category_name or "").lower()]
+    for alias in ranking_category_aliases(category_name):
+        terms.append(alias.lower())
+        spaced_alias = alias.replace("-", " ").lower()
+        if spaced_alias != alias.lower():
+            terms.append(spaced_alias)
+    return tuple(terms)
+
+
 def ranking_category_slug(category_name: str) -> str:
     """Return the public ranking slug for a canonical topic category label."""
     return _CATEGORY_PUBLIC_SLUGS.get(str(category_name or ""), slugify(category_name))

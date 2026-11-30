@@ -111,7 +111,7 @@ from db import (
     supabase_client,
     upsert_playlist_stats,
 )
-from db_lists import resolve_category_slug
+from db_lists import resolve_category_slug, topic_category_slug
 from routes.about import about_page_content
 from routes.admin import (
     admin_get,
@@ -1851,6 +1851,12 @@ def lists_languages_explorer(req, sess):
 @rt("/lists/category/{category_slug}")
 def lists_category_detail(req, sess, category_slug: str):
     """Detailed creator rankings for a specific topic category."""
+    alias_category = resolve_ranking_category_slug(category_slug)
+    if alias_category:
+        canonical_slug = topic_category_slug(alias_category)
+        if category_slug.lower() != canonical_slug:
+            return _qs_redirect(f"/lists/category/{canonical_slug}", req)
+
     display_name = resolve_category_slug(category_slug) or _unslugify(category_slug).title()
     page_content, total_count = category_detail_route(req, category_slug)
     _count_suffix = f" ({total_count:,} channels)" if total_count else ""

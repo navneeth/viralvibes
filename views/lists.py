@@ -18,6 +18,7 @@ from utils.creator_metrics import (
     calculate_growth_rate,
     format_channel_age,
 )
+from services.rankings import ranking_category_search_terms
 from views.creators import get_topic_category_emoji
 
 logger = logging.getLogger(__name__)
@@ -2135,6 +2136,7 @@ def render_categories_explorer_page(
         pct = round(count / max_count * 100)
         emoji = get_topic_category_emoji(cat_name)
         slug = slugify(cat_name)
+        search_names = ranking_category_search_terms(cat_name)
         bar_cls = bar_colours[i % len(bar_colours)]
 
         bar_rows.append(
@@ -2163,7 +2165,7 @@ def render_categories_explorer_page(
                 ),
                 href=f"/lists/category/{slug}",
                 # data-name for JS search, data-count for JS sort
-                data_name=cat_name.lower(),
+                data_name=" ".join(search_names),
                 data_count=str(count),
                 cls="cat-row flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-accent transition-colors no-underline group",
             )
