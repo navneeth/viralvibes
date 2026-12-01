@@ -41,6 +41,16 @@ def test_coverage_refresh_failure_is_nonfatal():
     assert db.refresh_creator_sync_coverage(client=client) is False
 
 
+def test_terminal_creator_auto_archive_is_opt_in(monkeypatch):
+    import db
+
+    monkeypatch.delenv("CREATOR_WORKER_AUTO_ARCHIVE_TERMINAL_FAILURES", raising=False)
+    assert db.terminal_creator_auto_archive_enabled() is False
+
+    monkeypatch.setenv("CREATOR_WORKER_AUTO_ARCHIVE_TERMINAL_FAILURES", "true")
+    assert db.terminal_creator_auto_archive_enabled() is True
+
+
 def test_not_found_channel_response_still_counts_api_quota(monkeypatch):
     import worker.creator_worker as creator_worker
 
@@ -52,6 +62,50 @@ def test_not_found_channel_response_still_counts_api_quota(monkeypatch):
         asyncio.run(creator_worker._fetch_channel_data("UC" + "A" * 22))
 
     assert creator_worker.metrics.youtube_credits_used == 1
+
+
+def test_channel_fetch_propagates_non_quota_http_errors(monkeypatch):
+    from googleapiclient.errors import HttpError
+
+    from services.channel_utils import YouTubeResolver
+
+    error = HttpError(SimpleNamespace(status=403, reason="Forbidden"), b"{}")
+    resolver = YouTubeResolver.__new__(YouTubeResolver)
+    resolver._validator = SimpleNamespace(is_valid=lambda channel_id: True)
+    monkeypatch.setattr(resolver, "_get_youtube_client", lambda: MagicMock())
+    monkeypatch.setattr(resolver, "_execute_async", AsyncMock(side_effect=error))
+
+    with pytest.raises(HttpError) as caught:
+        asyncio.run(resolver.get_channel_data("UC" + "A" * 22))
+
+    assert caught.value is error
+
+
+def test_channel_fetch_normalizes_quota_errors(monkeypatch):
+    from googleapiclient.errors import HttpError
+
+    import worker.creator_worker as creator_worker
+
+    error = HttpError(
+        SimpleNamespace(status=403, reason="Forbidden"),
+        b'{"error":{"message":"quotaExceeded"}}',
+    )
+    resolver = SimpleNamespace(get_channel_data=AsyncMock(side_effect=error))
+    monkeypatch.setattr(creator_worker, "youtube_resolver", resolver)
+
+    with pytest.raises(creator_worker.QuotaExceededException):
+        asyncio.run(creator_worker._fetch_channel_data("UC" + "A" * 22))
+
+
+def test_ingest_creator_returns_none_for_non_quota_http_errors():
+    from googleapiclient.errors import HttpError
+
+    from services.channel_utils import ingest_creator
+
+    error = HttpError(SimpleNamespace(status=403, reason="Forbidden"), b"{}")
+    resolver = SimpleNamespace(get_channel_data=AsyncMock(side_effect=error))
+
+    assert asyncio.run(ingest_creator(channel_id="UC" + "A" * 22, resolver=resolver)) is None
 
 
 @pytest.mark.parametrize("exhausted", [False, True])
@@ -163,6 +217,57 @@ def test_sync_job_stops_when_another_worker_claimed_it(monkeypatch):
 
     assert result is False
     client.table.assert_not_called()
+
+
+@pytest.mark.parametrize("exhausted", [False, True])
+@pytest.mark.parametrize("failure_kind", ["missing", "http_error"])
+def test_channel_fetch_failure_preserves_creator_and_uses_bounded_retries(
+    monkeypatch, exhausted, failure_kind
+):
+    from googleapiclient.errors import HttpError
+
+    import worker.creator_worker as creator_worker
+
+    retry_count = creator_worker.MAX_RETRY_ATTEMPTS if exhausted else 0
+    query = MagicMock()
+    query.select.return_value = query
+    query.eq.return_value = query
+    query.update.return_value = query
+    query.execute.return_value = SimpleNamespace(data=[{"retry_count": retry_count}])
+    client = MagicMock()
+    client.table.return_value = query
+    channel_id = "UC" + "A" * 22
+    if failure_kind == "missing":
+        failure = creator_worker.ChannelNotFoundException(channel_id)
+    else:
+        failure = HttpError(SimpleNamespace(status=403, reason="Forbidden"), b"{}")
+    mark_failed = MagicMock(return_value=True)
+    monkeypatch.setattr(creator_worker, "supabase_client", client)
+    monkeypatch.setattr(creator_worker, "mark_creator_sync_processing", lambda job_id: True)
+    monkeypatch.setattr(
+        creator_worker, "_fetch_creator_state", lambda creator_id: {"channel_id": channel_id}
+    )
+    monkeypatch.setattr(creator_worker, "_fetch_channel_data", AsyncMock(side_effect=failure))
+    monkeypatch.setattr(creator_worker, "mark_creator_sync_failed", mark_failed)
+
+    assert asyncio.run(creator_worker.handle_sync_job(7, "creator-1")) is False
+
+    assert client.table.call_count == (1 if exhausted else 2)
+    assert all(
+        call.args == (creator_worker.CREATOR_SYNC_JOBS_TABLE,)
+        for call in client.table.call_args_list
+    )
+    query.delete.assert_not_called()
+    if exhausted:
+        mark_failed.assert_called_once_with(7, str(failure))
+        query.update.assert_not_called()
+    else:
+        mark_failed.assert_not_called()
+        payload = query.update.call_args.args[0]
+        assert payload["status"] == "pending"
+        assert payload["retry_count"] == 1
+        assert payload["retry_at"] == payload["next_retry_at"]
+        assert payload["error_message"] == str(failure)
 
 
 @pytest.mark.parametrize(

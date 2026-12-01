@@ -213,18 +213,20 @@ async def _supervisor_loop() -> None:
     last_periodic_check: float = time.time()
 
     while not _shutdown.is_set():
-
         # ── 1. Time-gated periodic maintenance ───────────────────────────────
         if time.time() - last_periodic_check >= PERIODIC_CHECK_INTERVAL:
             logger.info("⏰ Periodic maintenance check...")
-            try:
-                n = await asyncio.to_thread(_cw.archive_permanently_failed_creators)
-                logger.info("  archive_permanently_failed_creators: %d archived", n)
-            except Exception:
-                logger.exception(
-                    "Terminal creator archival failed; skipping queue maintenance this pass"
-                )
-            else:
+            archival_succeeded = True
+            if _cw.terminal_creator_auto_archive_enabled():
+                try:
+                    n = await asyncio.to_thread(_cw.archive_permanently_failed_creators)
+                    logger.info("  archived terminal creators: %d", n)
+                except Exception:
+                    logger.exception(
+                        "Terminal creator archival failed; legacy queueing will be skipped"
+                    )
+                    archival_succeeded = False
+            if archival_succeeded:
                 try:
                     n = _cw.queue_invalid_creators_for_retry(hours_since_last_sync=24)
                     logger.info("  queue_invalid_creators_for_retry: %d queued", n)
@@ -237,6 +239,8 @@ async def _supervisor_loop() -> None:
                     logger.info("  _queue_unsynced_creators: %d queued", n)
                 except Exception:
                     logger.debug("_queue_unsynced_creators raised (non-fatal)", exc_info=True)
+            else:
+                logger.error("Skipping legacy queue admission after archival failure")
             last_periodic_check = time.time()
 
         # ── 2. Fetch next job ─────────────────────────────────────────────────

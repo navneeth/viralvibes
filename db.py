@@ -56,6 +56,7 @@ from validators import ChannelIDValidator
 # Use a dedicated DB logger
 logger = logging.getLogger("vv_db")
 CREATOR_SYNC_ACTIVE_LOOKUP_BATCH_SIZE = 100
+CREATOR_SYNC_TERMINAL_COOLDOWN = timedelta(days=7)
 
 
 # ==============================================================
@@ -1278,7 +1279,7 @@ def queue_creator_sync_bulk(
         client:      Optional Supabase client; defaults to the module client.
 
     Returns:
-        (queued, skipped) — queued = newly inserted, skipped = already active
+        (queued, skipped) — skipped includes already-active jobs and recent terminal failures
     """
     client = client if client is not None else supabase_client
     if not client or not creator_ids:
@@ -1287,6 +1288,9 @@ def queue_creator_sync_bulk(
     try:
         # 1. Find active jobs without placing an oversized ID list in one URL.
         already_active = set()
+        recently_exhausted = set()
+        legacy_sources = {"auto_retry", "bootstrap_unsynced", "scheduled_refresh"}
+        terminal_cutoff = datetime.now(timezone.utc) - CREATOR_SYNC_TERMINAL_COOLDOWN
         for offset in range(0, len(creator_ids), CREATOR_SYNC_ACTIVE_LOOKUP_BATCH_SIZE):
             id_batch = creator_ids[offset : offset + CREATOR_SYNC_ACTIVE_LOOKUP_BATCH_SIZE]
             existing_resp = (
@@ -1298,13 +1302,54 @@ def queue_creator_sync_bulk(
             )
             already_active.update(row["creator_id"] for row in (existing_resp.data or []))
 
+            # Legacy maintenance paths do not use the shared SQL scheduler, so
+            # keep them from resetting retries for recently exhausted jobs.
+            if source in legacy_sources:
+                failed_resp = (
+                    client.table(CREATOR_SYNC_JOBS_TABLE)
+                    .select("creator_id,completed_at,started_at,created_at")
+                    .in_("creator_id", id_batch)
+                    .eq("status", "failed")
+                    .eq("job_type", "sync_stats")
+                    .gte("retry_count", CREATOR_WORKER_MAX_RETRIES)
+                    .or_("source.is.null,source.neq.video_snapshot_refresh")
+                    .execute()
+                )
+                for job in failed_resp.data or []:
+                    attempted_at = None
+                    for field in ("completed_at", "started_at", "created_at"):
+                        raw_timestamp = job.get(field)
+                        if not raw_timestamp:
+                            continue
+                        try:
+                            attempted_at = (
+                                raw_timestamp
+                                if isinstance(raw_timestamp, datetime)
+                                else datetime.fromisoformat(
+                                    str(raw_timestamp).replace("Z", "+00:00")
+                                )
+                            )
+                        except ValueError:
+                            continue
+                        if attempted_at.tzinfo is None:
+                            attempted_at = attempted_at.replace(tzinfo=timezone.utc)
+                        break
+                    if attempted_at is None or attempted_at >= terminal_cutoff:
+                        recently_exhausted.add(job["creator_id"])
+
         # Preserve input order while removing duplicate IDs from the batch.
-        to_insert = list(dict.fromkeys(cid for cid in creator_ids if cid not in already_active))
+        to_insert = list(
+            dict.fromkeys(
+                cid
+                for cid in creator_ids
+                if cid not in already_active and cid not in recently_exhausted
+            )
+        )
         skipped = len(creator_ids) - len(to_insert)
 
         if not to_insert:
             logger.debug(
-                "queue_creator_sync_bulk: all %d creator(s) already active",
+                "queue_creator_sync_bulk: all %d creator(s) already active or terminally failed",
                 skipped,
             )
             return 0, skipped
@@ -1974,6 +2019,15 @@ def archive_permanently_failed_creators(max_retries: int = 3, limit: int = 100) 
     except Exception:
         logger.exception("Error archiving terminally failed creators")
         raise
+
+
+def terminal_creator_auto_archive_enabled() -> bool:
+    """Return whether scheduled workers may archive exhausted creators.
+
+    Deliberately opt-in: archived creators disappear from browse and country
+    listings even though their database rows remain available for recovery.
+    """
+    return os.getenv("CREATOR_WORKER_AUTO_ARCHIVE_TERMINAL_FAILURES", "").strip().lower() == "true"
 
 
 # =============================================================================

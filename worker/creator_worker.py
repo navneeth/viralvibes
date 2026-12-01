@@ -23,6 +23,7 @@ Run as: python -m worker.creator_worker
 """
 
 import asyncio
+import json as _json
 import logging
 import math
 import os
@@ -35,14 +36,11 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Dict, List, Optional
 from uuid import UUID
-import json as _json
 
 from supabase import Client
 
 # Pre-compiled regex for ISO 8601 duration parsing (e.g. PT1H2M3S)
 _ISO8601_DURATION_RE = re.compile(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$")
-
-from secrets_loader import load_secrets
 
 from constants import (
     CREATOR_SYNC_JOBS_TABLE,
@@ -65,14 +63,16 @@ from db import (
     queue_invalid_creators_for_retry,
     setup_logging,
     supabase_client,
+    terminal_creator_auto_archive_enabled,
 )
-from utils import normalize_category_name
+from secrets_loader import load_secrets
 from services.channel_utils import YouTubeResolver, get_video_category_name
-from validators import ChannelIDValidator
-from services.youtube_errors import is_quota_exhausted_error, QuotaExceededException
+from services.contact_extractor import ContactExtractorService
 from services.schema_detector import schema_detector
 from services.youtube_config import get_creator_worker_api_key
-from services.contact_extractor import ContactExtractorService
+from services.youtube_errors import QuotaExceededException, is_quota_exhausted_error
+from utils import normalize_category_name
+from validators import ChannelIDValidator
 
 # --- Load environment variables early ---
 # Auto-detects runtime: Kaggle → UserSecretsClient, local/CI → dotenv/.env
@@ -159,13 +159,10 @@ _worker_outcome: WorkerOutcome | None = None  # Set before exit; None means queu
 
 
 class ChannelNotFoundException(Exception):
-    """
-    Raised when YouTube confirms a channel ID does not exist.
+    """Raised when a successful YouTube response contains no matching channel.
 
-    This is a PERMANENT failure — distinct from transient API errors or
-    timeouts. A channel that YouTube can't find will never be found on retry,
-    so jobs that raise this exception must be purged immediately without
-    scheduling any backoff retry.
+    The worker routes this through bounded sync retries and preserves the
+    creator row; a missing result is not treated as authorization to delete data.
     """
 
     def __init__(self, channel_id: str):
@@ -303,7 +300,6 @@ def _diagnose_creator_db_state() -> None:
         # Supabase may return JSONB fields as a dict or as a JSON string
         # depending on client version — normalise to dict before use.
         if isinstance(raw_breakdown, str):
-
             try:
                 raw_breakdown = _json.loads(raw_breakdown)
             except ValueError:
@@ -604,7 +600,7 @@ async def _fetch_channel_data(channel_id: str) -> Dict:
         if channel_data is None:
             # YouTubeResolver returns None specifically when the channel ID is not
             # found on YouTube (distinct from network errors, which raise exceptions).
-            # Raise a typed exception so the job handler can purge without retrying.
+            # Keep it typed for diagnostics; the common bounded retry path preserves the row.
             raise ChannelNotFoundException(channel_id)
 
         subs = channel_data.get("current_subscribers", 0)
@@ -994,7 +990,7 @@ def _persist_recent_video_snapshot(
                 }
             )
             .eq("id", creator_id)
-            .or_("recent_videos_fetched_at.is.null," f"recent_videos_fetched_at.lt.{snapshot_iso}")
+            .or_(f"recent_videos_fetched_at.is.null,recent_videos_fetched_at.lt.{snapshot_iso}")
             .execute()
         )
         if response.data:
@@ -1561,13 +1557,15 @@ async def _fetch_recent_upload(channel_id: str) -> dict | None:
             pl_resp = await asyncio.wait_for(
                 asyncio.get_event_loop().run_in_executor(
                     None,
-                    lambda: youtube.playlistItems()
-                    .list(
-                        part="contentDetails,snippet",
-                        playlistId=uploads_playlist_id,
-                        maxResults=1,
-                    )
-                    .execute(),
+                    lambda: (
+                        youtube.playlistItems()
+                        .list(
+                            part="contentDetails,snippet",
+                            playlistId=uploads_playlist_id,
+                            maxResults=1,
+                        )
+                        .execute()
+                    ),
                 ),
                 timeout=5,
             )
@@ -1595,9 +1593,11 @@ async def _fetch_recent_upload(channel_id: str) -> dict | None:
             vid_resp = await asyncio.wait_for(
                 asyncio.get_event_loop().run_in_executor(
                     None,
-                    lambda: youtube.videos()
-                    .list(part="statistics,contentDetails", id=video_id)
-                    .execute(),
+                    lambda: (
+                        youtube.videos()
+                        .list(part="statistics,contentDetails", id=video_id)
+                        .execute()
+                    ),
                 ),
                 timeout=5,
             )
@@ -2506,47 +2506,7 @@ async def handle_sync_job(
                 logger.warning(f"{job_tag} Could not mark job failed: {mark_err}")
             raise
 
-        # ── Permanent failure: channel does not exist on YouTube ──────────────
-        # Do NOT retry — the channel is gone. Hard-delete from creators table
-        # to prevent wasting quota on future syncs.
-        if isinstance(e, ChannelNotFoundException):
-            logger.warning(
-                f"{job_tag} 🗑️  Channel not found on YouTube — purging creator "
-                f"({creator_id}) and sync job ({job_id}) permanently. No retry."
-            )
-            try:
-                # Hard-delete the creator row — channel confirmed gone from YouTube.
-                supabase_client.table(CREATOR_TABLE).delete().eq("id", creator_id).execute()
-
-                # Delete the job row to prevent it from re-entering the queue.
-                # Don't use mark_creator_sync_failed — it expects the job to exist
-                # and has retry logic. Just delete it.
-                supabase_client.table(CREATOR_SYNC_JOBS_TABLE).delete().eq("id", job_id).execute()
-
-                logger.info(
-                    f"{job_tag} ✅ Purge complete — creator {creator_id} "
-                    f"({e.channel_id}) and job {job_id} removed from DB."
-                )
-            except Exception as purge_error:
-                logger.error(
-                    f"{job_tag} ❌ Purge failed for creator {creator_id}: {purge_error}. "
-                    "Attempting to mark job permanently failed."
-                )
-                # Try to mark job as permanently failed, but don't crash if job is gone
-                try:
-                    supabase_client.table(CREATOR_SYNC_JOBS_TABLE).delete().eq(
-                        "id", job_id
-                    ).execute()
-                    logger.info(f"{job_tag} Job {job_id} deleted after purge failure")
-                except Exception as job_delete_error:
-                    logger.warning(
-                        f"{job_tag} Could not delete job {job_id}: {job_delete_error}. "
-                        "Job may have been cascade-deleted or doesn't exist."
-                    )
-
-            return False
-
-        # ── Transient failure: schedule exponential backoff retry ─────────────
+        # ── Failure: schedule exponential backoff retry ───────────────────────
         # Handle retries
         try:
             retry_response = (
@@ -2663,8 +2623,7 @@ def _reset_stuck_processing_jobs() -> None:
                         raise
             except Exception as e:
                 logger.error(
-                    f"  ❌ Could not reset/delete stuck job {job_id} "
-                    f"(creator={creator_id}): {e}"
+                    f"  ❌ Could not reset/delete stuck job {job_id} (creator={creator_id}): {e}"
                 )
 
         if reset_count or deleted_count:
@@ -2769,6 +2728,7 @@ async def process_creator_syncs():
     now = time.time()
     last_periodic_check = now
     last_extended_refresh = now
+    terminal_archival_failed = False
     last_reported_metrics = (0, 0, 0)  # (processed, failed, retried) at last INFO log
     PERIODIC_CHECK_INTERVAL = 1800  # queue invalid/failed creators every 30 min
     EXTENDED_REFRESH_INTERVAL = 3600  # refresh stale synced creators every 60 min
@@ -2791,23 +2751,24 @@ async def process_creator_syncs():
                 logger.info("─" * 50)
                 logger.info("⏰ PERIODIC CHECK: Queuing creators that need sync...")
 
-                try:
-                    archived_count = await asyncio.to_thread(archive_permanently_failed_creators)
-                except Exception:
-                    logger.exception(
-                        "Terminal creator archival failed; skipping queue maintenance this pass"
-                    )
-                else:
-                    if archived_count:
-                        logger.info(
-                            "Archived %d creators that exhausted sync retries", archived_count
+                if terminal_creator_auto_archive_enabled():
+                    try:
+                        archived_count = await asyncio.to_thread(
+                            archive_permanently_failed_creators
                         )
+                        if archived_count:
+                            logger.info("Archived %d terminally failed creators", archived_count)
+                        terminal_archival_failed = False
+                    except Exception:
+                        logger.exception(
+                            "Terminal creator archival failed; legacy queueing will be skipped"
+                        )
+                        terminal_archival_failed = True
 
-                    # Retry previously synced invalid/failed creators.
+                if not terminal_archival_failed:
                     invalid_count = queue_invalid_creators_for_retry(hours_since_last_sync=24)
                     logger.info("  queue_invalid_creators_for_retry: %d queued", invalid_count)
 
-                    # Queue valid never-synced creators after terminal failures are archived.
                     unsynced_count = _queue_unsynced_creators(batch_size=500)
                     total_queued = invalid_count + unsynced_count
                     logger.info(
@@ -2817,11 +2778,15 @@ async def process_creator_syncs():
                         invalid_count,
                         unsynced_count,
                     )
+                else:
+                    logger.error("Skipping legacy queue admission after archival failure")
             last_periodic_check = time.time()
 
         # ── Extended: refresh stale but healthy syncs ──────────────────────────
         if time.time() - last_extended_refresh > EXTENDED_REFRESH_INTERVAL:
-            if _external_scheduler_enabled():
+            if terminal_archival_failed:
+                logger.error("Skipping stale creator admission after archival failure")
+            elif _external_scheduler_enabled():
                 logger.info(
                     "Extended refresh admission skipped; external recovery scheduler is enabled"
                 )

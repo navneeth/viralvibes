@@ -12,13 +12,14 @@ CREATE TABLE public.creators (
     id uuid PRIMARY KEY, channel_id text, current_subscribers bigint,
     channel_name text DEFAULT 'Creator', country_code text DEFAULT 'GB',
     sync_status text, last_synced_at timestamptz, first_seen_at timestamp,
-    archived_at timestamptz
+    archived_at timestamptz, sync_error_message text, last_updated_at timestamptz
 );
 CREATE TABLE public.creator_sync_jobs (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     creator_id uuid REFERENCES public.creators(id), status text, source text, job_type text,
     created_at timestamptz DEFAULT now(), started_at timestamptz, completed_at timestamptz,
-    retry_count integer DEFAULT 0
+    retry_count integer DEFAULT 0, retry_at timestamptz, next_retry_at timestamptz,
+    error_message text
 );
 CREATE UNIQUE INDEX recovery_active_unique ON public.creator_sync_jobs(creator_id)
 WHERE status IN ('pending', 'processing');
@@ -32,6 +33,7 @@ COMMIT;
 \ir ../migrations/098_country_listing_eligibility.sql
 \ir ../migrations/099_country_listing_order_index.sql
 \ir ../migrations/100_creator_tiered_sync_cadence.sql
+\ir ../migrations/101_creator_refresh_sla.sql
 BEGIN;
 INSERT INTO public.creators(id, channel_id, current_subscribers, sync_status, first_seen_at, last_synced_at)
 SELECT lpad(number::text, 32, '0')::uuid, 'UC' || lpad(number::text, 22, '0'),
@@ -123,9 +125,10 @@ BEGIN
     PERFORM public.enqueue_creator_syncs(4, 10000, 1000, false);
     IF NOT EXISTS (SELECT 1 FROM public.creator_sync_jobs WHERE creator_id = lpad('2', 32, '0')::uuid)
        OR NOT EXISTS (SELECT 1 FROM public.creator_sync_jobs WHERE creator_id = lpad('3', 32, '0')::uuid)
-         OR NOT EXISTS (SELECT 1 FROM public.creator_sync_jobs WHERE creator_id = lpad('17', 32, '0')::uuid)
-       OR NOT EXISTS (SELECT 1 FROM public.creator_sync_jobs WHERE creator_id = lpad('12', 32, '0')::uuid) THEN
-        RAISE EXCEPTION 'Recovery, high-impact refresh, or oldest-age allocation failed';
+             OR NOT EXISTS (SELECT 1 FROM public.creator_sync_jobs WHERE creator_id = lpad('12', 32, '0')::uuid)
+         OR NOT EXISTS (SELECT 1 FROM public.creator_sync_jobs WHERE creator_id = lpad('13', 32, '0')::uuid)
+         OR EXISTS (SELECT 1 FROM public.creator_sync_jobs WHERE creator_id = lpad('17', 32, '0')::uuid) THEN
+                RAISE EXCEPTION 'Emergency recovery allocation did not select the oldest incomplete creators';
     END IF;
     PERFORM public.enqueue_creator_syncs(700, 10000, 5, false);
     IF (SELECT count(*) FROM public.creator_sync_jobs WHERE status IN ('pending', 'processing')) <> 5 THEN
@@ -138,8 +141,8 @@ BEGIN
         RAISE EXCEPTION 'Partial attempt tracking failed';
     END IF;
     SELECT * INTO health FROM public.get_creator_recovery_health();
-    IF health.exhausted_partial <> 2 OR health.overdue_incomplete = 0 THEN
-        RAISE EXCEPTION 'Incomplete health did not retain original age or exhausted attempts';
+    IF health.exhausted_partial <> 1 OR health.overdue_incomplete = 0 THEN
+        RAISE EXCEPTION 'Incomplete health included an active job or lost exhausted attempts';
     END IF;
     UPDATE public.creators SET sync_status = 'synced' WHERE id = lpad('3', 32, '0')::uuid;
     IF EXISTS (SELECT 1 FROM public.creators WHERE id = lpad('3', 32, '0')::uuid
@@ -149,6 +152,76 @@ BEGIN
     IF has_function_privilege('anon', 'public.get_creator_recovery_health(integer)', 'EXECUTE')
        OR has_function_privilege('authenticated', 'public.enqueue_creator_syncs(integer,integer,integer,boolean)', 'EXECUTE') THEN
         RAISE EXCEPTION 'Recovery functions must remain service-role only';
+    END IF;
+END $$;
+ROLLBACK;
+BEGIN;
+INSERT INTO public.creators(id, channel_id, current_subscribers, sync_status, first_seen_at, last_synced_at)
+VALUES (lpad('3300', 32, '0')::uuid, 'UC' || lpad('3300', 22, '0'),
+        100000, 'pending', now() - interval '30 days', NULL);
+DO $$
+DECLARE health record;
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM public.creator_recovery_candidates(0)
+        WHERE creator_id = lpad('3300', 32, '0')::uuid AND bucket = '1_incomplete'
+    ) THEN
+        RAISE EXCEPTION 'Pending creator without last_synced_at was not classified as incomplete';
+    END IF;
+    SELECT * INTO health FROM public.get_creator_recovery_health(0);
+    IF health.overdue_incomplete <> 1 THEN
+        RAISE EXCEPTION 'Overdue pending creator was not reported before active admission';
+    END IF;
+    INSERT INTO public.creator_sync_jobs(creator_id, status)
+    VALUES (lpad('3300', 32, '0')::uuid, 'processing');
+    SELECT * INTO health FROM public.get_creator_recovery_health(0);
+    IF health.overdue_incomplete <> 0 THEN
+        RAISE EXCEPTION 'Active recovery job was still reported as overdue';
+    END IF;
+END $$;
+ROLLBACK;
+BEGIN;
+INSERT INTO public.creators(id, channel_id, current_subscribers, sync_status, first_seen_at, last_synced_at)
+VALUES
+    (lpad('3200', 32, '0')::uuid, 'UC' || lpad('3200', 22, '0'), 100000, 'pending', now() - interval '200 days', now() - interval '100 days'),
+    (lpad('3201', 32, '0')::uuid, 'UC' || lpad('3201', 22, '0'), 100000, 'pending', now() - interval '200 days', now() - interval '100 days');
+INSERT INTO public.creator_sync_jobs(creator_id, status, source, job_type, retry_count, completed_at)
+VALUES
+    (lpad('3200', 32, '0')::uuid, 'failed', 'priority_enqueue', 'sync_stats', 3, now() - interval '10 days'),
+    (lpad('3201', 32, '0')::uuid, 'failed', 'priority_enqueue', 'sync_stats', 3, now() - interval '2 days');
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM public.creator_recovery_candidates(0)
+        WHERE creator_id = lpad('3200', 32, '0')::uuid
+    ) OR EXISTS (
+        SELECT 1 FROM public.creator_recovery_candidates(0)
+        WHERE creator_id = lpad('3201', 32, '0')::uuid
+    ) THEN
+        RAISE EXCEPTION 'Terminal failures must re-enter recovery after the seven-day cooldown only';
+    END IF;
+END $$;
+ROLLBACK;
+BEGIN;
+INSERT INTO public.creators(id, channel_id, current_subscribers, sync_status, first_seen_at, last_synced_at)
+SELECT lpad(number::text, 32, '0')::uuid, 'UC' || lpad(number::text, 22, '0'),
+       100000, 'pending', now() - interval '200 days', now() - interval '100 days'
+FROM generate_series(1000, 1099) AS series(number);
+INSERT INTO public.creators(id, channel_id, current_subscribers, sync_status, first_seen_at, last_synced_at)
+SELECT lpad(number::text, 32, '0')::uuid, 'UC' || lpad(number::text, 22, '0'),
+       50000, 'synced', now() - interval '300 days', now() - interval '31 days'
+FROM generate_series(1100, 1199) AS series(number);
+DO $$
+DECLARE incomplete_selected bigint; stale_selected bigint;
+BEGIN
+    SELECT
+        COALESCE(sum(selected) FILTER (WHERE bucket = '1_incomplete'), 0),
+        COALESCE(sum(selected) FILTER (WHERE bucket = '3_stale'), 0)
+    INTO incomplete_selected, stale_selected
+    FROM public.enqueue_creator_syncs(100, 0, 1000, true);
+    IF incomplete_selected <> 80 OR stale_selected <> 20 THEN
+        RAISE EXCEPTION 'Overdue recovery did not receive the emergency allocation: incomplete %, stale %',
+            incomplete_selected, stale_selected;
     END IF;
 END $$;
 ROLLBACK;

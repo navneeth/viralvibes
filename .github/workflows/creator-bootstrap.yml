@@ -2,7 +2,7 @@ name: Creator Bootstrap
 
 # Prime the creator_sync_jobs queue BEFORE the worker runs.
 #
-# This runs 10 minutes before each worker cycle to ensure jobs are ready.
+# This runs 10 minutes before each six-hour worker cycle to ensure jobs are ready.
 # Handles large-scale queuing (500+ creators) that would slow down worker startup.
 #
 # Architecture:
@@ -25,7 +25,7 @@ name: Creator Bootstrap
 
 on:
   schedule:
-    # 10 minutes before each worker cycle (00:00, 06:00, 12:00, 18:00 UTC)
+    # 10 minutes before each six-hour worker cycle.
     - cron: '50 23,5,11,17 * * *'
   workflow_dispatch:
 
@@ -54,7 +54,7 @@ jobs:
       # active-job unique index closes races without duplicating sync work.
       # Deduplication alone does not bound backlog: the RPC also caps active
       # jobs at 1,000 and serializes admissions with the shared enqueue lock.
-      BOOTSTRAP_PRIORITY_BATCH: "700"
+      BOOTSTRAP_PRIORITY_BATCH: "650"
 
     steps:
       - uses: actions/checkout@v6

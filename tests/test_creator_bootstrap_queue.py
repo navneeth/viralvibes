@@ -322,11 +322,6 @@ def test_bootstrap_passes_initialized_client_to_queue_helpers(
     monkeypatch.setattr(bootstrap, "init_supabase", lambda: client)
     monkeypatch.setattr(
         bootstrap,
-        "archive_permanently_failed_creators",
-        lambda: events.append("archive") or 2,
-    )
-    monkeypatch.setattr(
-        bootstrap,
         "_queue_unsynced_creators",
         lambda **kwargs: events.append("unsynced") or calls.append(kwargs) or 1,
     )
@@ -366,7 +361,7 @@ def test_bootstrap_passes_initialized_client_to_queue_helpers(
     else:
         bootstrap.main()
 
-    expected_events = ["archive"] + (["snapshot"] if snapshot_mode != "off" else [])
+    expected_events = ["snapshot"] if snapshot_mode != "off" else []
     if not (snapshot_rpc_error and snapshot_mode != "off"):
         expected_events += ["unsynced", "stale", "retry"]
     assert events == expected_events
@@ -424,7 +419,6 @@ def test_bootstrap_shared_scheduler_replaces_legacy_passes(monkeypatch, preview,
     if rpc_error:
         client.rpc.return_value.execute.side_effect = RuntimeError("scheduler unavailable")
     monkeypatch.setattr(bootstrap, "init_supabase", lambda: client)
-    monkeypatch.setattr(bootstrap, "archive_permanently_failed_creators", lambda: 0)
     legacy = MagicMock()
     monkeypatch.setattr(bootstrap, "_queue_unsynced_creators", legacy)
     monkeypatch.setattr(bootstrap, "_queue_creators_for_extended_refresh", legacy)
@@ -452,7 +446,6 @@ def test_priority_preview_skips_persistent_maintenance(monkeypatch):
     client.rpc.return_value.execute.return_value = SimpleNamespace(data=[])
     maintenance = MagicMock()
     monkeypatch.setattr(bootstrap, "init_supabase", lambda: client)
-    monkeypatch.setattr(bootstrap, "archive_permanently_failed_creators", maintenance)
     monkeypatch.setattr(bootstrap, "refresh_category_stats_cache", maintenance)
     monkeypatch.setattr(bootstrap, "refresh_hero_stats_cache", maintenance)
     monkeypatch.setattr(bootstrap, "refresh_creator_sync_coverage", maintenance)
@@ -478,53 +471,105 @@ def test_bootstrap_recovery_health_flag_requires_priority_scheduler(monkeypatch)
 @pytest.mark.parametrize(
     "row, expected",
     [
-        ({"overdue_incomplete": 0, "exhausted_partial": 0}, True),
-        ({"overdue_incomplete": 1, "exhausted_partial": 0}, False),
-        ({"overdue_incomplete": 0, "exhausted_partial": 2}, False),
+        ({"overdue_incomplete": 0, "exhausted_partial": 0}, (0, 0)),
+        ({"overdue_incomplete": 1, "exhausted_partial": 0}, (1, 0)),
+        ({"overdue_incomplete": 0, "exhausted_partial": 2}, (0, 2)),
     ],
 )
 def test_bootstrap_recovery_health_check_reports_failures(row, expected):
     client = MagicMock()
     client.rpc.return_value.execute.return_value = SimpleNamespace(data=[row])
 
-    assert bootstrap._check_recovery_health(client) is expected
+    assert bootstrap._check_recovery_health(client) == expected
     client.rpc.assert_called_once_with("get_creator_recovery_health")
 
 
-def test_bootstrap_skips_queueing_when_terminal_archival_fails(monkeypatch):
+@pytest.mark.parametrize(
+    ("bucket", "health", "should_fail"),
+    [
+        ("1_incomplete", {"overdue_incomplete": 1, "exhausted_partial": 0}, False),
+        ("2_never_synced", {"overdue_incomplete": 1, "exhausted_partial": 0}, True),
+        ("3_stale", {"overdue_incomplete": 1, "exhausted_partial": 0}, True),
+        ("1_incomplete", {"overdue_incomplete": 1, "exhausted_partial": 2}, True),
+    ],
+)
+def test_bootstrap_health_gate_requires_incomplete_admission_progress(
+    monkeypatch, bucket, health, should_fail
+):
     client = MagicMock()
-    queue_unsynced = MagicMock()
-    queue_stale = MagicMock()
-    queue_retry = MagicMock()
+
+    def rpc(name, params=None):
+        response = MagicMock()
+        if name == "enqueue_creator_syncs":
+            response.execute.return_value = SimpleNamespace(
+                data=[{"bucket": bucket, "selected": 10}]
+            )
+        elif name == "get_creator_recovery_health":
+            response.execute.return_value = SimpleNamespace(data=[health])
+        return response
+
+    client.rpc.side_effect = rpc
     monkeypatch.setattr(bootstrap, "init_supabase", lambda: client)
-    monkeypatch.setattr(
-        bootstrap,
-        "archive_permanently_failed_creators",
-        MagicMock(side_effect=RuntimeError("archival unavailable")),
-    )
-    monkeypatch.setattr(bootstrap, "_queue_unsynced_creators", queue_unsynced)
-    monkeypatch.setattr(bootstrap, "_queue_creators_for_extended_refresh", queue_stale)
-    monkeypatch.setattr(bootstrap, "queue_invalid_creators_for_retry", queue_retry)
     monkeypatch.setattr(
         bootstrap.sys,
         "argv",
         [
             "bootstrap",
+            "--priority-batch",
+            "700",
+            "--check-recovery-health",
             "--no-stats",
             "--no-categories",
-            "--snapshot-refresh-batch",
-            "40",
-            "--snapshot-refresh-apply",
         ],
     )
 
-    with pytest.raises(RuntimeError, match="archival unavailable"):
+    if should_fail:
+        with pytest.raises(SystemExit) as exc_info:
+            bootstrap.main()
+        assert exc_info.value.code == 1
+    else:
         bootstrap.main()
 
-    queue_unsynced.assert_not_called()
-    queue_stale.assert_not_called()
-    queue_retry.assert_not_called()
-    client.rpc.assert_not_called()
+
+def test_bootstrap_queues_without_automatically_archiving_terminal_creators(monkeypatch):
+    client = MagicMock()
+    client.rpc.return_value.execute.return_value = SimpleNamespace(data=[])
+    monkeypatch.setattr(bootstrap, "init_supabase", lambda: client)
+    monkeypatch.setattr(
+        bootstrap.sys,
+        "argv",
+        ["bootstrap", "--priority-batch", "700", "--no-stats", "--no-categories"],
+    )
+
+    bootstrap.main()
+
+    client.rpc.assert_called_once_with(
+        "enqueue_creator_syncs",
+        {"p_limit": 700, "p_min_subscribers": 0, "p_max_queue": 1000, "p_dry_run": False},
+    )
+    client.table.assert_not_called()
+
+
+def test_bootstrap_can_opt_in_to_terminal_archival(monkeypatch):
+    client = MagicMock()
+    client.rpc.return_value.execute.return_value = SimpleNamespace(data=[])
+    archive = MagicMock(return_value=4)
+    monkeypatch.setattr(bootstrap, "init_supabase", lambda: client)
+    monkeypatch.setattr(bootstrap, "archive_permanently_failed_creators", archive)
+    monkeypatch.setattr(bootstrap, "terminal_creator_auto_archive_enabled", lambda: True)
+    monkeypatch.setattr(
+        bootstrap.sys,
+        "argv",
+        ["bootstrap", "--priority-batch", "700", "--no-stats", "--no-categories"],
+    )
+
+    bootstrap.main()
+
+    archive.assert_called_once_with()
+    client.rpc.assert_called_once_with(
+        "enqueue_creator_syncs",
+        {"p_limit": 700, "p_min_subscribers": 0, "p_max_queue": 1000, "p_dry_run": False},
+    )
 
 
 def test_queue_creator_sync_rejects_archived_creator(monkeypatch):
@@ -560,6 +605,14 @@ class _BulkJobQuery:
         self.filters.append(("eq", args, kwargs))
         return self
 
+    def gte(self, *args, **kwargs):
+        self.filters.append(("gte", args, kwargs))
+        return self
+
+    def or_(self, *args, **kwargs):
+        self.filters.append(("or", args, kwargs))
+        return self
+
     def insert(self, payload):
         self.inserted = payload
         return self
@@ -589,7 +642,11 @@ def test_bulk_enqueue_uses_explicit_client_when_db_global_is_unset(monkeypatch):
     )
 
     assert (queued, skipped) == (1, 0)
-    assert table_calls == [db.CREATOR_SYNC_JOBS_TABLE, db.CREATOR_SYNC_JOBS_TABLE]
+    assert table_calls == [
+        db.CREATOR_SYNC_JOBS_TABLE,
+        db.CREATOR_SYNC_JOBS_TABLE,
+        db.CREATOR_SYNC_JOBS_TABLE,
+    ]
     assert insert_query.inserted == [
         {
             "creator_id": creator_id,
@@ -598,6 +655,70 @@ def test_bulk_enqueue_uses_explicit_client_when_db_global_is_unset(monkeypatch):
             "job_type": "sync_stats",
         }
     ]
+
+
+def test_legacy_bulk_enqueue_skips_recently_exhausted_creators(monkeypatch):
+    creator_ids = ["terminal-creator", "healthy-creator"]
+    inserted = []
+
+    class Query:
+        def __init__(self, rows=None):
+            self.rows = rows or []
+            self.filters = {}
+            self.payload = None
+
+        def select(self, *_args, **_kwargs):
+            return self
+
+        def in_(self, column, values):
+            self.filters[column] = values
+            return self
+
+        def eq(self, column, value):
+            self.filters[column] = value
+            return self
+
+        def gte(self, column, value):
+            self.filters[column] = value
+            return self
+
+        def or_(self, *_args, **_kwargs):
+            return self
+
+        def insert(self, payload):
+            self.payload = payload
+            return self
+
+        def execute(self):
+            if self.payload is not None:
+                inserted.extend(self.payload)
+                return SimpleNamespace(data=self.payload)
+            if self.filters.get("status") == "failed":
+                return SimpleNamespace(
+                    data=[
+                        {
+                            "creator_id": "terminal-creator",
+                            "completed_at": datetime.now(timezone.utc).isoformat(),
+                            "started_at": None,
+                            "created_at": None,
+                        }
+                    ]
+                )
+            return SimpleNamespace(data=[])
+
+    class Client:
+        def table(self, name):
+            assert name == db.CREATOR_SYNC_JOBS_TABLE
+            return Query()
+
+    monkeypatch.setattr(db, "supabase_client", None)
+
+    queued, skipped = db.queue_creator_sync_bulk(
+        creator_ids, source="bootstrap_unsynced", client=Client()
+    )
+
+    assert (queued, skipped) == (1, 1)
+    assert [job["creator_id"] for job in inserted] == ["healthy-creator"]
 
 
 def test_bulk_enqueue_chunks_large_active_job_lookups(monkeypatch):
