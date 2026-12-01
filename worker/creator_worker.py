@@ -2728,6 +2728,7 @@ async def process_creator_syncs():
     now = time.time()
     last_periodic_check = now
     last_extended_refresh = now
+    terminal_archival_failed = False
     last_reported_metrics = (0, 0, 0)  # (processed, failed, retried) at last INFO log
     PERIODIC_CHECK_INTERVAL = 1800  # queue invalid/failed creators every 30 min
     EXTENDED_REFRESH_INTERVAL = 3600  # refresh stale synced creators every 60 min
@@ -2757,26 +2758,35 @@ async def process_creator_syncs():
                         )
                         if archived_count:
                             logger.info("Archived %d terminally failed creators", archived_count)
+                        terminal_archival_failed = False
                     except Exception:
-                        logger.exception("Terminal creator archival failed; continuing maintenance")
+                        logger.exception(
+                            "Terminal creator archival failed; legacy queueing will be skipped"
+                        )
+                        terminal_archival_failed = True
 
-                invalid_count = queue_invalid_creators_for_retry(hours_since_last_sync=24)
-                logger.info("  queue_invalid_creators_for_retry: %d queued", invalid_count)
+                if not terminal_archival_failed:
+                    invalid_count = queue_invalid_creators_for_retry(hours_since_last_sync=24)
+                    logger.info("  queue_invalid_creators_for_retry: %d queued", invalid_count)
 
-                unsynced_count = _queue_unsynced_creators(batch_size=500)
-                total_queued = invalid_count + unsynced_count
-                logger.info(
-                    "✅ Periodic check complete: %d total creators queued "
-                    "(%d retry, %d first-time/never-synced)",
-                    total_queued,
-                    invalid_count,
-                    unsynced_count,
-                )
+                    unsynced_count = _queue_unsynced_creators(batch_size=500)
+                    total_queued = invalid_count + unsynced_count
+                    logger.info(
+                        "✅ Periodic check complete: %d total creators queued "
+                        "(%d retry, %d first-time/never-synced)",
+                        total_queued,
+                        invalid_count,
+                        unsynced_count,
+                    )
+                else:
+                    logger.error("Skipping legacy queue admission after archival failure")
             last_periodic_check = time.time()
 
         # ── Extended: refresh stale but healthy syncs ──────────────────────────
         if time.time() - last_extended_refresh > EXTENDED_REFRESH_INTERVAL:
-            if _external_scheduler_enabled():
+            if terminal_archival_failed:
+                logger.error("Skipping stale creator admission after archival failure")
+            elif _external_scheduler_enabled():
                 logger.info(
                     "Extended refresh admission skipped; external recovery scheduler is enabled"
                 )

@@ -652,7 +652,13 @@ async def ingest_creator(
 
     # Fetch comprehensive data from YouTube
     logger.info(f"[ingest_creator] Fetching data for: {channel_id}")
-    creator_data = await resolver.get_channel_data(channel_id)
+    try:
+        creator_data = await resolver.get_channel_data(channel_id)
+    except HttpError as error:
+        if is_quota_exhausted_error(error):
+            raise
+        logger.warning("[ingest_creator] YouTube fetch failed for %s: %s", channel_id, error)
+        return None
 
     if not creator_data:
         logger.warning(f"[ingest_creator] Failed to fetch: {channel_id}")

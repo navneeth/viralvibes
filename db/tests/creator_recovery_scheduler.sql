@@ -141,8 +141,8 @@ BEGIN
         RAISE EXCEPTION 'Partial attempt tracking failed';
     END IF;
     SELECT * INTO health FROM public.get_creator_recovery_health();
-    IF health.exhausted_partial <> 2 OR health.overdue_incomplete = 0 THEN
-        RAISE EXCEPTION 'Incomplete health did not retain original age or exhausted attempts';
+    IF health.exhausted_partial <> 1 OR health.overdue_incomplete = 0 THEN
+        RAISE EXCEPTION 'Incomplete health included an active job or lost exhausted attempts';
     END IF;
     UPDATE public.creators SET sync_status = 'synced' WHERE id = lpad('3', 32, '0')::uuid;
     IF EXISTS (SELECT 1 FROM public.creators WHERE id = lpad('3', 32, '0')::uuid
@@ -152,6 +152,31 @@ BEGIN
     IF has_function_privilege('anon', 'public.get_creator_recovery_health(integer)', 'EXECUTE')
        OR has_function_privilege('authenticated', 'public.enqueue_creator_syncs(integer,integer,integer,boolean)', 'EXECUTE') THEN
         RAISE EXCEPTION 'Recovery functions must remain service-role only';
+    END IF;
+END $$;
+ROLLBACK;
+BEGIN;
+INSERT INTO public.creators(id, channel_id, current_subscribers, sync_status, first_seen_at, last_synced_at)
+VALUES (lpad('3300', 32, '0')::uuid, 'UC' || lpad('3300', 22, '0'),
+        100000, 'pending', now() - interval '30 days', NULL);
+DO $$
+DECLARE health record;
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM public.creator_recovery_candidates(0)
+        WHERE creator_id = lpad('3300', 32, '0')::uuid AND bucket = '1_incomplete'
+    ) THEN
+        RAISE EXCEPTION 'Pending creator without last_synced_at was not classified as incomplete';
+    END IF;
+    SELECT * INTO health FROM public.get_creator_recovery_health(0);
+    IF health.overdue_incomplete <> 1 THEN
+        RAISE EXCEPTION 'Overdue pending creator was not reported before active admission';
+    END IF;
+    INSERT INTO public.creator_sync_jobs(creator_id, status)
+    VALUES (lpad('3300', 32, '0')::uuid, 'processing');
+    SELECT * INTO health FROM public.get_creator_recovery_health(0);
+    IF health.overdue_incomplete <> 0 THEN
+        RAISE EXCEPTION 'Active recovery job was still reported as overdue';
     END IF;
 END $$;
 ROLLBACK;

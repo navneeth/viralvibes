@@ -148,8 +148,8 @@ def _parse_args() -> argparse.Namespace:
     return args
 
 
-def _check_recovery_health(client) -> bool:
-    """Report scheduler health and return whether incomplete work is healthy."""
+def _check_recovery_health(client) -> tuple[int, int]:
+    """Report and return overdue and exhausted incomplete creator counts."""
     response = client.rpc("get_creator_recovery_health").execute()
     rows = response.data or []
     if not rows or not isinstance(rows[0], dict):
@@ -172,8 +172,7 @@ def _check_recovery_health(client) -> bool:
             overdue,
             exhausted,
         )
-        return False
-    return True
+    return overdue, exhausted
 
 
 def main() -> None:
@@ -189,7 +188,8 @@ def main() -> None:
     logger.info("✅ Supabase connected")
     total_queued = 0
     incomplete_queued = 0
-    recovery_health_ok = True
+    overdue_incomplete = 0
+    exhausted_partial = 0
 
     if not args.priority_preview and terminal_creator_auto_archive_enabled():
         archived = archive_permanently_failed_creators()
@@ -253,7 +253,7 @@ def main() -> None:
         logger.info("── Pass 1: never-synced skipped (--no-unsynced)")
 
     if args.check_recovery_health:
-        recovery_health_ok = _check_recovery_health(client)
+        overdue_incomplete, exhausted_partial = _check_recovery_health(client)
 
     # ── 2. Stale synced creators ──────────────────────────────────────────────
     if args.priority_batch is not None:
@@ -333,13 +333,15 @@ def main() -> None:
         logger.info("── Pass 6: total_categories skipped (--no-categories)")
 
     logger.info(f"✅ Bootstrap complete — {total_queued} total creators queued")
-    if not recovery_health_ok and incomplete_queued:
+    if exhausted_partial:
+        raise SystemExit(1)
+    if overdue_incomplete and incomplete_queued:
         logger.warning(
             "Recovery health remains overdue, but %d incomplete creator(s) were admitted; "
             "the scheduled worker will process them",
             incomplete_queued,
         )
-    elif not recovery_health_ok:
+    elif overdue_incomplete:
         raise SystemExit(1)
 
 

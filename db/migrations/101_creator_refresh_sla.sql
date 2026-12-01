@@ -1,5 +1,41 @@
 BEGIN;
 
+-- Refresh service levels balance incomplete recovery with subscriber-tiered freshness.
+CREATE OR REPLACE FUNCTION public.creator_recovery_candidates(
+    p_min_subscribers integer DEFAULT 0
+)
+RETURNS TABLE (
+    creator_id uuid, current_subscribers bigint, bucket text, eligible_since timestamptz
+)
+LANGUAGE sql STABLE
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+    WITH classified AS (
+        SELECT creator.id, creator.current_subscribers,
+               CASE
+                   WHEN creator.sync_status IN ('pending', 'synced_partial')
+                       THEN '1_incomplete'
+                   WHEN creator.last_synced_at IS NULL THEN '2_never_synced'
+                   ELSE '3_stale'
+               END AS bucket,
+               CASE
+                   WHEN creator.last_synced_at IS NULL
+                       THEN creator.first_seen_at AT TIME ZONE 'UTC'
+                   WHEN creator.sync_status = 'pending'
+                       THEN creator.last_synced_at + interval '72 hours'
+                   WHEN creator.sync_status IN ('synced_partial', 'failed')
+                       THEN creator.last_synced_at + interval '24 hours'
+                   WHEN COALESCE(creator.current_subscribers, 0) >= 10000000
+                       THEN creator.last_synced_at + interval '14 days'
+                   WHEN COALESCE(creator.current_subscribers, 0) >= 10000
+                       THEN creator.last_synced_at + interval '30 days'
+                   ELSE creator.last_synced_at + interval '540 days'
+               END AS eligible_since
+        FROM public.creators AS creator
+        WHERE creator.archived_at IS NULL
+          AND creator.sync_status IS DISTINCT FROM 'invalid'
+          AND creator.channel_id ~ '^UC[a-zA-Z0-9_-]{22}$'
+          AND COALESCE(creator.current_subscribers, 0) >= COALESCE(p_min_subscribers, 0)
           AND (creator.sync_status IS DISTINCT FROM 'synced_partial'
                OR creator.sync_completion_attempts < 3)
           AND NOT EXISTS (
@@ -26,10 +62,25 @@ BEGIN;
     WHERE classified.eligible_since <= statement_timestamp();
 $$;
 
-
+CREATE OR REPLACE FUNCTION public.enqueue_creator_syncs(
+    p_limit integer DEFAULT 700, p_min_subscribers integer DEFAULT 0,
+    p_max_queue integer DEFAULT 1000, p_dry_run boolean DEFAULT true
+)
+RETURNS TABLE (bucket text, selected bigint, lowest_subs bigint, highest_subs bigint, dry_run boolean)
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+    v_active bigint;
+    v_budget bigint;
+    v_overdue_incomplete bigint;
+    v_recovery_percent integer;
+    v_stale_percent integer;
+BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('public.enqueue_creator_syncs', 0));
     SELECT count(*) INTO v_active FROM public.creator_sync_jobs
     WHERE status IN ('pending', 'processing');
-
     v_budget := GREATEST(LEAST(
         COALESCE(p_limit, 0)::bigint, 700::bigint,
         LEAST(COALESCE(p_max_queue, 0)::bigint, 1000::bigint) - v_active
@@ -147,5 +198,58 @@ COMMENT ON FUNCTION public.enqueue_creator_syncs(integer, integer, integer, bool
 COMMENT ON FUNCTION public.creator_recovery_candidates(integer) IS
     'Scheduler candidates with a seven-day cooldown after an exhausted sync job. '
     'Old terminal failures re-enter recovery rather than remaining excluded forever.';
+
+CREATE OR REPLACE FUNCTION public.get_creator_recovery_health(p_min_subscribers integer DEFAULT 0)
+RETURNS TABLE (overdue_incomplete bigint, exhausted_partial bigint, oldest_incomplete_since timestamptz)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+    SELECT count(*) FILTER (
+               WHERE NOT has_active_job
+                 AND incomplete_since < statement_timestamp() - interval '7 days'
+           ),
+           count(*) FILTER (
+               WHERE NOT has_active_job
+                 AND sync_status = 'synced_partial'
+                 AND sync_completion_attempts >= 3
+           ),
+           min(incomplete_since) FILTER (WHERE NOT has_active_job)
+    FROM (
+        SELECT creator.id, creator.sync_status, creator.sync_completion_attempts,
+               COALESCE(creator.sync_incomplete_since, creator.last_synced_at,
+                        creator.first_seen_at AT TIME ZONE 'UTC') AS incomplete_since,
+               EXISTS (
+                   SELECT 1 FROM public.creator_sync_jobs AS job
+                   WHERE job.creator_id = creator.id
+                     AND job.status IN ('pending', 'processing')
+               ) AS has_active_job
+        FROM public.creators AS creator
+        WHERE creator.archived_at IS NULL
+          AND creator.sync_status IN ('pending', 'synced_partial')
+          AND COALESCE(creator.current_subscribers, 0) >= COALESCE(p_min_subscribers, 0)
+    ) incomplete;
+$$;
+
+CREATE OR REPLACE FUNCTION public.refresh_creator_sync_coverage(p_min_subscribers integer DEFAULT 0)
+RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+    IF NOT pg_try_advisory_xact_lock(hashtextextended('public.refresh_creator_sync_coverage', 0)) THEN
+        RETURN false;
+    END IF;
+    INSERT INTO public.creator_sync_coverage_snapshot
+        (singleton, sampled_at, min_subscribers, eligible_creators_without_job, oldest_eligible_since)
+    SELECT true, statement_timestamp(), COALESCE(p_min_subscribers, 0), count(*), min(eligible_since)
+    FROM public.creator_recovery_candidates(p_min_subscribers)
+    ON CONFLICT (singleton) DO UPDATE SET
+        sampled_at = EXCLUDED.sampled_at,
+        min_subscribers = EXCLUDED.min_subscribers,
+        eligible_creators_without_job = EXCLUDED.eligible_creators_without_job,
+        oldest_eligible_since = EXCLUDED.oldest_eligible_since;
+    RETURN true;
+END;
+$$;
 
 COMMIT;

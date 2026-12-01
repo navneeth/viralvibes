@@ -2,12 +2,12 @@ name: Creator Bootstrap
 
 # Prime the creator_sync_jobs queue BEFORE the worker runs.
 #
-# This runs 10 minutes before each hourly worker cycle to ensure jobs are ready.
+# This runs 10 minutes before each six-hour worker cycle to ensure jobs are ready.
 # Handles large-scale queuing (500+ creators) that would slow down worker startup.
 #
 # Architecture:
-#   1. Bootstrap (this file):  minute 50 of every hour
-#   2. Worker runs:            at the top of every hour
+#   1. Bootstrap (this file):  23:50, 05:50, 11:50, 17:50 UTC
+#   2. Worker runs:            00:00, 06:00, 12:00, 18:00 UTC
 #
 # Bootstrap handles:
 #   - Shared recovery/refresh admission for all creators, with subscriber-tiered
@@ -25,8 +25,8 @@ name: Creator Bootstrap
 
 on:
   schedule:
-    # 10 minutes before the hourly worker cycle.
-    - cron: '50 * * * *'
+    # 10 minutes before each six-hour worker cycle.
+    - cron: '50 23,5,11,17 * * *'
   workflow_dispatch:
 
 permissions:
@@ -85,7 +85,6 @@ jobs:
             "${SNAPSHOT_ARGS[@]}" \
             --priority-batch "${BOOTSTRAP_PRIORITY_BATCH}" \
             --check-recovery-health \
-            --no-stats \
             --no-categories
 
           echo ""

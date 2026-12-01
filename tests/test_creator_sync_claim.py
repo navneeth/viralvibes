@@ -97,6 +97,17 @@ def test_channel_fetch_normalizes_quota_errors(monkeypatch):
         asyncio.run(creator_worker._fetch_channel_data("UC" + "A" * 22))
 
 
+def test_ingest_creator_returns_none_for_non_quota_http_errors():
+    from googleapiclient.errors import HttpError
+
+    from services.channel_utils import ingest_creator
+
+    error = HttpError(SimpleNamespace(status=403, reason="Forbidden"), b"{}")
+    resolver = SimpleNamespace(get_channel_data=AsyncMock(side_effect=error))
+
+    assert asyncio.run(ingest_creator(channel_id="UC" + "A" * 22, resolver=resolver)) is None
+
+
 @pytest.mark.parametrize("exhausted", [False, True])
 def test_failed_sync_keeps_retry_fields_consistent(monkeypatch, exhausted):
     import db

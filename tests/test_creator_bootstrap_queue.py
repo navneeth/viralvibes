@@ -453,8 +453,7 @@ def test_priority_preview_skips_persistent_maintenance(monkeypatch):
     monkeypatch.setattr(
         bootstrap.sys,
         "argv",
-        ["bootstrap", "--priority-batch", "700", "--no-stats", "--no-categories"],
-        ["bootstrap", "--priority-batch", "700", "--no-stats", "--no-categories"],
+        ["bootstrap", "--priority-batch", "700", "--priority-preview"],
     )
 
     bootstrap.main()
@@ -472,25 +471,30 @@ def test_bootstrap_recovery_health_flag_requires_priority_scheduler(monkeypatch)
 @pytest.mark.parametrize(
     "row, expected",
     [
-        ({"overdue_incomplete": 0, "exhausted_partial": 0}, True),
-        ({"overdue_incomplete": 1, "exhausted_partial": 0}, False),
-        ({"overdue_incomplete": 0, "exhausted_partial": 2}, False),
+        ({"overdue_incomplete": 0, "exhausted_partial": 0}, (0, 0)),
+        ({"overdue_incomplete": 1, "exhausted_partial": 0}, (1, 0)),
+        ({"overdue_incomplete": 0, "exhausted_partial": 2}, (0, 2)),
     ],
 )
 def test_bootstrap_recovery_health_check_reports_failures(row, expected):
     client = MagicMock()
     client.rpc.return_value.execute.return_value = SimpleNamespace(data=[row])
 
-    assert bootstrap._check_recovery_health(client) is expected
+    assert bootstrap._check_recovery_health(client) == expected
     client.rpc.assert_called_once_with("get_creator_recovery_health")
 
 
 @pytest.mark.parametrize(
-    ("bucket", "should_fail"),
-    [("1_incomplete", False), ("2_never_synced", True), ("3_stale", True)],
+    ("bucket", "health", "should_fail"),
+    [
+        ("1_incomplete", {"overdue_incomplete": 1, "exhausted_partial": 0}, False),
+        ("2_never_synced", {"overdue_incomplete": 1, "exhausted_partial": 0}, True),
+        ("3_stale", {"overdue_incomplete": 1, "exhausted_partial": 0}, True),
+        ("1_incomplete", {"overdue_incomplete": 1, "exhausted_partial": 2}, True),
+    ],
 )
 def test_bootstrap_health_gate_requires_incomplete_admission_progress(
-    monkeypatch, bucket, should_fail
+    monkeypatch, bucket, health, should_fail
 ):
     client = MagicMock()
 
@@ -501,9 +505,7 @@ def test_bootstrap_health_gate_requires_incomplete_admission_progress(
                 data=[{"bucket": bucket, "selected": 10}]
             )
         elif name == "get_creator_recovery_health":
-            response.execute.return_value = SimpleNamespace(
-                data=[{"overdue_incomplete": 1, "exhausted_partial": 0}]
-            )
+            response.execute.return_value = SimpleNamespace(data=[health])
         return response
 
     client.rpc.side_effect = rpc
@@ -603,6 +605,14 @@ class _BulkJobQuery:
         self.filters.append(("eq", args, kwargs))
         return self
 
+    def gte(self, *args, **kwargs):
+        self.filters.append(("gte", args, kwargs))
+        return self
+
+    def or_(self, *args, **kwargs):
+        self.filters.append(("or", args, kwargs))
+        return self
+
     def insert(self, payload):
         self.inserted = payload
         return self
@@ -632,7 +642,11 @@ def test_bulk_enqueue_uses_explicit_client_when_db_global_is_unset(monkeypatch):
     )
 
     assert (queued, skipped) == (1, 0)
-    assert table_calls == [db.CREATOR_SYNC_JOBS_TABLE, db.CREATOR_SYNC_JOBS_TABLE]
+    assert table_calls == [
+        db.CREATOR_SYNC_JOBS_TABLE,
+        db.CREATOR_SYNC_JOBS_TABLE,
+        db.CREATOR_SYNC_JOBS_TABLE,
+    ]
     assert insert_query.inserted == [
         {
             "creator_id": creator_id,
@@ -641,6 +655,70 @@ def test_bulk_enqueue_uses_explicit_client_when_db_global_is_unset(monkeypatch):
             "job_type": "sync_stats",
         }
     ]
+
+
+def test_legacy_bulk_enqueue_skips_recently_exhausted_creators(monkeypatch):
+    creator_ids = ["terminal-creator", "healthy-creator"]
+    inserted = []
+
+    class Query:
+        def __init__(self, rows=None):
+            self.rows = rows or []
+            self.filters = {}
+            self.payload = None
+
+        def select(self, *_args, **_kwargs):
+            return self
+
+        def in_(self, column, values):
+            self.filters[column] = values
+            return self
+
+        def eq(self, column, value):
+            self.filters[column] = value
+            return self
+
+        def gte(self, column, value):
+            self.filters[column] = value
+            return self
+
+        def or_(self, *_args, **_kwargs):
+            return self
+
+        def insert(self, payload):
+            self.payload = payload
+            return self
+
+        def execute(self):
+            if self.payload is not None:
+                inserted.extend(self.payload)
+                return SimpleNamespace(data=self.payload)
+            if self.filters.get("status") == "failed":
+                return SimpleNamespace(
+                    data=[
+                        {
+                            "creator_id": "terminal-creator",
+                            "completed_at": datetime.now(timezone.utc).isoformat(),
+                            "started_at": None,
+                            "created_at": None,
+                        }
+                    ]
+                )
+            return SimpleNamespace(data=[])
+
+    class Client:
+        def table(self, name):
+            assert name == db.CREATOR_SYNC_JOBS_TABLE
+            return Query()
+
+    monkeypatch.setattr(db, "supabase_client", None)
+
+    queued, skipped = db.queue_creator_sync_bulk(
+        creator_ids, source="bootstrap_unsynced", client=Client()
+    )
+
+    assert (queued, skipped) == (1, 1)
+    assert [job["creator_id"] for job in inserted] == ["healthy-creator"]
 
 
 def test_bulk_enqueue_chunks_large_active_job_lookups(monkeypatch):
