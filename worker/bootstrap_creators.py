@@ -34,6 +34,7 @@ from db import (
     refresh_hero_stats_cache,
     refresh_total_categories,
     setup_logging,
+    terminal_creator_auto_archive_enabled,
 )
 from secrets_loader import load_secrets
 
@@ -187,11 +188,13 @@ def main() -> None:
 
     logger.info("✅ Supabase connected")
     total_queued = 0
+    incomplete_queued = 0
     recovery_health_ok = True
 
-    archived = 0 if args.priority_preview else archive_permanently_failed_creators()
-    if archived:
-        logger.info("Archived %d creators that exhausted sync retries", archived)
+    if not args.priority_preview and terminal_creator_auto_archive_enabled():
+        archived = archive_permanently_failed_creators()
+        if archived:
+            logger.info("Archived %d terminally failed creators", archived)
 
     if args.snapshot_refresh_batch:
         snapshot_dry_run = not args.snapshot_refresh_apply
@@ -237,7 +240,10 @@ def main() -> None:
         for bucket in response.data or []:
             logger.info("Shared scheduler: %s", bucket)
             if not args.priority_preview:
-                total_queued += int(bucket["selected"])
+                selected = int(bucket["selected"])
+                total_queued += selected
+                if bucket.get("bucket") == "1_incomplete":
+                    incomplete_queued += selected
     elif not args.no_unsynced:
         logger.info(f"── Pass 1: never-synced (batch={args.unsynced_batch})")
         queued = _queue_unsynced_creators(batch_size=args.unsynced_batch, client=client)
@@ -327,7 +333,13 @@ def main() -> None:
         logger.info("── Pass 6: total_categories skipped (--no-categories)")
 
     logger.info(f"✅ Bootstrap complete — {total_queued} total creators queued")
-    if not recovery_health_ok:
+    if not recovery_health_ok and incomplete_queued:
+        logger.warning(
+            "Recovery health remains overdue, but %d incomplete creator(s) were admitted; "
+            "the scheduled worker will process them",
+            incomplete_queued,
+        )
+    elif not recovery_health_ok:
         raise SystemExit(1)
 
 

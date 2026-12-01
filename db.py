@@ -1976,6 +1976,15 @@ def archive_permanently_failed_creators(max_retries: int = 3, limit: int = 100) 
         raise
 
 
+def terminal_creator_auto_archive_enabled() -> bool:
+    """Return whether scheduled workers may archive exhausted creators.
+
+    Deliberately opt-in: archived creators disappear from browse and country
+    listings even though their database rows remain available for recovery.
+    """
+    return os.getenv("CREATOR_WORKER_AUTO_ARCHIVE_TERMINAL_FAILURES", "").strip().lower() == "true"
+
+
 # =============================================================================
 # 📊 Creator Stats Management (NEW - Added for creator infrastructure)
 # =============================================================================

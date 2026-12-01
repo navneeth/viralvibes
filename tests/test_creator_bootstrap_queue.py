@@ -322,11 +322,6 @@ def test_bootstrap_passes_initialized_client_to_queue_helpers(
     monkeypatch.setattr(bootstrap, "init_supabase", lambda: client)
     monkeypatch.setattr(
         bootstrap,
-        "archive_permanently_failed_creators",
-        lambda: events.append("archive") or 2,
-    )
-    monkeypatch.setattr(
-        bootstrap,
         "_queue_unsynced_creators",
         lambda **kwargs: events.append("unsynced") or calls.append(kwargs) or 1,
     )
@@ -366,7 +361,7 @@ def test_bootstrap_passes_initialized_client_to_queue_helpers(
     else:
         bootstrap.main()
 
-    expected_events = ["archive"] + (["snapshot"] if snapshot_mode != "off" else [])
+    expected_events = ["snapshot"] if snapshot_mode != "off" else []
     if not (snapshot_rpc_error and snapshot_mode != "off"):
         expected_events += ["unsynced", "stale", "retry"]
     assert events == expected_events
@@ -424,7 +419,6 @@ def test_bootstrap_shared_scheduler_replaces_legacy_passes(monkeypatch, preview,
     if rpc_error:
         client.rpc.return_value.execute.side_effect = RuntimeError("scheduler unavailable")
     monkeypatch.setattr(bootstrap, "init_supabase", lambda: client)
-    monkeypatch.setattr(bootstrap, "archive_permanently_failed_creators", lambda: 0)
     legacy = MagicMock()
     monkeypatch.setattr(bootstrap, "_queue_unsynced_creators", legacy)
     monkeypatch.setattr(bootstrap, "_queue_creators_for_extended_refresh", legacy)
@@ -452,7 +446,6 @@ def test_priority_preview_skips_persistent_maintenance(monkeypatch):
     client.rpc.return_value.execute.return_value = SimpleNamespace(data=[])
     maintenance = MagicMock()
     monkeypatch.setattr(bootstrap, "init_supabase", lambda: client)
-    monkeypatch.setattr(bootstrap, "archive_permanently_failed_creators", maintenance)
     monkeypatch.setattr(bootstrap, "refresh_category_stats_cache", maintenance)
     monkeypatch.setattr(bootstrap, "refresh_hero_stats_cache", maintenance)
     monkeypatch.setattr(bootstrap, "refresh_creator_sync_coverage", maintenance)
@@ -460,7 +453,8 @@ def test_priority_preview_skips_persistent_maintenance(monkeypatch):
     monkeypatch.setattr(
         bootstrap.sys,
         "argv",
-        ["bootstrap", "--priority-batch", "700", "--priority-preview"],
+        ["bootstrap", "--priority-batch", "700", "--no-stats", "--no-categories"],
+        ["bootstrap", "--priority-batch", "700", "--no-stats", "--no-categories"],
     )
 
     bootstrap.main()
@@ -491,40 +485,89 @@ def test_bootstrap_recovery_health_check_reports_failures(row, expected):
     client.rpc.assert_called_once_with("get_creator_recovery_health")
 
 
-def test_bootstrap_skips_queueing_when_terminal_archival_fails(monkeypatch):
+@pytest.mark.parametrize(
+    ("bucket", "should_fail"),
+    [("1_incomplete", False), ("2_never_synced", True), ("3_stale", True)],
+)
+def test_bootstrap_health_gate_requires_incomplete_admission_progress(
+    monkeypatch, bucket, should_fail
+):
     client = MagicMock()
-    queue_unsynced = MagicMock()
-    queue_stale = MagicMock()
-    queue_retry = MagicMock()
+
+    def rpc(name, params=None):
+        response = MagicMock()
+        if name == "enqueue_creator_syncs":
+            response.execute.return_value = SimpleNamespace(
+                data=[{"bucket": bucket, "selected": 10}]
+            )
+        elif name == "get_creator_recovery_health":
+            response.execute.return_value = SimpleNamespace(
+                data=[{"overdue_incomplete": 1, "exhausted_partial": 0}]
+            )
+        return response
+
+    client.rpc.side_effect = rpc
     monkeypatch.setattr(bootstrap, "init_supabase", lambda: client)
-    monkeypatch.setattr(
-        bootstrap,
-        "archive_permanently_failed_creators",
-        MagicMock(side_effect=RuntimeError("archival unavailable")),
-    )
-    monkeypatch.setattr(bootstrap, "_queue_unsynced_creators", queue_unsynced)
-    monkeypatch.setattr(bootstrap, "_queue_creators_for_extended_refresh", queue_stale)
-    monkeypatch.setattr(bootstrap, "queue_invalid_creators_for_retry", queue_retry)
     monkeypatch.setattr(
         bootstrap.sys,
         "argv",
         [
             "bootstrap",
+            "--priority-batch",
+            "700",
+            "--check-recovery-health",
             "--no-stats",
             "--no-categories",
-            "--snapshot-refresh-batch",
-            "40",
-            "--snapshot-refresh-apply",
         ],
     )
 
-    with pytest.raises(RuntimeError, match="archival unavailable"):
+    if should_fail:
+        with pytest.raises(SystemExit) as exc_info:
+            bootstrap.main()
+        assert exc_info.value.code == 1
+    else:
         bootstrap.main()
 
-    queue_unsynced.assert_not_called()
-    queue_stale.assert_not_called()
-    queue_retry.assert_not_called()
-    client.rpc.assert_not_called()
+
+def test_bootstrap_queues_without_automatically_archiving_terminal_creators(monkeypatch):
+    client = MagicMock()
+    client.rpc.return_value.execute.return_value = SimpleNamespace(data=[])
+    monkeypatch.setattr(bootstrap, "init_supabase", lambda: client)
+    monkeypatch.setattr(
+        bootstrap.sys,
+        "argv",
+        ["bootstrap", "--priority-batch", "700", "--no-stats", "--no-categories"],
+    )
+
+    bootstrap.main()
+
+    client.rpc.assert_called_once_with(
+        "enqueue_creator_syncs",
+        {"p_limit": 700, "p_min_subscribers": 0, "p_max_queue": 1000, "p_dry_run": False},
+    )
+    client.table.assert_not_called()
+
+
+def test_bootstrap_can_opt_in_to_terminal_archival(monkeypatch):
+    client = MagicMock()
+    client.rpc.return_value.execute.return_value = SimpleNamespace(data=[])
+    archive = MagicMock(return_value=4)
+    monkeypatch.setattr(bootstrap, "init_supabase", lambda: client)
+    monkeypatch.setattr(bootstrap, "archive_permanently_failed_creators", archive)
+    monkeypatch.setattr(bootstrap, "terminal_creator_auto_archive_enabled", lambda: True)
+    monkeypatch.setattr(
+        bootstrap.sys,
+        "argv",
+        ["bootstrap", "--priority-batch", "700", "--no-stats", "--no-categories"],
+    )
+
+    bootstrap.main()
+
+    archive.assert_called_once_with()
+    client.rpc.assert_called_once_with(
+        "enqueue_creator_syncs",
+        {"p_limit": 700, "p_min_subscribers": 0, "p_max_queue": 1000, "p_dry_run": False},
+    )
 
 
 def test_queue_creator_sync_rejects_archived_creator(monkeypatch):

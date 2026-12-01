@@ -34,6 +34,7 @@ from typing import Optional
 
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
+
 from services.youtube_errors import is_quota_exhausted_error
 from validators import ChannelIDValidator
 
@@ -275,7 +276,7 @@ class YouTubeResolver:
                 )
                 raise
             logger.error(f"[YouTubeResolver] Failed to fetch {channel_id}: {e}")
-            return None
+            raise
 
     async def get_channel_category_distribution(
         self,
