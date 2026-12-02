@@ -246,25 +246,37 @@ BEGIN;
 INSERT INTO public.creators(id, channel_id, sync_status, first_seen_at)
 VALUES
     (lpad('8201', 32, '0')::uuid, 'UC' || lpad('8201', 22, '0'), 'synced', now() - interval '100 days'),
-    (lpad('8202', 32, '0')::uuid, 'UC' || lpad('8202', 22, '0'), 'synced', now() - interval '100 days');
-INSERT INTO public.creator_sync_jobs(creator_id, status, job_type, error_message)
+    (lpad('8202', 32, '0')::uuid, 'UC' || lpad('8202', 22, '0'), 'synced', now() - interval '100 days'),
+    (lpad('8203', 32, '0')::uuid, 'UC' || lpad('8203', 22, '0'), 'synced', now() - interval '100 days'),
+    (lpad('8204', 32, '0')::uuid, 'UC' || lpad('8204', 22, '0'), 'synced', now() - interval '100 days');
+UPDATE public.creators SET availability_status = 'available', availability_checked_at = now() - interval '1 hour'
+WHERE id IN (lpad('8201', 32, '0')::uuid, lpad('8204', 32, '0')::uuid);
+INSERT INTO public.creator_sync_jobs(creator_id, status, job_type, error_message, started_at, completed_at)
 VALUES
     (lpad('8201', 32, '0')::uuid, 'failed', 'sync_stats',
      'Channel not found on YouTube: UC' || lpad('8201', 22, '0') ||
-     ' (permanent ' || chr(8212) || ' max retries reached)'),
+     ' (permanent ' || chr(8212) || ' max retries reached)', now() - interval '2 hours', now() - interval '5 minutes'),
     (lpad('8202', 32, '0')::uuid, 'failed', 'sync_stats',
-     'Channel not found on YouTube: UC' || lpad('8202', 22, '0') || ' (unrelated failure)');
+     'Channel not found on YouTube: UC' || lpad('8202', 22, '0') || ' (unrelated failure)', NULL, NULL),
+    (lpad('8203', 32, '0')::uuid, 'failed', 'sync_stats',
+     'Channel not found on YouTube: UC' || lpad('8203', 22, '0'), NULL, now()),
+    (lpad('8204', 32, '0')::uuid, 'failed', 'sync_stats',
+     'Channel not found on YouTube: UC' || lpad('8204', 22, '0'), now() - interval '3 hours', now() - interval '2 hours');
 DO $$
 BEGIN
-    IF (SELECT count(*) FROM public.creator_availability_candidates(50, true, '{}')) <> 1
+    IF (SELECT count(*) FROM public.creator_availability_candidates(50, true, '{}')) <> 2
        OR NOT EXISTS (SELECT 1 FROM public.creator_availability_candidates(50, true, '{}')
-                      WHERE creator_id = lpad('8201', 32, '0')::uuid) THEN
+                      WHERE creator_id = lpad('8201', 32, '0')::uuid)
+       OR NOT EXISTS (SELECT 1 FROM public.creator_availability_candidates(50, true, '{}')
+                      WHERE creator_id = lpad('8203', 32, '0')::uuid) THEN
         RAISE EXCEPTION 'Terminal missing-channel errors were not matched precisely';
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM public.creator_availability_candidates(50, false, '{}',
+    IF (SELECT count(*) FROM public.creator_availability_candidates(50, false, '{}',
+        ARRAY(SELECT id FROM public.creator_sync_jobs WHERE creator_id = lpad('8201', 32, '0')::uuid))) <> 1
+       OR NOT EXISTS (SELECT 1 FROM public.creator_availability_candidates(50, false, '{}',
         ARRAY(SELECT id FROM public.creator_sync_jobs WHERE creator_id = lpad('8201', 32, '0')::uuid))
         WHERE creator_id = lpad('8201', 32, '0')::uuid) THEN
-        RAISE EXCEPTION 'Targeted terminal missing-channel error was not selected';
+        RAISE EXCEPTION 'Targeted terminal lookup returned incorrect candidates';
     END IF;
 END $$;
 ROLLBACK;

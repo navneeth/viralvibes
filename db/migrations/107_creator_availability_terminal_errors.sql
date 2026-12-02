@@ -41,7 +41,10 @@ BEGIN
           AND creator.availability_status IS DISTINCT FROM 'unavailable'
           AND (p_job_ids IS NULL OR job.id = ANY(p_job_ids))
           AND (creator.availability_checked_at IS NULL
-               OR COALESCE(job.started_at, job.created_at) > creator.availability_checked_at)
+               OR (CASE WHEN job.status = 'failed'
+                    THEN COALESCE(job.completed_at, job.started_at, job.created_at)
+                    ELSE COALESCE(job.started_at, job.created_at) END)
+                > creator.availability_checked_at)
     )
     SELECT creator.id, creator.channel_id, creator.availability_status, creator.last_synced_at, creator.availability_checked_at
     FROM candidate_ids JOIN public.creators AS creator ON creator.id = candidate_ids.id
