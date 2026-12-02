@@ -11,8 +11,8 @@ from constants import (
     CREATOR_SYNC_READY_WARNING_HOURS,
     CREATOR_SYNC_STALL_HOURS,
 )
-from routes.admin import _fetch_creator_sync_health
-from views.admin import _CreatorSyncHealthSection
+from routes.admin import _fetch_availability_health, _fetch_creator_sync_health
+from views.admin import _AvailabilityDoctorSection, _CreatorSyncHealthSection
 
 
 NOW = datetime(2026, 10, 26, 12, tzinfo=timezone.utc)
@@ -52,6 +52,121 @@ def _render(data):
         if len(row) == 2 and all(child.tag == "span" for child in row)
     }
     return " ".join(root.itertext()), rows
+
+
+def test_availability_doctor_section_shows_counts_and_delayed_queue_gate():
+    data = {
+        "availability_health_available": True,
+        "availability_suspected_active": 12,
+        "availability_suspected_archived": 2,
+        "availability_unavailable_active": 34,
+        "availability_unavailable_archived": 3,
+        "availability_due": 5,
+        "availability_oldest_due_secs": 3600,
+        "availability_last_checked_secs": 120,
+        "creator_sync_health_available": True,
+        "creator_sync_ready_jobs": 0,
+        "creator_sync_delayed_jobs": 1,
+        "creator_sync_processing_jobs": 0,
+    }
+    text = " ".join(fromstring(str(_AvailabilityDoctorSection(data))).itertext())
+    assert all(
+        value in text for value in ["Suspected (archived)", "12", "34", "5", "Blocked", "2m ago"]
+    )
+
+
+def test_availability_doctor_section_queue_clear_does_not_imply_doctor_ran():
+    data = {
+        "creator_sync_health_available": True,
+        "creator_sync_ready_jobs": 0,
+        "creator_sync_delayed_jobs": 0,
+        "creator_sync_processing_jobs": 0,
+    }
+    text = " ".join(fromstring(str(_AvailabilityDoctorSection(data))).itertext())
+    assert "Clear" in text
+    assert "Unavailable" in text
+    assert "Healthy" not in text
+
+
+def test_availability_doctor_section_handles_unavailable_metrics():
+    text = " ".join(fromstring(str(_AvailabilityDoctorSection({}))).itertext())
+    assert "Unavailable" in text
+    assert "Never" not in text
+
+
+def test_availability_health_reads_counts_and_check_timestamps():
+    client = MagicMock()
+    client.rpc.return_value.execute.return_value.data = [
+        {
+            "suspected_active": 12,
+            "suspected_archived": 2,
+            "unavailable_active": 34,
+            "unavailable_archived": 3,
+            "due": 5,
+            "oldest_due_at": _ago(3),
+            "last_checked_at": _ago(1),
+        }
+    ]
+    result = _fetch_availability_health(client, NOW)
+    assert result["availability_health_available"]
+    assert result["availability_suspected_active"] == 12
+    assert result["availability_unavailable_archived"] == 3
+    assert result["availability_due"] == 5
+    assert result["availability_oldest_due_secs"] == 3 * 3600
+    assert result["availability_last_checked_secs"] == 3600
+    client.rpc.assert_called_once_with("get_creator_availability_health", {})
+
+
+def test_availability_health_empty_backlog_is_not_an_error():
+    client = MagicMock()
+    client.rpc.return_value.execute.return_value.data = [
+        {
+            "suspected_active": 0,
+            "suspected_archived": 0,
+            "unavailable_active": 0,
+            "unavailable_archived": 0,
+            "due": 0,
+            "oldest_due_at": None,
+            "last_checked_at": None,
+        }
+    ]
+    result = _fetch_availability_health(client, NOW)
+    assert result["availability_health_available"]
+    text = " ".join(fromstring(str(_AvailabilityDoctorSection(result))).itertext())
+    assert "Never" in text
+
+
+def test_availability_health_query_failure_is_unavailable():
+    client = MagicMock()
+    client.rpc.return_value.execute.side_effect = RuntimeError("timeout")
+    result = _fetch_availability_health(client, NOW)
+    assert not result["availability_health_available"]
+    assert result["availability_due"] is None
+    assert client.rpc.return_value.execute.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {},
+        {"suspected_active": True},
+        {"suspected_active": -1},
+        {
+            "suspected_active": 0,
+            "suspected_archived": 0,
+            "unavailable_active": 0,
+            "unavailable_archived": 0,
+            "due": 1,
+            "oldest_due_at": None,
+        },
+    ],
+)
+def test_availability_health_invalid_response_is_unavailable(row):
+    client = MagicMock()
+    client.rpc.return_value.execute.return_value.data = [row]
+    result = _fetch_availability_health(client, NOW)
+    assert not result["availability_health_available"]
+    assert result["availability_due"] is None
 
 
 def test_creator_sync_health_reads_aggregate_and_converts_ages():

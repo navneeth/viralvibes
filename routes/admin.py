@@ -228,6 +228,62 @@ def _fetch_creator_sync_health(sc, now: datetime) -> dict:
     return data
 
 
+def _fetch_availability_health(sc, now: datetime) -> dict:
+    data = {
+        "availability_health_available": False,
+        "availability_suspected_active": None,
+        "availability_suspected_archived": None,
+        "availability_unavailable_active": None,
+        "availability_unavailable_archived": None,
+        "availability_due": None,
+        "availability_oldest_due_secs": None,
+        "availability_last_checked_secs": None,
+    }
+    try:
+        response = _db_execute_readonly_without_read_timeout(
+            lambda: sc.rpc("get_creator_availability_health", {}).execute()
+        )
+        rows = response.data or []
+        if len(rows) != 1 or not isinstance(rows[0], dict):
+            raise ValueError("Availability health RPC returned an invalid row")
+        row = rows[0]
+        counts = {}
+        for name in (
+            "suspected_active",
+            "suspected_archived",
+            "unavailable_active",
+            "unavailable_archived",
+            "due",
+        ):
+            value = row[name]
+            if isinstance(value, bool) or not isinstance(value, (int, str)) or int(value) < 0:
+                raise ValueError(f"Invalid availability count: {name}")
+            counts[f"availability_{name}"] = int(value)
+
+        def age(name, required=False):
+            raw = row.get(name)
+            if raw is None and not required:
+                return None
+            timestamp = parse_iso_utc(raw)
+            if timestamp is None:
+                raise ValueError(f"Invalid availability timestamp: {name}")
+            return max(0, int((now - timestamp).total_seconds()))
+
+        oldest_due = age("oldest_due_at", required=counts["availability_due"] > 0)
+        last_checked = age("last_checked_at")
+        data.update(counts)
+        data.update(
+            {
+                "availability_health_available": True,
+                "availability_oldest_due_secs": oldest_due,
+                "availability_last_checked_secs": last_checked,
+            }
+        )
+    except Exception:
+        logger.exception("[Admin] Creator availability health query failed")
+    return data
+
+
 def _fetch_admin_data() -> dict:
     """
     Fetch all data for the admin dashboard. Returns a flat dict; every key has
@@ -323,6 +379,7 @@ def _fetch_admin_data() -> dict:
 
     # ── Creator sync health ───────────────────────────────────────────────────
     data.update(_fetch_creator_sync_health(sc, now))
+    data.update(_fetch_availability_health(sc, now))
 
     # ── Creator inventory ──────────────────────────────────────────────────────
     try:

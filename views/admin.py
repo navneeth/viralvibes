@@ -539,6 +539,62 @@ def _CreatorSyncHealthSection(data: dict) -> Div:
     )
 
 
+def _AvailabilityDoctorSection(data: dict) -> Div:
+    available = data.get("availability_health_available", False)
+    queue_available = data.get("creator_sync_health_available", False)
+    queue_counts = (
+        data.get("creator_sync_ready_jobs"),
+        data.get("creator_sync_delayed_jobs"),
+        data.get("creator_sync_processing_jobs"),
+    )
+    if not queue_available or any(
+        isinstance(value, bool) or not isinstance(value, int) or value < 0 for value in queue_counts
+    ):
+        queue_available = False
+        queue_status = "Unavailable"
+    else:
+        queue_status = "Blocked" if any(queue_counts) else "Clear"
+
+    def count(name):
+        return f"{data[name]:,}" if available else "Unavailable"
+
+    oldest_due = data.get("availability_oldest_due_secs")
+    last_checked = data.get("availability_last_checked_secs")
+    return Card(
+        DivFullySpaced(
+            H3(
+                "Availability Doctor",
+                cls="text-sm font-mono uppercase tracking-widest text-muted-foreground",
+            ),
+            Span(
+                f"Queue {queue_status.lower()}" if queue_available else "Queue status unavailable",
+                cls="text-xs font-semibold text-muted-foreground",
+            ),
+            cls="mb-2",
+        ),
+        _KVRow("Suspected", count("availability_suspected_active")),
+        _KVRow("Suspected (archived)", count("availability_suspected_archived")),
+        _KVRow("Unavailable", count("availability_unavailable_active")),
+        _KVRow("Unavailable (archived)", count("availability_unavailable_archived")),
+        _KVRow("Due by schedule", count("availability_due")),
+        _KVRow("Oldest due", _fmt_age(oldest_due) if available else "Unavailable"),
+        _KVRow(
+            "Last channel check",
+            (
+                (_fmt_ago(last_checked) if last_checked is not None else "Never")
+                if available
+                else "Unavailable"
+            ),
+        ),
+        _KVRow("Queue gate", queue_status),
+        _KVRow("Ready jobs", f"{queue_counts[0]:,}" if queue_available else "Unavailable"),
+        _KVRow("Retry-delayed jobs", f"{queue_counts[1]:,}" if queue_available else "Unavailable"),
+        _KVRow("Processing jobs", f"{queue_counts[2]:,}" if queue_available else "Unavailable"),
+        body_cls="p-5",
+        cls="mb-6 border-l-4 border-gray-300",
+    )
+
+
 def _InventorySection(data: dict) -> Div:
     total = data["total_creators"]
     invisible = total - data["visible"]
@@ -846,6 +902,7 @@ def AdminPage(data: dict, refreshed_at: str = "") -> FT:
             _RevenueSection(data),
             _QueueSection(data),
             _CreatorSyncHealthSection(data),
+            _AvailabilityDoctorSection(data),
             _InventorySection(data),
             _FreshnessSection(data),
             _DataQualitySection(data),
