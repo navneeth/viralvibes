@@ -3390,6 +3390,14 @@ def _render_similar_creators(
                             ),
                             cls="flex items-center gap-1.5 mt-0.5",
                         ),
+                        (
+                            P(
+                                "Unavailable on YouTube; historical data",
+                                cls="text-[10px] text-amber-700 dark:text-amber-300 mt-1",
+                            )
+                            if c.get("availability_status") == "unavailable"
+                            else None
+                        ),
                     ),
                     cls="flex flex-col",
                 ),

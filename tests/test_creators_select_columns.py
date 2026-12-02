@@ -88,6 +88,10 @@ def test_peer_export_projection_includes_topic_provenance():
     } <= columns
 
 
+def test_peer_display_projection_includes_availability_status():
+    assert "availability_status" in _split_columns(_PEER_CREATOR_FIELDS_FOR_DISPLAY)
+
+
 @pytest.mark.parametrize(
     "projection", [_PEER_CREATOR_FIELDS_FOR_DISPLAY, _PEER_CREATOR_FIELDS_WITH_CONTACT]
 )

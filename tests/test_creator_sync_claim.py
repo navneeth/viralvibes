@@ -87,6 +87,9 @@ def test_batch_channel_availability_distinguishes_matches_and_errors(monkeypatch
     execute.return_value = {"items": [{"id": "UC" + "C" * 22}]}
     with pytest.raises(ValueError):
         asyncio.run(resolver.check_channel_availability([first]))
+    execute.return_value = {"items": [{"id": first}, {"id": first}]}
+    with pytest.raises(ValueError, match="Duplicate channel"):
+        asyncio.run(resolver.check_channel_availability([first, second]))
     execute.side_effect = RuntimeError("API failure")
     with pytest.raises(RuntimeError):
         asyncio.run(resolver.check_channel_availability([first]))

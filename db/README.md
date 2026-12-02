@@ -49,7 +49,7 @@ done
 
 ## Current Migrations
 
-### Creator Availability Doctor (102-103)
+### Creator Availability Doctor (102-105)
 
 This opt-in doctor checks channels associated with explicit YouTube not-found
 errors and rechecks previously missing channels. A successful `channels.list`
@@ -67,6 +67,8 @@ Rechecks are due after 30 days, then every 90 days. A returned channel
 clears the notice and returns unarchived records to normal eligibility; archived
 records stay archived and need separate review. Processing jobs and results
 whose channel, last sync, or previous observation changed are skipped.
+Archived creators with matching failures remain eligible for doctor checks;
+positive results do not automatically unarchive them.
 
 Roll out in this order:
 
@@ -75,7 +77,10 @@ Roll out in this order:
 2. Apply migration 102 after 101. Run migration 103 with psql autocommit, not a
   transaction-wrapping runner; it builds two concurrent indexes. Check the
   returned `indisvalid` and `indisready` values. If an index build was
-  interrupted, `IF NOT EXISTS` does not repair an invalid index.
+  interrupted, `IF NOT EXISTS` does not repair an invalid index. Apply migration
+  104 next, then run 105 separately to validate the constraint without holding
+  the initial `ALTER TABLE` lock during the table scan. If 102 and 103 were
+  already applied, apply 104 and 105 after the test gates; do not rerun 102.
 3. Configure the Supabase service credentials and the creator YouTube API key in
   the runtime environment. Never pass credentials as command-line arguments.
 4. Preview up to 147 candidates, using at most three YouTube calls:

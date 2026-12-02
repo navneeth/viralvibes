@@ -8,7 +8,7 @@ ALTER TABLE public.creators
 
 ALTER TABLE public.creators DROP CONSTRAINT IF EXISTS creators_availability_status_check;
 ALTER TABLE public.creators ADD CONSTRAINT creators_availability_status_check
-    CHECK (availability_status IS NULL OR availability_status IN ('available', 'suspected', 'unavailable'));
+    CHECK (availability_status IS NULL OR availability_status IN ('available', 'suspected', 'unavailable')) NOT VALID;
 
 CREATE OR REPLACE FUNCTION public.creator_recovery_candidates(p_min_subscribers integer DEFAULT 0)
 RETURNS TABLE (creator_id uuid, current_subscribers bigint, bucket text, eligible_since timestamptz)

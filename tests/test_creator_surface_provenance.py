@@ -161,3 +161,12 @@ def test_missing_channel_is_labeled_as_historical_on_profile_and_card():
     assert "Channel unavailable on YouTube" in card
     assert "historical snapshot" in card
     assert "Channel unavailable on YouTube" not in to_xml(render_creator_profile_page(_creator()))
+
+
+def test_missing_embedding_peer_is_labeled_on_profile_rail():
+    from views.creators import render_creator_profile_page
+
+    peer = _creator(id="bbbbbbbb-cccc-dddd-eeee-ffffffffffff", availability_status="unavailable")
+    profile = to_xml(render_creator_profile_page(_creator(), embedding_peers=[peer]))
+
+    assert "Unavailable on YouTube; historical data" in profile

@@ -258,6 +258,8 @@ class YouTubeResolver:
         for item in response["items"]:
             if not isinstance(item, dict) or item.get("id") not in channel_ids:
                 raise ValueError("Unexpected channel in availability response")
+            if item["id"] in returned:
+                raise ValueError("Duplicate channel in availability response")
             returned.add(item["id"])
         return returned
 
