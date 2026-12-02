@@ -1,0 +1,1 @@
+ALTER TABLE public.creators VALIDATE CONSTRAINT creators_availability_status_check;

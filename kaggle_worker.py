@@ -414,6 +414,7 @@ async def run(
     refresh_creator_ids: Optional[list[str]] = None,
     refresh_auto: bool = False,
     refresh_dry_run: bool = True,
+    availability_doctor: bool = False,
 ) -> None:
     """
     Run the creator worker loop in-process for Kaggle.
@@ -429,6 +430,7 @@ async def run(
         refresh_auto: After pending and processing jobs drain, select a bounded refresh batch.
             Wait up to eight hours for delayed retries before skipping automatic refresh.
         refresh_dry_run: Preview the remaining-capacity pilot unless explicitly False.
+        availability_doctor: Check one availability batch after the active queue drains.
     """
     import worker.creator_worker as _cw
 
@@ -669,6 +671,22 @@ async def run(
                         )
                         continue
                     logger.info("No eligible unknown-activity pilot jobs were enqueued")
+                if availability_doctor and not refresh_pilot_active and not stop_event.is_set():
+                    from worker.creator_availability import check_candidates
+
+                    try:
+                        if _cw.supabase_client is None or _cw.youtube_resolver is None:
+                            raise RuntimeError(
+                                "Availability doctor dependencies are not initialized"
+                            )
+                        checked = await check_candidates(
+                            _cw.supabase_client, _cw.youtube_resolver, apply=True, after_drain=True
+                        )
+                        if checked:
+                            metrics.youtube_credits_used += 1
+                        logger.info("Availability doctor checked %d creator(s)", len(checked))
+                    except Exception:
+                        logger.exception("Availability doctor failed; no automatic retry this run")
                 stop_reason = (
                     "Refresh pilot has no currently eligible jobs; delayed retries may remain"
                     if refresh_pilot_active

@@ -237,6 +237,32 @@ class YouTubeResolver:
         logger.warning(f"[YouTubeResolver] ❌ Could not resolve: {handle}")
         return None
 
+    async def check_channel_availability(self, channel_ids: list[str]) -> set[str]:
+        """Return the IDs YouTube returned for a complete batch of up to 50 IDs."""
+        if not channel_ids or len(channel_ids) > 50 or len(set(channel_ids)) != len(channel_ids):
+            raise ValueError("Expected between 1 and 50 distinct channel IDs")
+        if any(not self._validator.is_valid(channel_id) for channel_id in channel_ids):
+            raise ValueError("Invalid channel ID in availability batch")
+
+        request = (
+            self._get_youtube_client()
+            .channels()
+            .list(part="id", id=",".join(channel_ids), maxResults=50)
+        )
+        response = await self._execute_async(request)
+        if not isinstance(response, dict) or not isinstance(response.get("items"), list):
+            raise ValueError("Invalid YouTube channel availability response")
+        if response.get("nextPageToken"):
+            raise ValueError("Incomplete YouTube channel availability response")
+        returned = set()
+        for item in response["items"]:
+            if not isinstance(item, dict) or item.get("id") not in channel_ids:
+                raise ValueError("Unexpected channel in availability response")
+            if item["id"] in returned:
+                raise ValueError("Duplicate channel in availability response")
+            returned.add(item["id"])
+        return returned
+
     async def get_channel_data(self, channel_id: str) -> Optional[dict]:
         """
         Fetch and normalize comprehensive channel data from YouTube API.

@@ -193,6 +193,22 @@ def test_kaggle_dispatches_resolve_and_add_jobs_without_creator_id(monkeypatch, 
     pool.record_job.assert_called_once_with()
 
 
+def test_availability_doctor_is_opt_in_after_empty_polls(monkeypatch, pilot_client):
+    import worker.creator_availability as doctor
+
+    _fake_pool(monkeypatch)
+    monkeypatch.setattr(kaggle_worker, "_fetch_pending_jobs", MagicMock(return_value=[]))
+    check = AsyncMock(return_value=[])
+    monkeypatch.setattr(doctor, "check_candidates", check)
+    asyncio.run(kaggle_worker.run(max_empty_polls=1))
+    check.assert_not_awaited()
+
+    asyncio.run(kaggle_worker.run(max_empty_polls=1, availability_doctor=True))
+    check.assert_awaited_once_with(
+        pilot_client, creator_worker.youtube_resolver, apply=True, after_drain=True
+    )
+
+
 def test_pilot_defaults_to_dry_run_after_normal_queue_drains(monkeypatch, pilot_client):
     _fake_pool(monkeypatch)
     events = []

@@ -3103,7 +3103,7 @@ _PEER_CREATOR_FIELDS_FOR_DISPLAY = (
     "channel_thumbnail_url, channel_description, "
     "current_subscribers, current_view_count, current_video_count, "
     "subscribers_change_30d, views_change_30d, growth_window_days, channel_age_days, "
-    "topic_categories, is_made_for_kids, hidden_subscriber_count, sync_status, "
+    "topic_categories, is_made_for_kids, hidden_subscriber_count, sync_status, availability_status, "
     "engagement_score, quality_grade, primary_category, "
     "country_code, default_language, "
     "has_contact_info, contact_signals_extracted_at"
@@ -3751,7 +3751,7 @@ _CREATORS_LIST_COLUMNS = (
     # Flags
     "is_made_for_kids,has_long_upload_status,hidden_subscriber_count,official,"
     # Bookkeeping
-    "sync_status"
+    "sync_status,availability_status"
 )
 
 

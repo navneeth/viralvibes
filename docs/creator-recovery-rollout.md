@@ -1,0 +1,182 @@
+# Creator Recovery Rollout
+
+## Scope
+
+This is the first recovery release, not the complete operator-tooling project.
+It replaces scheduled legacy admission with a shared database scheduler for
+creators with at least 10,000 subscribers. It does not increase YouTube quota,
+override country data, ingest TadeVlogs, or automatically correct Linh Nhi.
+Low-subscriber recovery, country overrides, the operator repair UI, add-flow
+improvements, a guaranteed country top-100 SLA, and weekly country audits remain
+separate follow-up work.
+
+Recovery policy:
+
+- Non-null-timestamp Pending records become eligible after 72 hours.
+- Never-synced records are eligible immediately, including Cadel and Mia.
+- Partial completion retries become eligible after 24 hours. Three partial
+  snapshot writes stop automatic completion attempts without archiving the row.
+- Other non-invalid, non-archived records become eligible after 30 days;
+  failed records may retry after 24 hours unless their job exhausted retries.
+- Valid channel IDs and absence of an active job are checked before selection.
+- Each run admits at most 650 jobs, with at most 1,000 pending/processing jobs.
+- While overdue incomplete work exists, 80% of available slots prioritize
+  incomplete and never-synced creators, with incomplete creators selected first.
+  After the overdue-incomplete count reaches zero, recovery returns to 16%.
+- Steady-state stale slots use 2%, 32%, 42%, 15%, and 9% weights for the
+  10M+, 1M-10M, 50K-1M, 10K-50K, and under-10K tiers. These are an initial
+  approximation of the observed 14/30/540-day demand, not a proven SLA.
+- Seven-day incomplete age and exhausted partial attempts fail the bootstrap
+  workflow only when no incomplete creators can be admitted; successful recovery
+  admission logs the remaining health warning without turning every hourly run
+  red. Enable Actions failure notifications for genuine scheduler stalls.
+- The incomplete age survives partial retries. A successful full sync clears it
+  and resets the completion-attempt counter.
+
+An empty YouTube channel response and non-quota HTTP/network errors follow the
+same bounded retry policy; neither authorizes deletion of the creator row.
+Terminal archival code remains in bootstrap, creator-worker, and Render-worker
+maintenance paths, but is disabled unless
+`CREATOR_WORKER_AUTO_ARCHIVE_TERMINAL_FAILURES=true` is explicitly configured.
+Quota exhaustion stops the worker and uses the existing quota retry path.
+
+The scheduled bootstrap runs hourly at minute 50 and admits up to 650 jobs. It
+skips category/hero stats maintenance; the weekly workflow remains responsible
+for those caches. The existing GitHub worker continues its six-hour schedule,
+processing up to 700 jobs/run with a fresh process per job and its configured
+single API key. Kaggle remains the bulk runner and rotates across its configured
+project keys. If both runners use keys from the same project, their usage shares
+that project's 10K daily quota. Actual usage must be monitored; hourly bootstrap
+admission is not a guaranteed freshness SLA.
+
+The legacy `creator_sync_candidates` API remains unchanged for the existing
+unknown-activity pilot. Scheduled admission and the coverage snapshot now use
+`creator_recovery_candidates`. Manual legacy CLI passes and non-Actions workers
+remain available; scheduled Actions workers set
+`CREATOR_WORKER_EXTERNAL_SCHEDULER=true` to avoid bypassing admission limits.
+
+Country pages, preview cards, country counts, and country badges use
+`country_list_creators`: non-archived `synced` or `synced_partial` records with
+an uppercase two-letter country, non-null name, and positive subscribers.
+Country ranks are exact and use subscribers descending, ID ascending, matching
+pagination. This release does not change language/category ranking policy.
+
+## Required Gates
+
+1. Run the `creator-recovery-sql` CI job on PostgreSQL 17. Alternatively, on an
+   empty disposable PostgreSQL 15+ database only:
+
+   ```sh
+   psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/tests/creator_recovery_scheduler.sql
+   ```
+
+2. Run focused Python tests on the supported Python 3.12 environment. The local
+   Windows environment is Python 3.10; passing local tests does not establish
+   compatibility with the supported deployment runtime.
+
+3. Apply migrations 097, 098, 099, 100, and 101 before deploying the application or
+   workflow changes. Existing migrations through 096, including active-job
+   uniqueness and the enqueue serialization trigger, are prerequisites.
+
+   Migration 099 uses `CREATE INDEX CONCURRENTLY`: run it with psql autocommit,
+   not in a transaction or a transaction-wrapping migration runner. Confirm it
+   is valid and ready; `IF NOT EXISTS` does not repair an interrupted index.
+
+   ```sql
+   SELECT indexrelid::regclass, indisvalid, indisready
+   FROM pg_index
+   WHERE indexrelid = 'public.idx_creators_country_list_order'::regclass;
+
+   SELECT * FROM public.enqueue_creator_syncs(700, 10000, 1000, true);
+   SELECT * FROM public.get_creator_recovery_health();
+   ```
+
+4. Measure the dry-run latency and use `EXPLAIN (ANALYZE, BUFFERS)` on a large
+   country before deploying. The country view must use the new ordered index
+   effectively; SQL parsing alone does not establish production performance.
+
+   ```sql
+   EXPLAIN (ANALYZE, BUFFERS)
+   SELECT id FROM public.country_list_creators
+   WHERE country_code = 'US'
+   ORDER BY current_subscribers DESC, id LIMIT 20;
+   ```
+
+5. Deploy application/workflows, manually dispatch bootstrap, then the worker.
+   An initially failing bootstrap health gate is expected while old incomplete
+   records remain; inspect the health output rather than disabling the alert.
+   No new cron or global backlog insertion is required.
+
+CLI preview, with no creator/job or stats writes:
+
+```sh
+python -m worker.bootstrap_creators --priority-batch 700 --priority-preview --no-stats --no-categories
+```
+
+## Reviewed Repair Cohort
+
+The following ten identities came from the founder's production query. Cadel
+already exists and must not be ingested again. Preview this transaction first;
+it ends in `ROLLBACK`. After reviewing the returned identities, rerun with the
+last statement changed to `COMMIT`. It queues syncs without relabeling creator
+statuses, respects the shared enqueue lock and active queue ceiling, and skips
+already-active identities. It does not alter country assignments.
+
+```sql
+BEGIN;
+SELECT pg_advisory_xact_lock(hashtextextended('public.enqueue_creator_syncs', 0));
+WITH requested(creator_id) AS (
+    VALUES
+      ('77669bf0-a59c-4c70-b582-31cd7aa97eca'::uuid),
+      ('4c23ac12-80fa-4472-a766-5b942b6bec31'::uuid),
+      ('7b8496b5-4f26-4104-b4eb-cbe6dad72f28'::uuid),
+      ('5a003e26-e6b5-4729-b8be-e15a9f3a2c2e'::uuid),
+      ('577e86bf-1af9-4b0a-8a7a-bee29c12cdc4'::uuid),
+      ('23653fd8-77d6-43da-98b8-307e1c3a4ee3'::uuid),
+      ('10d7772a-638d-41e7-9994-255db9de05a2'::uuid),
+      ('aba1a106-b631-41c3-8fb1-4630d52807f7'::uuid),
+      ('6fbd0455-f069-4a3e-9d32-8d6868f14b56'::uuid),
+      ('3624257c-39d4-43b7-8382-4be74ea83539'::uuid)
+), candidates AS (
+    SELECT creator.id FROM public.creators creator
+    JOIN requested ON requested.creator_id = creator.id
+    WHERE creator.archived_at IS NULL
+      AND creator.channel_id ~ '^UC[a-zA-Z0-9_-]{22}$'
+      AND NOT EXISTS (
+          SELECT 1 FROM public.creator_sync_jobs job
+          WHERE job.creator_id = creator.id AND job.status IN ('pending', 'processing')
+      )
+    ORDER BY creator.current_subscribers DESC, creator.id
+    LIMIT GREATEST(1000 - (
+        SELECT count(*) FROM public.creator_sync_jobs WHERE status IN ('pending', 'processing')
+    ), 0)
+), inserted AS (
+    INSERT INTO public.creator_sync_jobs(creator_id, status, job_type, source)
+    SELECT id, 'pending', 'sync_stats', 'operator_repair_20261118' FROM candidates
+    ON CONFLICT DO NOTHING RETURNING creator_id
+)
+SELECT creator.id, creator.channel_id, creator.channel_name, creator.custom_url
+FROM inserted JOIN public.creators creator ON creator.id = inserted.creator_id;
+ROLLBACK;
+```
+
+## Acceptance and Remaining Repairs
+
+- Inspect actual creator states and original error messages after the worker,
+  not just completed-job counts. A partial write still completes its core-data
+  job, but now logs PARTIAL explicitly and is tracked by bounded recovery.
+- Investigate Bispo's preserved full-write error if it remains partial; do not
+  reset completion counters repeatedly to hide a persistent schema/data error.
+- Compare the ten repaired profiles against search, country previews, and full
+  country lists. Pending profiles must have no country badge. Partial profiles
+  with sufficient country data must agree with their list position.
+- BANGTANTV remains country-unknown until a separate audited override is built.
+  A direct `country_code='KR'` update would be overwritten by later syncs.
+- Verify Linh Nhi's canonical identity and country before changing its record.
+- Obtain TadeVlogs' canonical channel ID before ingestion.
+- Re-run the founder's complete 20-country check before declaring the country
+  verification gate open. Country caches may retain old results briefly after
+  repair; refresh after the process cache TTL or a deployment restart.
+- For an application rollback, retain the additive migrations and index, revert
+  app/workflow changes together, and stop scheduled admission if necessary.
+  Do not drop the country view while deployed code still reads it.

@@ -63,6 +63,7 @@ REQUIRED_COLUMNS = frozenset(
         "published_at",
         "last_updated_at",
         "last_synced_at",
+        "availability_status",
         # Flags
         "is_made_for_kids",
         "has_long_upload_status",
@@ -85,6 +86,10 @@ def test_peer_export_projection_includes_topic_provenance():
         "transcript_keywords_metadata",
         "transcript_keywords_updated_at",
     } <= columns
+
+
+def test_peer_display_projection_includes_availability_status():
+    assert "availability_status" in _split_columns(_PEER_CREATOR_FIELDS_FOR_DISPLAY)
 
 
 @pytest.mark.parametrize(

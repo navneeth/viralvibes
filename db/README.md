@@ -49,6 +49,71 @@ done
 
 ## Current Migrations
 
+### Creator Availability Doctor (102-105)
+
+This opt-in doctor checks channels associated with explicit YouTube not-found
+errors and rechecks previously missing channels. A successful `channels.list`
+response is compared with the requested IDs and a known-good control channel;
+set `YOUTUBE_AVAILABILITY_CONTROL_CHANNEL_ID` to change the default YouTube
+official channel. A missing control aborts the batch. HTTP, quota, timeout, malformed,
+and paginated responses do not record a missing result. A missing result does
+not establish why a channel is unavailable.
+
+An initial miss records `suspected` without cancelling jobs. A second miss at
+least 24 hours later records `unavailable`, marks pending jobs failed, and
+prevents normal queue admission. The creator and historical metrics remain
+intact. An intervening successful sync resets the missing-confirmation window.
+Rechecks are due after 30 days, then every 90 days. A returned channel
+clears the notice and returns unarchived records to normal eligibility; archived
+records stay archived and need separate review. Processing jobs and results
+whose channel, last sync, or previous observation changed are skipped.
+Archived creators with matching failures remain eligible for doctor checks;
+positive results do not automatically unarchive them.
+
+Roll out in this order:
+
+1. Run the `creator-recovery-sql` CI job against PostgreSQL 17 and focused Python
+  tests on Python 3.12. Do not apply unverified migrations to production.
+2. Apply migration 102 after 101. Run migration 103 with psql autocommit, not a
+  transaction-wrapping runner; it builds two concurrent indexes. Check the
+  returned `indisvalid` and `indisready` values. If an index build was
+  interrupted, `IF NOT EXISTS` does not repair an invalid index. Apply migration
+  104 next, then run 105 separately to validate the constraint without holding
+  the initial `ALTER TABLE` lock during the table scan. If 102 and 103 were
+  already applied, apply 104 and 105 after the test gates; do not rerun 102.
+3. Configure the Supabase service credentials and the creator YouTube API key in
+  the runtime environment. Never pass credentials as command-line arguments.
+4. Preview up to 147 candidates, using at most three YouTube calls:
+
+  ```sh
+  python -m worker.creator_availability --max-batches 3 --include-active-queue
+  ```
+
+  The command logs each creator ID, channel ID, and result. Use repeatable
+  `--job-id` and/or `--job-id-range FIRST LAST` to restrict the run to specific
+  jobs; otherwise this is a general candidate preview. The filter requires the
+  corresponding job records to still exist.
+  An empty candidate result can mean that the queue has not drained, candidates
+  are not due, or none matched the explicit failure message.
+5. After reviewing the preview, add `--apply` to record observations. Repeat
+  at least 24 hours later to confirm misses. Each creator update is separate;
+  if a run fails partway through, inspect its logs and state before rerunning.
+  Selection can change between preview and apply. `--include-active-queue`
+  deliberately bypasses the drain check for a bounded investigation.
+6. To enable routine low-priority checks in Kaggle, pass
+  `availability_doctor=True` to `kaggle_worker.run`. It checks at most one
+  batch per run only when no pending (including delayed) or processing jobs
+  exist. This is a queue-drain proxy, not a live quota balance; other workloads
+  can consume quota and new jobs can arrive during an API request. It is off
+  by default, does not alter the GitHub worker schedule, and may wait
+  indefinitely when the queue never drains.
+
+The candidate lookup uses the exact worker message
+`Channel not found on YouTube: <channel ID>` and only pending/failed jobs; it
+does not infer unavailability from generic API failures. Keep automatic terminal
+archival disabled unless independently reviewed: rechecks do not unarchive rows.
+Measure the candidate RPC latency on production-sized data before enabling it.
+
 ### Scheduled Enrolled Snapshot Refresh (094)
 
 Migration 094 adds `enqueue_video_snapshot_refreshes`, a service-role-only RPC
