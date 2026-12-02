@@ -155,6 +155,94 @@ BEGIN
     END IF;
 END $$;
 ROLLBACK;
+\ir ../migrations/102_creator_availability.sql
+\ir ../migrations/103_creator_availability_indexes.sql
+BEGIN;
+INSERT INTO public.creators(id, channel_id, current_subscribers, sync_status, first_seen_at, last_synced_at)
+VALUES
+    (lpad('8001', 32, '0')::uuid, 'UC' || lpad('8001', 22, '0'), 100000,
+     'synced', now() - interval '100 days', now() - interval '40 days'),
+    (lpad('8002', 32, '0')::uuid, 'UC' || lpad('8002', 22, '0'), 100000,
+     'pending', now() - interval '100 days', NULL);
+INSERT INTO public.creator_sync_jobs(creator_id, status, source, job_type, retry_count, error_message)
+VALUES (lpad('8001', 32, '0')::uuid, 'pending', 'priority_enqueue', 'sync_stats', 3,
+        'Channel not found on YouTube: UC' || lpad('8001', 22, '0'));
+CREATE FUNCTION public.test_record_availability(p_id uuid, p_last_synced_at timestamptz, p_found boolean)
+RETURNS text LANGUAGE sql AS $$
+    SELECT public.record_creator_availability(
+        p_id, creator.channel_id, p_last_synced_at, creator.availability_checked_at, p_found
+    ) FROM public.creators AS creator WHERE creator.id = p_id;
+$$;
+DO $$
+DECLARE checked_sync timestamptz; result text; health record;
+BEGIN
+    SELECT last_synced_at INTO checked_sync FROM public.creators WHERE id = lpad('8001', 32, '0')::uuid;
+    IF EXISTS (SELECT 1 FROM public.creator_availability_candidates(50, true, '{}')) THEN
+        RAISE EXCEPTION 'Doctor must wait for delayed or ready work to drain';
+    END IF;
+    IF (SELECT count(*) FROM public.creator_availability_candidates(50, false, '{}')) <> 1 THEN
+        RAISE EXCEPTION 'Failed channel was not selected for triage';
+    END IF;
+    IF EXISTS (SELECT 1 FROM public.creator_availability_candidates(50, false, '{}', ARRAY[0::bigint]))
+       OR (SELECT count(*) FROM public.creator_availability_candidates(50, false, '{}',
+           ARRAY(SELECT id FROM public.creator_sync_jobs WHERE creator_id = lpad('8001', 32, '0')::uuid))) <> 1 THEN
+        RAISE EXCEPTION 'Job allowlist did not restrict availability candidates';
+    END IF;
+    result := public.test_record_availability(lpad('8001', 32, '0')::uuid, checked_sync, false);
+    IF result <> 'suspected' OR NOT EXISTS (SELECT 1 FROM public.creator_sync_jobs WHERE creator_id = lpad('8001', 32, '0')::uuid AND status = 'pending') THEN
+        RAISE EXCEPTION 'First miss must preserve the pending job';
+    END IF;
+    result := public.record_creator_availability(lpad('8001', 32, '0')::uuid, 'UC' || lpad('8001', 22, '0'), checked_sync, NULL, false);
+    IF result <> 'skipped' THEN RAISE EXCEPTION 'Outdated observation must be skipped'; END IF;
+    result := public.test_record_availability(lpad('8001', 32, '0')::uuid, checked_sync, false);
+    IF result <> 'suspected' THEN RAISE EXCEPTION 'Immediate repeat confirmed an unavailable channel'; END IF;
+    UPDATE public.creators SET availability_first_missing_at = now() - interval '25 hours',
+        last_synced_at = now() - interval '1 hour' WHERE id = lpad('8001', 32, '0')::uuid;
+    SELECT last_synced_at INTO checked_sync FROM public.creators WHERE id = lpad('8001', 32, '0')::uuid;
+    result := public.test_record_availability(lpad('8001', 32, '0')::uuid, checked_sync, false);
+    IF result <> 'suspected' OR (SELECT availability_first_missing_at FROM public.creators WHERE id = lpad('8001', 32, '0')::uuid) <> statement_timestamp() THEN
+        RAISE EXCEPTION 'A successful intervening sync must reset the confirmation window';
+    END IF;
+    UPDATE public.creators SET availability_first_missing_at = now() - interval '25 hours',
+        availability_next_check_at = now() - interval '1 hour', last_synced_at = now() - interval '40 days'
+    WHERE id = lpad('8001', 32, '0')::uuid;
+    SELECT last_synced_at INTO checked_sync FROM public.creators WHERE id = lpad('8001', 32, '0')::uuid;
+    result := public.test_record_availability(lpad('8001', 32, '0')::uuid, checked_sync, false);
+    IF result <> 'unavailable' OR EXISTS (SELECT 1 FROM public.creator_sync_jobs WHERE creator_id = lpad('8001', 32, '0')::uuid AND status = 'pending')
+       OR EXISTS (SELECT 1 FROM public.creator_recovery_candidates() WHERE creator_id = lpad('8001', 32, '0')::uuid)
+       OR (SELECT availability_next_check_at FROM public.creators WHERE id = lpad('8001', 32, '0')::uuid) <> statement_timestamp() + interval '30 days' THEN
+        RAISE EXCEPTION 'Confirmation did not defer the creator';
+    END IF;
+    INSERT INTO public.creator_sync_jobs(creator_id, status, job_type) VALUES (lpad('8001', 32, '0')::uuid, 'pending', 'sync_stats');
+    IF EXISTS (SELECT 1 FROM public.creator_sync_jobs WHERE creator_id = lpad('8001', 32, '0')::uuid AND status = 'pending') THEN
+        RAISE EXCEPTION 'Unavailable creator was allowed back into normal queue';
+    END IF;
+    result := public.test_record_availability(lpad('8001', 32, '0')::uuid, checked_sync, false);
+    IF result <> 'unavailable' OR (SELECT availability_next_check_at FROM public.creators WHERE id = lpad('8001', 32, '0')::uuid) <> statement_timestamp() + interval '90 days' THEN
+        RAISE EXCEPTION 'Repeated missing checks must use a 90-day cadence';
+    END IF;
+    result := public.test_record_availability(lpad('8001', 32, '0')::uuid, checked_sync, true);
+    IF result <> 'available' OR NOT EXISTS (SELECT 1 FROM public.creator_recovery_candidates() WHERE creator_id = lpad('8001', 32, '0')::uuid) THEN
+        RAISE EXCEPTION 'Reappearing channel did not re-enter normal eligibility';
+    END IF;
+    UPDATE public.creators SET availability_status = 'unavailable', sync_status = 'invalid'
+    WHERE id = lpad('8001', 32, '0')::uuid;
+    result := public.test_record_availability(lpad('8001', 32, '0')::uuid, checked_sync, true);
+    IF result <> 'available' OR (SELECT sync_status FROM public.creators WHERE id = lpad('8001', 32, '0')::uuid) <> 'pending'
+       OR NOT EXISTS (SELECT 1 FROM public.creator_recovery_candidates() WHERE creator_id = lpad('8001', 32, '0')::uuid) THEN
+        RAISE EXCEPTION 'Reappearing invalid channel was not restored to recovery';
+    END IF;
+    INSERT INTO public.creator_sync_jobs(creator_id, status, job_type) VALUES (lpad('8002', 32, '0')::uuid, 'processing', 'sync_stats');
+    result := public.test_record_availability(lpad('8002', 32, '0')::uuid, NULL, false);
+    IF result <> 'skipped' THEN RAISE EXCEPTION 'Processing creators must be skipped'; END IF;
+    result := public.test_record_availability(lpad('8001', 32, '0')::uuid, NULL, false);
+    IF result <> 'skipped' THEN RAISE EXCEPTION 'Stale verification must be skipped'; END IF;
+    IF has_function_privilege('anon', 'public.creator_availability_candidates(integer,boolean,uuid[],bigint[])', 'EXECUTE')
+    OR has_function_privilege('authenticated', 'public.record_creator_availability(uuid,text,timestamptz,timestamptz,boolean)', 'EXECUTE') THEN
+        RAISE EXCEPTION 'Availability functions must be service-role only';
+    END IF;
+END $$;
+ROLLBACK;
 BEGIN;
 INSERT INTO public.creators(id, channel_id, current_subscribers, sync_status, first_seen_at, last_synced_at)
 VALUES (lpad('3300', 32, '0')::uuid, 'UC' || lpad('3300', 22, '0'),

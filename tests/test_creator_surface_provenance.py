@@ -144,3 +144,20 @@ def test_unavailable_profile_revenue_has_no_month_unit():
 
     assert "Unavailable" in profile
     assert "Unavailable/mo" not in profile
+
+
+def test_missing_channel_is_labeled_as_historical_on_profile_and_card():
+    from views.creators import _render_creator_card, render_creator_profile_page
+
+    creator = _creator(
+        availability_status="unavailable", availability_checked_at="2026-01-01T00:00:00+00:00"
+    )
+    profile = to_xml(render_creator_profile_page(creator))
+    card = to_xml(_render_creator_card(creator))
+
+    assert "Channel unavailable on YouTube" in profile
+    assert "historical snapshot" in profile
+    assert "Last checked" in profile
+    assert "Channel unavailable on YouTube" in card
+    assert "historical snapshot" in card
+    assert "Channel unavailable on YouTube" not in to_xml(render_creator_profile_page(_creator()))

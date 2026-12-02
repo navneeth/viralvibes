@@ -64,6 +64,125 @@ def test_not_found_channel_response_still_counts_api_quota(monkeypatch):
     assert creator_worker.metrics.youtube_credits_used == 1
 
 
+def test_batch_channel_availability_distinguishes_matches_and_errors(monkeypatch):
+    from services.channel_utils import YouTubeResolver
+
+    first, second = "UC" + "A" * 22, "UC" + "B" * 22
+    resolver = YouTubeResolver(api_key="test")
+    client = MagicMock()
+    monkeypatch.setattr(resolver, "_get_youtube_client", lambda: client)
+    execute = AsyncMock(return_value={"items": [{"id": first}]})
+    monkeypatch.setattr(resolver, "_execute_async", execute)
+
+    assert asyncio.run(resolver.check_channel_availability([first, second])) == {first}
+    client.channels.return_value.list.assert_called_once_with(
+        part="id", id=f"{first},{second}", maxResults=50
+    )
+    execute.return_value = {"items": [], "nextPageToken": "more"}
+    with pytest.raises(ValueError):
+        asyncio.run(resolver.check_channel_availability([first]))
+    execute.return_value = {}
+    with pytest.raises(ValueError):
+        asyncio.run(resolver.check_channel_availability([first]))
+    execute.return_value = {"items": [{"id": "UC" + "C" * 22}]}
+    with pytest.raises(ValueError):
+        asyncio.run(resolver.check_channel_availability([first]))
+    execute.side_effect = RuntimeError("API failure")
+    with pytest.raises(RuntimeError):
+        asyncio.run(resolver.check_channel_availability([first]))
+    with pytest.raises(ValueError):
+        asyncio.run(resolver.check_channel_availability(["invalid"]))
+
+
+def test_availability_doctor_previews_batches_without_writes(monkeypatch):
+    from worker.creator_availability import DEFAULT_CONTROL_CHANNEL_ID, check_candidates
+
+    monkeypatch.delenv("YOUTUBE_AVAILABILITY_CONTROL_CHANNEL_ID", raising=False)
+    channel_id = "UC" + "A" * 22
+    rows = [
+        {
+            "creator_id": "one",
+            "channel_id": channel_id,
+            "last_synced_at": None,
+            "availability_checked_at": None,
+        },
+        {
+            "creator_id": "two",
+            "channel_id": channel_id,
+            "last_synced_at": None,
+            "availability_checked_at": None,
+        },
+    ]
+    client = MagicMock()
+    client.rpc.return_value.execute.side_effect = [
+        SimpleNamespace(data=rows),
+        SimpleNamespace(data=[]),
+    ]
+    resolver = SimpleNamespace(
+        check_channel_availability=AsyncMock(return_value={DEFAULT_CONTROL_CHANNEL_ID})
+    )
+
+    results = asyncio.run(check_candidates(client, resolver, max_batches=2, job_ids=[7, 8]))
+
+    assert [row["result"] for row in results] == ["not returned", "not returned"]
+    resolver.check_channel_availability.assert_awaited_once_with(
+        [channel_id, DEFAULT_CONTROL_CHANNEL_ID]
+    )
+    assert all(
+        call.args[0] == "creator_availability_candidates" for call in client.rpc.call_args_list
+    )
+    assert client.rpc.call_args_list[0].args[1]["p_job_ids"] == [7, 8]
+    assert client.rpc.call_args_list[1].args[1]["p_exclude_creator_ids"] == ["one", "two"]
+
+
+def test_availability_doctor_applies_only_after_successful_api_response(monkeypatch):
+    from worker.creator_availability import DEFAULT_CONTROL_CHANNEL_ID, check_candidates
+
+    monkeypatch.delenv("YOUTUBE_AVAILABILITY_CONTROL_CHANNEL_ID", raising=False)
+    channel_id = "UC" + "A" * 22
+    row = {
+        "creator_id": "one",
+        "channel_id": channel_id,
+        "last_synced_at": None,
+        "availability_checked_at": None,
+    }
+    client = MagicMock()
+    client.rpc.return_value.execute.side_effect = [
+        SimpleNamespace(data=[row]),
+        SimpleNamespace(data="suspected"),
+    ]
+    resolver = SimpleNamespace(
+        check_channel_availability=AsyncMock(return_value={DEFAULT_CONTROL_CHANNEL_ID})
+    )
+    result = asyncio.run(check_candidates(client, resolver, apply=True, after_drain=False))
+    assert result[0]["result"] == "suspected"
+    client.rpc.assert_called_with(
+        "record_creator_availability",
+        {
+            "p_creator_id": "one",
+            "p_channel_id": channel_id,
+            "p_last_synced_at": None,
+            "p_checked_at": None,
+            "p_found": False,
+        },
+    )
+
+    client.reset_mock()
+    client.rpc.return_value.execute.side_effect = [SimpleNamespace(data=[row])]
+    resolver.check_channel_availability.side_effect = RuntimeError("API error")
+    with pytest.raises(RuntimeError):
+        asyncio.run(check_candidates(client, resolver, apply=True))
+    assert client.rpc.call_count == 1
+
+    client.reset_mock()
+    client.rpc.return_value.execute.side_effect = [SimpleNamespace(data=[row])]
+    resolver.check_channel_availability.side_effect = None
+    resolver.check_channel_availability.return_value = set()
+    with pytest.raises(RuntimeError, match="control channel"):
+        asyncio.run(check_candidates(client, resolver, apply=True))
+    assert client.rpc.call_count == 1
+
+
 def test_channel_fetch_propagates_non_quota_http_errors(monkeypatch):
     from googleapiclient.errors import HttpError
 

@@ -3751,7 +3751,7 @@ _CREATORS_LIST_COLUMNS = (
     # Flags
     "is_made_for_kids,has_long_upload_status,hidden_subscriber_count,official,"
     # Bookkeeping
-    "sync_status"
+    "sync_status,availability_status"
 )
 
 

@@ -63,6 +63,7 @@ REQUIRED_COLUMNS = frozenset(
         "published_at",
         "last_updated_at",
         "last_synced_at",
+        "availability_status",
         # Flags
         "is_made_for_kids",
         "has_long_upload_status",

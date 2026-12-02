@@ -2695,11 +2695,18 @@ def _render_creator_card(creator: dict, is_favourited: bool = False, compare_a_i
     # slot) so it doesn't inherit uk-card-header border/padding styling.
     sync_banner = (
         Div(
-            f"{sync_badge_info[0]} {sync_badge_info[1]}",
-            cls=f"text-xs font-semibold text-center py-1 px-3 rounded-md {sync_badge_info[2]}",
+            "Channel unavailable on YouTube. Metrics are a historical snapshot.",
+            cls="text-xs font-semibold text-center py-1 px-3 rounded-md bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300",
         )
-        if sync_badge_info
-        else None
+        if safe_get_value(creator, "availability_status") == "unavailable"
+        else (
+            Div(
+                f"{sync_badge_info[0]} {sync_badge_info[1]}",
+                cls=f"text-xs font-semibold text-center py-1 px-3 rounded-md {sync_badge_info[2]}",
+            )
+            if sync_badge_info
+            else None
+        )
     )
 
     # All content goes into the Card body as positional args — including the
@@ -5044,7 +5051,22 @@ def render_creator_profile_page(
     )
     box_plot_section = render_category_box_plots(creator, category_stats, peers=_peers_deduped)
 
+    availability_notice = None
+    if safe_get_value(creator, "availability_status") == "unavailable":
+        checked_at = safe_get_value(creator, "availability_checked_at", "")
+        availability_notice = Div(
+            P("Channel unavailable on YouTube", cls="font-semibold"),
+            P("The metrics shown are a historical snapshot.", cls="text-sm"),
+            (
+                P(f"Last checked {format_date_relative(checked_at)}", cls="text-xs")
+                if checked_at
+                else None
+            ),
+            cls="mb-4 rounded-md border border-amber-200 bg-amber-50 p-4 text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200",
+        )
+
     return Div(
+        availability_notice,
         banner_section,
         stats_row,
         body_cols,
