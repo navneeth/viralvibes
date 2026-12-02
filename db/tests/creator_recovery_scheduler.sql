@@ -196,6 +196,8 @@ BEGIN
 END $$;
 \ir ../migrations/105_validate_creator_availability.sql
 \ir ../migrations/106_country_preview_creator_row.sql
+\ir ../migrations/107_creator_availability_terminal_errors.sql
+\ir ../migrations/108_creator_availability_health.sql
 DO $$
 BEGIN
     IF NOT (SELECT convalidated FROM pg_constraint WHERE conname = 'creators_availability_status_check'
@@ -205,6 +207,67 @@ BEGIN
 END $$;
 DELETE FROM public.creator_sync_jobs WHERE creator_id IN (lpad('8101', 32, '0')::uuid, lpad('8102', 32, '0')::uuid);
 DELETE FROM public.creators WHERE id IN (lpad('8101', 32, '0')::uuid, lpad('8102', 32, '0')::uuid);
+BEGIN;
+DO $$
+DECLARE health record;
+BEGIN
+    SELECT * INTO health FROM public.get_creator_availability_health();
+    IF health.suspected_active <> 0 OR health.suspected_archived <> 0
+       OR health.unavailable_active <> 0 OR health.unavailable_archived <> 0
+       OR health.due <> 0 OR health.oldest_due_at IS NOT NULL OR health.last_checked_at IS NOT NULL THEN
+        RAISE EXCEPTION 'Empty availability health aggregate is incorrect';
+    END IF;
+END $$;
+INSERT INTO public.creators(id, sync_status, availability_status, archived_at, availability_next_check_at, availability_checked_at)
+VALUES
+    (lpad('8301', 32, '0')::uuid, 'synced', 'suspected', NULL, now() - interval '2 days', now() - interval '5 days'),
+    (lpad('8302', 32, '0')::uuid, 'synced', 'suspected', now(), now() + interval '1 day', now() - interval '5 days'),
+    (lpad('8303', 32, '0')::uuid, 'synced', 'unavailable', NULL, now() - interval '1 day', now() - interval '5 days'),
+    (lpad('8304', 32, '0')::uuid, 'synced', 'unavailable', now(), now() + interval '1 day', now() - interval '5 days'),
+    (lpad('8305', 32, '0')::uuid, 'synced', 'available', NULL, NULL, now() - interval '5 minutes');
+DO $$
+DECLARE health record;
+BEGIN
+    SELECT * INTO health FROM public.get_creator_availability_health();
+    IF health.suspected_active <> 1 OR health.suspected_archived <> 1
+       OR health.unavailable_active <> 1 OR health.unavailable_archived <> 1
+       OR health.due <> 2 OR health.oldest_due_at <> now() - interval '2 days'
+       OR health.last_checked_at <> now() - interval '5 minutes' THEN
+        RAISE EXCEPTION 'Availability health aggregate is incorrect';
+    END IF;
+    IF has_function_privilege('anon', 'public.get_creator_availability_health()', 'EXECUTE')
+       OR has_function_privilege('authenticated', 'public.get_creator_availability_health()', 'EXECUTE')
+       OR NOT has_function_privilege('service_role', 'public.get_creator_availability_health()', 'EXECUTE') THEN
+        RAISE EXCEPTION 'Availability health must be service-role only';
+    END IF;
+END $$;
+ROLLBACK;
+BEGIN;
+INSERT INTO public.creators(id, channel_id, sync_status, first_seen_at)
+VALUES
+    (lpad('8201', 32, '0')::uuid, 'UC' || lpad('8201', 22, '0'), 'synced', now() - interval '100 days'),
+    (lpad('8202', 32, '0')::uuid, 'UC' || lpad('8202', 22, '0'), 'synced', now() - interval '100 days');
+INSERT INTO public.creator_sync_jobs(creator_id, status, job_type, error_message)
+VALUES
+    (lpad('8201', 32, '0')::uuid, 'failed', 'sync_stats',
+     'Channel not found on YouTube: UC' || lpad('8201', 22, '0') ||
+     ' (permanent ' || chr(8212) || ' max retries reached)'),
+    (lpad('8202', 32, '0')::uuid, 'failed', 'sync_stats',
+     'Channel not found on YouTube: UC' || lpad('8202', 22, '0') || ' (unrelated failure)');
+DO $$
+BEGIN
+    IF (SELECT count(*) FROM public.creator_availability_candidates(50, true, '{}')) <> 1
+       OR NOT EXISTS (SELECT 1 FROM public.creator_availability_candidates(50, true, '{}')
+                      WHERE creator_id = lpad('8201', 32, '0')::uuid) THEN
+        RAISE EXCEPTION 'Terminal missing-channel errors were not matched precisely';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM public.creator_availability_candidates(50, false, '{}',
+        ARRAY(SELECT id FROM public.creator_sync_jobs WHERE creator_id = lpad('8201', 32, '0')::uuid))
+        WHERE creator_id = lpad('8201', 32, '0')::uuid) THEN
+        RAISE EXCEPTION 'Targeted terminal missing-channel error was not selected';
+    END IF;
+END $$;
+ROLLBACK;
 BEGIN;
 INSERT INTO public.creators(id, channel_id, current_subscribers, sync_status, first_seen_at, last_synced_at)
 VALUES

@@ -49,7 +49,7 @@ done
 
 ## Current Migrations
 
-### Creator Availability Doctor (102-105)
+### Creator Availability Doctor (102-108)
 
 This opt-in doctor checks channels associated with explicit YouTube not-found
 errors and rechecks previously missing channels. A successful `channels.list`
@@ -74,13 +74,21 @@ Roll out in this order:
 
 1. Run the `creator-recovery-sql` CI job against PostgreSQL 17 and focused Python
   tests on Python 3.12. Do not apply unverified migrations to production.
-2. Apply migration 102 after 101. Run migration 103 with psql autocommit, not a
+2. Apply migration 102 after 101, followed by 106 to preserve country previews
+  after adding creator columns. Run migration 103 with psql autocommit, not a
   transaction-wrapping runner; it builds two concurrent indexes. Check the
   returned `indisvalid` and `indisready` values. If an index build was
   interrupted, `IF NOT EXISTS` does not repair an invalid index. Apply migration
   104 next, then run 105 separately to validate the constraint without holding
   the initial `ALTER TABLE` lock during the table scan. If 102 and 103 were
   already applied, apply 104 and 105 after the test gates; do not rerun 102.
+  Apply 107 after 104 to recognize exhausted not-found jobs as candidates.
+  Apply 108 with psql autocommit after 102 and 103. It builds a partial index
+  concurrently for the admin dashboard's latest channel-check timestamp, then
+  installs a service-role-only health RPC. Verify `indisvalid` and `indisready`
+  are true; an interrupted invalid index is not repaired by `IF NOT EXISTS`.
+  In a SQL editor that groups statements into a transaction, run the index
+  statement separately before running the remaining statements in 108.
 3. Configure the Supabase service credentials and the creator YouTube API key in
   the runtime environment. Never pass credentials as command-line arguments.
 4. Preview up to 147 candidates, using at most three YouTube calls:
@@ -108,11 +116,16 @@ Roll out in this order:
   by default, does not alter the GitHub worker schedule, and may wait
   indefinitely when the queue never drains.
 
-The candidate lookup uses the exact worker message
-`Channel not found on YouTube: <channel ID>` and only pending/failed jobs; it
+The candidate lookup matches the worker message
+`Channel not found on YouTube: <channel ID>`, with or without the terminal retry
+suffix, and only pending/failed jobs; it
 does not infer unavailability from generic API failures. Keep automatic terminal
 archival disabled unless independently reviewed: rechecks do not unarchive rows.
 Measure the candidate RPC latency on production-sized data before enabling it.
+Measure `get_creator_availability_health()` latency on production-sized data
+before relying on live dashboard counts. Its due count describes scheduled
+suspected/unavailable records, not all unchecked failures or guaranteed
+immediate doctor candidates. The last channel check is not a last-run timestamp.
 
 ### Scheduled Enrolled Snapshot Refresh (094)
 
