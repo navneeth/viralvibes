@@ -91,6 +91,8 @@ BEGIN
                WHERE creator_id = lpad('14', 32, '0')::uuid)
        OR NOT EXISTS (SELECT 1 FROM public.creator_recovery_candidates(0)
                       WHERE creator_id = lpad('15', 32, '0')::uuid)
+           OR NOT EXISTS (SELECT 1 FROM public.creator_recovery_candidates()
+                  WHERE creator_id = lpad('15', 32, '0')::uuid)
        OR EXISTS (SELECT 1 FROM public.creator_recovery_candidates(0)
                   WHERE creator_id IN (lpad('16', 32, '0')::uuid, lpad('18', 32, '0')::uuid,
                                        lpad('20', 32, '0')::uuid))
@@ -158,6 +160,52 @@ ROLLBACK;
 \ir ../migrations/102_creator_availability.sql
 \ir ../migrations/103_creator_availability_indexes.sql
 BEGIN;
+INSERT INTO public.creators(id, channel_id, sync_status, first_seen_at)
+VALUES
+    (lpad('8101', 32, '0')::uuid, 'UC' || lpad('8101', 22, '0'), 'synced', now() - interval '100 days'),
+    (lpad('8102', 32, '0')::uuid, 'UC' || lpad('8102', 22, '0'), 'synced', now() - interval '100 days');
+INSERT INTO public.creator_sync_jobs(creator_id, status, job_type, error_message)
+VALUES (lpad('8101', 32, '0')::uuid, 'pending', 'sync_stats',
+    'Channel not found on YouTube: UC' || lpad('8101', 22, '0')),
+       (lpad('8102', 32, '0')::uuid, 'pending', 'sync_stats', NULL);
+UPDATE public.creators SET archived_at = now() WHERE id = lpad('8101', 32, '0')::uuid;
+UPDATE public.creators SET availability_status = 'unavailable' WHERE id = lpad('8102', 32, '0')::uuid;
+GRANT EXECUTE ON FUNCTION public.get_creator_recovery_health(integer) TO PUBLIC, anon, authenticated;
+COMMIT;
+\ir ../migrations/104_creator_availability_review_fixes.sql
+DO $$
+BEGIN
+    IF (SELECT count(*) FROM public.creator_sync_jobs WHERE creator_id IN
+        (lpad('8101', 32, '0')::uuid, lpad('8102', 32, '0')::uuid)
+        AND status = 'failed' AND completed_at IS NOT NULL AND next_retry_at IS NULL) <> 2 THEN
+        RAISE EXCEPTION 'Stranded archived or unavailable pending jobs were not terminalized';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM public.creator_availability_candidates(50, true, '{}')
+                   WHERE creator_id = lpad('8101', 32, '0')::uuid) THEN
+        RAISE EXCEPTION 'Archived not-found creator lost eligibility for doctor review';
+    END IF;
+    IF has_function_privilege('anon', 'public.get_creator_recovery_health(integer)', 'EXECUTE')
+       OR has_function_privilege('authenticated', 'public.get_creator_recovery_health(integer)', 'EXECUTE')
+       OR NOT has_function_privilege('service_role', 'public.get_creator_recovery_health(integer)', 'EXECUTE') THEN
+        RAISE EXCEPTION 'Recovery health privileges were not restricted';
+    END IF;
+    IF (SELECT convalidated FROM pg_constraint WHERE conname = 'creators_availability_status_check'
+        AND conrelid = 'public.creators'::regclass) THEN
+        RAISE EXCEPTION 'Availability constraint was validated in the initial migration';
+    END IF;
+END $$;
+\ir ../migrations/105_validate_creator_availability.sql
+\ir ../migrations/106_country_preview_creator_row.sql
+DO $$
+BEGIN
+    IF NOT (SELECT convalidated FROM pg_constraint WHERE conname = 'creators_availability_status_check'
+            AND conrelid = 'public.creators'::regclass) THEN
+        RAISE EXCEPTION 'Availability constraint was not validated';
+    END IF;
+END $$;
+DELETE FROM public.creator_sync_jobs WHERE creator_id IN (lpad('8101', 32, '0')::uuid, lpad('8102', 32, '0')::uuid);
+DELETE FROM public.creators WHERE id IN (lpad('8101', 32, '0')::uuid, lpad('8102', 32, '0')::uuid);
+BEGIN;
 INSERT INTO public.creators(id, channel_id, current_subscribers, sync_status, first_seen_at, last_synced_at)
 VALUES
     (lpad('8001', 32, '0')::uuid, 'UC' || lpad('8001', 22, '0'), 100000,
@@ -167,6 +215,8 @@ VALUES
 INSERT INTO public.creator_sync_jobs(creator_id, status, source, job_type, retry_count, error_message)
 VALUES (lpad('8001', 32, '0')::uuid, 'pending', 'priority_enqueue', 'sync_stats', 3,
         'Channel not found on YouTube: UC' || lpad('8001', 22, '0'));
+INSERT INTO public.creator_sync_jobs(creator_id, status, source, job_type, error_message)
+VALUES (lpad('8001', 32, '0')::uuid, 'failed', 'priority_enqueue', 'sync_stats', 'Quota exceeded');
 CREATE FUNCTION public.test_record_availability(p_id uuid, p_last_synced_at timestamptz, p_found boolean)
 RETURNS text LANGUAGE sql AS $$
     SELECT public.record_creator_availability(
@@ -187,6 +237,11 @@ BEGIN
        OR (SELECT count(*) FROM public.creator_availability_candidates(50, false, '{}',
            ARRAY(SELECT id FROM public.creator_sync_jobs WHERE creator_id = lpad('8001', 32, '0')::uuid))) <> 1 THEN
         RAISE EXCEPTION 'Job allowlist did not restrict availability candidates';
+    END IF;
+    IF EXISTS (SELECT 1 FROM public.creator_availability_candidates(50, false, '{}',
+        ARRAY(SELECT id FROM public.creator_sync_jobs WHERE creator_id = lpad('8001', 32, '0')::uuid
+              AND error_message = 'Quota exceeded'))) THEN
+        RAISE EXCEPTION 'Targeted job matched an unrelated missing-channel failure';
     END IF;
     result := public.test_record_availability(lpad('8001', 32, '0')::uuid, checked_sync, false);
     IF result <> 'suspected' OR NOT EXISTS (SELECT 1 FROM public.creator_sync_jobs WHERE creator_id = lpad('8001', 32, '0')::uuid AND status = 'pending') THEN
@@ -367,6 +422,14 @@ BEGIN
        OR (SELECT creator_count FROM public.get_top_countries_with_counts(10) WHERE country_code = 'GB') <> 2 THEN
         RAISE EXCEPTION 'Country lists, previews, and counts disagree';
     END IF;
+    UPDATE public.creators SET availability_status = 'unavailable'
+    WHERE id = lpad('1', 32, '0')::uuid;
+    IF NOT EXISTS (
+        SELECT 1 FROM public.get_country_preview_creators(ARRAY['GB'], 5)
+        WHERE id = lpad('1', 32, '0')::uuid AND availability_status = 'unavailable'
+    ) THEN
+        RAISE EXCEPTION 'Country preview omitted the creator availability columns';
+    END IF;
     BEGIN
         PERFORM public.get_country_preview_creators(
             ARRAY(SELECT lpad(n::text, 2, 'A') FROM generate_series(1, 101) n), 5
@@ -388,6 +451,20 @@ BEGIN
        OR public.get_country_creator_rank(lpad('4', 32, '0')::uuid) IS NOT NULL
        OR public.get_country_creator_rank(lpad('5', 32, '0')::uuid) IS NOT NULL THEN
         RAISE EXCEPTION 'Country ranks do not match list eligibility or deterministic tie order';
+    END IF;
+END $$;
+ROLLBACK;
+BEGIN;
+ALTER TABLE public.creators ADD COLUMN country_preview_future_test text;
+INSERT INTO public.creators(id, current_subscribers, sync_status, country_code, country_preview_future_test)
+VALUES (lpad('42', 32, '0')::uuid, 100, 'synced', 'GB', 'future column');
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM public.get_country_preview_creators(ARRAY['GB'], 5)
+        WHERE id = lpad('42', 32, '0')::uuid AND country_preview_future_test = 'future column'
+    ) THEN
+        RAISE EXCEPTION 'Country preview did not return a newly added creator column';
     END IF;
 END $$;
 ROLLBACK;
