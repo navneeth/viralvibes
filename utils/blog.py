@@ -18,6 +18,7 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 _POSTS_DIR = Path(__file__).parent.parent / "posts"
+COMPARISON_SLUGS = frozenset({"social-blade", "modash", "hypeauditor", "channel-crawler"})
 
 
 # ---------------------------------------------------------------------------
@@ -118,6 +119,20 @@ def get_post(slug: str) -> Optional[Post]:
         return None
 
 
+def get_comparison_page(slug: str) -> Optional[Post]:
+    """Load a known comparison or the alternatives hub without adding it to the blog feed."""
+    if slug != "alternatives" and slug not in COMPARISON_SLUGS:
+        return None
+    path = _POSTS_DIR / "comparisons" / f"{slug}.md"
+    if not path.exists():
+        return None
+    try:
+        return Post(path)
+    except Exception:
+        logger.exception("comparisons: failed to load %s", slug)
+        return None
+
+
 # ---------------------------------------------------------------------------
 # Markdown renderer
 # ---------------------------------------------------------------------------
@@ -150,7 +165,16 @@ def _make_renderer():
         import mistletoe
 
         # Known in-app route prefixes — only these get same-tab link behaviour.
-        _INTERNAL_PREFIXES = ("/blog", "/creators", "/creator", "/dashboard", "/compare", "/lists")
+        _INTERNAL_PREFIXES = (
+            "/blog",
+            "/creators",
+            "/creator",
+            "/dashboard",
+            "/compare",
+            "/lists",
+            "/alternatives",
+            "/vs/",
+        )
 
         class _SiteRenderer(FrankenRenderer):
             """Extends FrankenRenderer: internal site links open in the same tab;

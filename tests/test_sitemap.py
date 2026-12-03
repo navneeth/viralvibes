@@ -107,6 +107,36 @@ class TestBuildSitemapXml:
         locs = _parse_locs(build_sitemap_xml([]))
         assert "https://www.viralvibes.fyi/methodology" in locs
 
+    def test_comparison_pages_are_included_once(self):
+        locs = _parse_locs(build_sitemap_xml([]))
+        for path in (
+            "/alternatives",
+            "/vs/social-blade",
+            "/vs/modash",
+            "/vs/hypeauditor",
+            "/vs/channel-crawler",
+        ):
+            assert locs.count(f"https://www.viralvibes.fyi{path}") == 1
+
+    def test_live_sitemap_route_includes_comparison_pages(self, monkeypatch):
+        from starlette.testclient import TestClient
+        import main
+
+        monkeypatch.setitem(main._SITEMAP_CACHE, "xml", None)
+        monkeypatch.setitem(main._SITEMAP_CACHE, "generated_at", None)
+        monkeypatch.setattr(main, "_build_sitemap_xml", lambda: build_sitemap_xml([]))
+        response = TestClient(main.app).get("/sitemap.xml")
+        assert response.status_code == 200
+        locs = _parse_locs(response.text)
+        for path in (
+            "/alternatives",
+            "/vs/social-blade",
+            "/vs/modash",
+            "/vs/hypeauditor",
+            "/vs/channel-crawler",
+        ):
+            assert locs.count(f"https://www.viralvibes.fyi{path}") == 1
+
     def test_creator_urls_included_fallback_to_uuid(self):
         """Creators without custom_url fall back to /creator/{id} entries."""
         creators = [

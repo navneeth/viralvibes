@@ -833,7 +833,12 @@ def _SocialIcon(
     )
 
 
-def footer():
+def footer(*, responsive: bool = False):
+    def spaced_row(*children):
+        if responsive:
+            return Div(*children, cls="flex justify-between items-center flex-wrap gap-4")
+        return DivFullySpaced(*children)
+
     product: list[tuple[str, str]] = [
         ("Creators", "/creators"),
         ("Lists", "/lists"),
@@ -855,7 +860,7 @@ def footer():
     return Container(cls="uk-background-muted py-12")(
         styled_div(
             # ── Top row: brand + socials ──────────────────────────────
-            DivFullySpaced(
+            spaced_row(
                 Div(
                     H3("ViralVibes", cls="mb-1"),
                     P(
@@ -879,7 +884,7 @@ def footer():
             ),
             DividerLine(),
             # ── Link columns ─────────────────────────────────────────
-            DivFullySpaced(
+            spaced_row(
                 FooterLinkGroup("Product", product),
                 FooterLinkGroup("Company", company),
                 FooterLinkGroup("Legal", legal),

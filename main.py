@@ -184,7 +184,7 @@ from utils import (
     get_language_name,
     sort_dataframe,
 )
-from utils.blog import get_post, get_posts
+from utils.blog import COMPARISON_SLUGS, from_md, get_comparison_page, get_post, get_posts
 from validators import YoutubePlaylist, YoutubePlaylistValidator
 from views.creators import (
     creator_profile_head,
@@ -248,7 +248,7 @@ def _is_head_elem(x) -> bool:
     return hasattr(x, "tag") and isinstance(x.tag, str) and x.tag.lower() in _HEAD_TAG_NAMES
 
 
-def _render_page(ft_response) -> str:
+def _render_page(ft_response, *, include_landing_script: bool = True) -> str:
     """Convert a Titled() result to a complete, standalone HTML page string.
 
     Replicates what FastHTML's response pipeline does internally so that
@@ -263,9 +263,21 @@ def _render_page(ft_response) -> str:
         ft_response = (ft_response,)
     head_items = [x for x in ft_response if _is_head_elem(x)]
     body_items = [x for x in ft_response if not _is_head_elem(x)]
+    page_headers = (
+        hdrs
+        if include_landing_script
+        else tuple(
+            header
+            for header in hdrs
+            if not (
+                getattr(header, "tag", None) == "script"
+                and header.attrs.get("src") == "/js/index.js"
+            )
+        )
+    )
     return "<!DOCTYPE html>" + to_xml(
         Html(
-            Head(*_APP_META, *_APP_HEAD_LINKS, *hdrs, *head_items),
+            Head(*_APP_META, *_APP_HEAD_LINKS, *page_headers, *head_items),
             Body(*body_items),
         )
     )
@@ -2637,6 +2649,62 @@ def about(req, sess):
     return _public_cached_response(sess, page, _CC_BLOG)
 
 
+def _comparison_page(slug: str, canonical_path: str):
+    post = get_comparison_page(slug)
+    if post is None:
+        return HTMLResponse(
+            "Page not found", status_code=404, headers={"Cache-Control": "no-store"}
+        )
+    title = f"{post.title} | ViralVibes"
+    page = (
+        Title(title),
+        *page_seo_tags(title, post.excerpt, canonical_path),
+        Main(
+            Container(
+                NavComponent(oauth, return_url=canonical_path),
+                Div(
+                    (
+                        A(
+                            "All alternatives",
+                            href="/alternatives",
+                            cls="text-sm text-primary hover:underline",
+                        )
+                        if canonical_path != "/alternatives"
+                        else None
+                    ),
+                    H1(post.title, cls="text-3xl md:text-4xl font-bold text-foreground mt-5 mb-4"),
+                    (
+                        P(post.excerpt, cls="text-lg text-muted-foreground mb-8")
+                        if post.excerpt
+                        else None
+                    ),
+                    from_md(post.content),
+                    cls="max-w-3xl mx-auto px-4 py-10",
+                ),
+                cls=ContainerT.xl,
+            ),
+            footer(responsive=True),
+        ),
+    )
+    return HTMLResponse(
+        _render_page(page, include_landing_script=False), headers={"Cache-Control": _CC_BLOG}
+    )
+
+
+@rt("/alternatives")
+def alternatives():
+    return _comparison_page("alternatives", "/alternatives")
+
+
+@rt("/vs/{slug}")
+def comparison_page(slug: str):
+    if slug not in COMPARISON_SLUGS:
+        return HTMLResponse(
+            "Page not found", status_code=404, headers={"Cache-Control": "no-store"}
+        )
+    return _comparison_page(slug, f"/vs/{slug}")
+
+
 @rt("/blog")
 def blog(req, sess):
     """Blog index — lists all posts; supports ?tag= filtering."""
@@ -2868,6 +2936,13 @@ def sitemap_xml(req):
         media_type="application/xml",
         headers={"Cache-Control": "public, max-age=3600"},
     )
+
+
+_sitemap_route = next(
+    route for route in app.router.routes if getattr(route, "path", None) == "/sitemap.xml"
+)
+app.router.routes.remove(_sitemap_route)
+app.router.routes.insert(0, _sitemap_route)
 
 
 # ============================================================================

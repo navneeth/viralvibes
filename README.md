@@ -16,6 +16,8 @@ Built with FastHTML and MonsterUI for a modern, responsive interface.
 
 _Live Example: https://www.viralvibes.fyi_
 
+Content authors: see [Content Authoring](docs/content-authoring.md) for blog posts and comparison pages.
+
 ## Features
 
 - 🔍 Analyze any YouTube playlist for viral trends

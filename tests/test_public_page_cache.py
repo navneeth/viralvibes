@@ -1,5 +1,6 @@
 from base64 import b64encode
 import json
+from urllib.parse import quote
 
 import pytest
 from fasthtml.common import P
@@ -130,6 +131,51 @@ def test_cache_helper_handles_no_session(public_page_stubs):
     assert response.headers["cache-control"] == main._CC_STD
     assert "cookie" in response.headers["vary"].lower()
     assert "htmx.org" in response.text
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/alternatives",
+        "/vs/social-blade",
+        "/vs/modash",
+        "/vs/hypeauditor",
+        "/vs/channel-crawler",
+    ],
+)
+def test_comparison_pages_are_session_independent_and_cacheable(path):
+    from starlette.middleware.sessions import SessionMiddleware
+    from starlette.testclient import TestClient
+
+    client = TestClient(main.app)
+    anonymous = client.get(path, follow_redirects=False)
+    configuration = next(item for item in main.app.user_middleware if item.cls is SessionMiddleware)
+    middleware = SessionMiddleware(main.app, **configuration.kwargs)
+    session = {"auth": {"email": "cache-test@example.com"}, "user_name": "Private Name"}
+    client.cookies.set(
+        middleware.session_cookie,
+        middleware.signer.sign(b64encode(json.dumps(session).encode())).decode(),
+    )
+    authenticated = client.get(path, follow_redirects=False)
+
+    assert anonymous.status_code == authenticated.status_code == 200
+    assert anonymous.text == authenticated.text
+    assert "Private Name" not in authenticated.text
+    assert f'/login?return_url={quote(path, safe="")}' in anonymous.text
+    assert f'/signup?return_url={quote(path, safe="")}' in anonymous.text
+    assert f'rel="canonical" href="https://www.viralvibes.fyi{path}"' in anonymous.text
+    assert "coming soon" in anonymous.text.lower()
+    assert 'src="/static/lists_shots_so.png"' in anonymous.text
+    assert 'alt="ViralVibes creator lists"' in anonymous.text
+    assert "noindex" not in anonymous.headers.get("x-robots-tag", "").lower()
+    assert 'name="robots" content="noindex' not in anonymous.text.lower()
+    assert anonymous.text.count("<h1") == 1
+    assert 'src="/js/index.js"' not in anonymous.text
+    assert 'src="/js/reveal.js"' in anonymous.text
+    for response in (anonymous, authenticated):
+        assert response.headers["cache-control"] == main._CC_BLOG
+        assert "cookie" not in response.headers.get("vary", "").lower()
+        assert "set-cookie" not in response.headers
 
 
 @pytest.mark.parametrize(
