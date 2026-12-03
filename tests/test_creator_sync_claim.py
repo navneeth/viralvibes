@@ -18,6 +18,44 @@ def test_format_partial_sync_error_includes_diagnostics_and_is_bounded():
     assert len(message) == 2000
 
 
+def test_recent_upload_signal_counts_90_day_window_and_caps_at_three():
+    now = datetime(2026, 12, 3, tzinfo=timezone.utc)
+    items = [
+        {"contentDetails": {"videoPublishedAt": (now - timedelta(days=1)).isoformat()}},
+        {"snippet": {"publishedAt": (now - timedelta(days=30)).isoformat()}},
+        {"contentDetails": {"videoPublishedAt": (now - timedelta(days=90)).isoformat()}},
+        {"snippet": {"publishedAt": (now - timedelta(days=91)).isoformat()}},
+        {"snippet": {"publishedAt": "not-a-date"}},
+    ]
+
+    import worker.creator_worker as creator_worker
+
+    signal = creator_worker._recent_uploads_90d_signal(items, now)
+
+    assert signal["recent_uploads_90d_count"] == 3
+    assert signal["recent_uploads_90d_checked_at"] == now.isoformat()
+
+
+def test_handle_resolver_uses_for_handle_before_search(monkeypatch):
+    from services.channel_utils import YouTubeResolver
+
+    response = {"items": [{"id": "UC" + "A" * 22, "snippet": {"title": "Creator"}}]}
+    request = MagicMock()
+    request.execute.return_value = response
+    youtube = MagicMock()
+    youtube.channels.return_value.list.return_value = request
+    resolver = YouTubeResolver(api_key="test")
+    monkeypatch.setattr(resolver, "_get_youtube_client", lambda: youtube)
+
+    channel_id = asyncio.run(resolver.resolve_handle_to_channel_id("@Creator"))
+
+    assert channel_id == response["items"][0]["id"]
+    youtube.channels.return_value.list.assert_called_once_with(
+        part="id,snippet", forHandle="Creator"
+    )
+    youtube.search.return_value.list.assert_not_called()
+
+
 @pytest.mark.parametrize("response_value", [True, False])
 @pytest.mark.parametrize("min_subscribers", [None, 10000])
 def test_coverage_refresh_uses_explicit_client(monkeypatch, response_value, min_subscribers):
@@ -504,6 +542,8 @@ def test_sync_rollover_stores_fresh_counts_only_for_valid_stats(
         result = creator_worker._empty_recent_video_intelligence_success()
         result["recent_video_sample_size"] = 1
         result["recent_videos"] = []
+        result["recent_uploads_90d_count"] = 2
+        result["recent_uploads_90d_checked_at"] = "2026-12-03T00:00:00+00:00"
         return result
 
     monkeypatch.setattr(creator_worker, "_fetch_channel_data", _fetch_channel_data)
@@ -560,6 +600,8 @@ def test_sync_rollover_stores_fresh_counts_only_for_valid_stats(
         assert captured["views_change_30d"] == fresh_views - 10_000
         assert captured["videos_change_30d"] == fresh_videos - 100
         assert captured["hidden_subscriber_count"] is hidden_subscriber_count
+        assert captured["recent_uploads_90d_count"] == 2
+        assert captured["recent_uploads_90d_checked_at"] == "2026-12-03T00:00:00+00:00"
         if not hidden_subscriber_count:
             assert (
                 captured["prev_subscribers"] == captured["current_subscribers"] == fresh_subscribers

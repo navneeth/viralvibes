@@ -588,6 +588,30 @@ def test_queue_creator_sync_rejects_archived_creator(monkeypatch):
     creator_query.insert.assert_not_called()
 
 
+def test_public_checker_sync_obeys_global_job_limit(monkeypatch):
+    creator_query = MagicMock()
+    active_job_query = MagicMock()
+    limit_query = MagicMock()
+    for query in (creator_query, active_job_query, limit_query):
+        for method in ("select", "eq", "limit", "in_", "gte"):
+            getattr(query, method).return_value = query
+    creator_query.execute.return_value = SimpleNamespace(data=[{"archived_at": None}])
+    active_job_query.execute.return_value = SimpleNamespace(data=[])
+    limit_query.execute.return_value = SimpleNamespace(data=[], count=30)
+    job_queries = iter((active_job_query, limit_query))
+    client = MagicMock()
+    client.table.side_effect = lambda table: (
+        creator_query if table == db.CREATOR_TABLE else next(job_queries)
+    )
+    monkeypatch.setattr(db, "supabase_client", client)
+    monkeypatch.setattr(db, "_PUBLIC_ADD_REQUEST_LIMIT", 30)
+
+    assert db.queue_creator_sync("creator-1", source="monetization_checker") is False
+
+    limit_query.eq.assert_called_once_with("source", "monetization_checker")
+    limit_query.insert.assert_not_called()
+
+
 class _BulkJobQuery:
     def __init__(self, existing=None):
         self.existing = existing or []

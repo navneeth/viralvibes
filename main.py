@@ -91,6 +91,7 @@ from db import (
     add_creator_by_handle,
     add_favourite_list,
     find_creator_by_handle,
+    find_creator_by_channel_id,
     get_cached_playlist_stats,
     get_creator_stats,
     get_estimated_stats,
@@ -105,6 +106,8 @@ from db import (
     get_user_favourite_lists,
     get_user_plan,
     init_supabase,
+    queue_creator_add_request,
+    queue_creator_sync,
     remove_favourite_list,
     resolve_playlist_url_from_dashboard_id,
     setup_logging,
@@ -200,7 +203,11 @@ from views.favourites import render_favourites_page
 from views.lists import _list_heart_btn, _unslugify
 from views.methodology import methodology_page_content
 from views.monetization_checker import monetization_checker_page
-from services.monetization_checker import MonetizationLookupError, check_monetization
+from services.monetization_checker import (
+    MonetizationLookupError,
+    check_monetization_from_creator,
+    parse_channel_input,
+)
 from views.my_dashboards import (
     render_dashboard_page_partial,
     render_my_dashboards_page,
@@ -299,7 +306,7 @@ def _render_page(ft_response, *, include_landing_script: bool = True) -> str:
 # separate session-isolation design makes public HTML safely cacheable there.
 _CC_STD = "public, s-maxage=300, stale-while-revalidate=3600"  # creator profiles, lists, blueprints
 _CC_BLOG = "public, s-maxage=3600, stale-while-revalidate=86400"  # blog pages — rarely change
-_CC_MONETIZATION = "public, s-maxage=86400, stale-while-revalidate=43200"
+_CC_MONETIZATION = "public, s-maxage=60, stale-while-revalidate=30"
 _CC_RSS = "public, s-maxage=900, stale-while-revalidate=3600"  # RSS feed
 
 
@@ -2605,6 +2612,36 @@ def privacy(req, sess):
     return _public_cached_response(sess, page, _CC_BLOG)
 
 
+def _lookup_monetization(channel: str):
+    """Read worker results or queue a bounded worker job for missing/stale data."""
+    channel_input = parse_channel_input(channel)
+    if channel_input.kind == "id":
+        creator = find_creator_by_channel_id(channel_input.value)
+    else:
+        creator = find_creator_by_handle(channel_input.value)
+
+    if creator:
+        result = check_monetization_from_creator(channel, creator)
+        if result:
+            return result, False, ""
+        if not queue_creator_sync(str(creator["id"]), source="monetization_checker"):
+            return None, False, "The checker is busy right now. Please try again later."
+        return None, True, ""
+
+    queue_input = channel_input.value
+    queued, message, creator_id = queue_creator_add_request(
+        queue_input,
+        None,
+        source="monetization_checker",
+    )
+    if creator_id:
+        if queue_creator_sync(str(creator_id), source="monetization_checker"):
+            return None, True, ""
+    if queued:
+        return None, True, ""
+    return None, False, message
+
+
 @rt("/tools/youtube-monetization-checker", methods=["GET", "POST"])
 async def youtube_monetization_checker(req, sess):
     """Public YouTube Partner Program readiness checker."""
@@ -2621,9 +2658,10 @@ async def youtube_monetization_checker(req, sess):
     channel = str(req.query_params.get("channel") or "").strip()
     error = ""
     result = None
+    pending = False
     if channel:
         try:
-            result = await asyncio.to_thread(check_monetization, channel)
+            result, pending, error = await asyncio.to_thread(_lookup_monetization, channel)
         except MonetizationLookupError as exc:
             error = str(exc)
         except Exception:
@@ -2640,12 +2678,13 @@ async def youtube_monetization_checker(req, sess):
         ),
         Container(
             NavComponent(oauth, req, sess),
-            monetization_checker_page(channel, error, result),
+            monetization_checker_page(channel, error, result, pending),
             cls=ContainerT.xl,
         ),
         footer(),
     )
-    return _public_cached_response(sess, page, _CC_MONETIZATION)
+    cache_policy = "no-store" if pending or error else _CC_MONETIZATION
+    return _public_cached_response(sess, page, cache_policy)
 
 
 @rt("/methodology")

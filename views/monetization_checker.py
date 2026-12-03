@@ -7,8 +7,8 @@ from fasthtml.common import A, Button, Div, Form, H1, H2, Img, Input, Label, P, 
 from services.monetization_checker import MonetizationResult
 
 
-def _number(value: int) -> str:
-    return f"{value:,}"
+def _number(value: int | None) -> str:
+    return f"{value:,}" if value is not None else "Unavailable"
 
 
 def _money(value: float | None) -> str:
@@ -50,12 +50,19 @@ def monetization_checker_form(value: str = "", error: str = "") -> Div:
     )
 
 
-def _progress_bar(label: str, current: int, target: int) -> Div:
-    percentage = 100 if target <= 0 or current >= target else round(current / target * 100)
+def _progress_bar(label: str, current: int | None, target: int) -> Div:
+    percentage = (
+        0
+        if current is None
+        else 100 if target <= 0 or current >= target else round(current / target * 100)
+    )
     return Div(
         Div(
             Span(label, cls="text-sm font-semibold"),
-            Span(f"{_number(current)} / {_number(target)}", cls="text-sm text-muted-foreground"),
+            Span(
+                f"{_number(current)} / {_number(target)}",
+                cls="text-sm text-muted-foreground",
+            ),
             cls="flex items-center justify-between gap-3",
         ),
         Div(
@@ -119,7 +126,7 @@ def monetization_result(result: MonetizationResult) -> Div:
             cls="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4",
         ),
         P(
-            "This is a public readiness estimate, not a confirmed YPP status or active monetization claim.",
+            "This compares public metrics and a rough watch-time proxy with numeric targets. It cannot determine YPP eligibility or active monetization.",
             cls="mt-4 text-sm text-muted-foreground",
         ),
         Div(
@@ -127,19 +134,27 @@ def monetization_result(result: MonetizationResult) -> Div:
             _metric_card(
                 "Public uploads",
                 _number(result.video_count),
-                f"{result.recent_upload_count} uploaded in the last 90 days",
+                (
+                    "3+ uploaded in the last 90 days"
+                    if result.recent_upload_count >= 3
+                    else f"{result.recent_upload_count} uploaded in the last 90 days"
+                ),
             ),
             _metric_card(
                 "Lifetime views", _number(result.lifetime_view_count), "Public channel total"
             ),
-            _metric_card("Watch-hour proxy", watch_text, "5-minute lifetime view proxy"),
+            _metric_card(
+                "Estimated watch-time proxy",
+                watch_text,
+                "Lifetime views may include Shorts and other non-qualifying views.",
+            ),
             cls="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-5",
         ),
         Div(
             Div(
-                H2("YPP progress", cls="text-lg font-semibold"),
+                H2("Public target comparison", cls="text-lg font-semibold"),
                 P(
-                    "Based only on public metrics exposed by YouTube.",
+                    "A rough comparison only; qualified watch hours and Shorts views are not public.",
                     cls="text-sm text-muted-foreground mt-1",
                 ),
                 cls="mb-5",
@@ -184,7 +199,10 @@ def monetization_result(result: MonetizationResult) -> Div:
 
 
 def monetization_checker_page(
-    input_value: str = "", error: str = "", result: MonetizationResult | None = None
+    input_value: str = "",
+    error: str = "",
+    result: MonetizationResult | None = None,
+    pending: bool = False,
 ) -> Div:
     return Div(
         Div(
@@ -203,6 +221,19 @@ def monetization_checker_page(
             cls="py-10 sm:py-14",
         ),
         monetization_checker_form(input_value, error),
+        (
+            Div(
+                H2("Your check is queued", cls="text-lg font-semibold"),
+                P(
+                    "The creator worker is fetching public channel data. Refresh this page in a few minutes to see the estimate.",
+                    cls="text-sm text-muted-foreground mt-2",
+                ),
+                cls="rounded-lg border border-amber-300 bg-amber-50 p-5 mt-5",
+                role="status",
+            )
+            if pending
+            else ""
+        ),
         monetization_result(result) if result else "",
         Div(
             H2("What this checker can and cannot verify", cls="text-lg font-semibold"),
@@ -211,7 +242,7 @@ def monetization_checker_page(
                 cls="text-sm text-muted-foreground mt-2",
             ),
             P(
-                "The watch-hour figure is an estimated target proxy, not verified YouTube Studio data. Shorts eligibility and active monetization require checking YouTube Studio.",
+                "The watch-hour figure is derived from lifetime views, which can include non-qualifying views and may overstate progress. Shorts eligibility and active monetization require checking YouTube Studio.",
                 cls="text-sm text-muted-foreground mt-2",
             ),
             Div(

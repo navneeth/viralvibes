@@ -1287,6 +1287,32 @@ def _build_recent_video_intelligence(
     }
 
 
+def _recent_uploads_90d_signal(
+    playlist_items: list[dict], checked_at: datetime
+) -> dict[str, int | str]:
+    """Count the threshold-relevant recent uploads, capped at three or more."""
+    cutoff = checked_at - timedelta(days=90)
+    count = 0
+    for item in playlist_items:
+        content_details = item.get("contentDetails") or {}
+        snippet = item.get("snippet") or {}
+        published = content_details.get("videoPublishedAt") or snippet.get("publishedAt")
+        if not isinstance(published, str) or not published:
+            continue
+        try:
+            published_at = datetime.fromisoformat(published.replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            continue
+        if published_at.tzinfo is None:
+            published_at = published_at.replace(tzinfo=timezone.utc)
+        if cutoff <= published_at <= checked_at:
+            count += 1
+    return {
+        "recent_uploads_90d_count": min(count, 3),
+        "recent_uploads_90d_checked_at": checked_at.isoformat(),
+    }
+
+
 async def _fetch_recent_video_intelligence(
     channel_id: str,
     uploads_playlist_id: str | None = None,
@@ -1333,6 +1359,8 @@ async def _fetch_recent_video_intelligence(
             return _empty_recent_video_intelligence()
 
         playlist_items = playlist_response.get("items", [])
+        checked_at = datetime.now(timezone.utc)
+        recent_upload_signal = _recent_uploads_90d_signal(playlist_items, checked_at)
         video_ids = [
             item.get("contentDetails", {}).get("videoId")
             for item in playlist_items
@@ -1340,6 +1368,7 @@ async def _fetch_recent_video_intelligence(
         ]
         if not video_ids:
             result = _empty_recent_video_intelligence_success()
+            result.update(recent_upload_signal)
             if include_snapshot and playlist_response.get("items") == []:
                 result["recent_videos"] = []
             return result
@@ -1357,12 +1386,15 @@ async def _fetch_recent_video_intelligence(
             quota_spent += 1
         except Exception as e:
             logger.debug(f"[RecentVideos] videos.list failed for {channel_id}: {e}")
-            return _empty_recent_video_intelligence()
+            result = _empty_recent_video_intelligence()
+            result.update(recent_upload_signal)
+            return result
 
         result = _build_recent_video_intelligence(
             playlist_items,
             videos_response.get("items", []),
         )
+        result.update(recent_upload_signal)
         result["recent_video_fetch_succeeded"] = True
         if include_snapshot:
             try:
@@ -2290,6 +2322,11 @@ async def handle_sync_job(
             "topic_categories": topic_categories,  # Store cleaned category names
             "primary_category": primary_category,
         }
+        if video_intel.get("recent_uploads_90d_checked_at"):
+            full_payload["recent_uploads_90d_count"] = video_intel["recent_uploads_90d_count"]
+            full_payload["recent_uploads_90d_checked_at"] = video_intel[
+                "recent_uploads_90d_checked_at"
+            ]
 
         # Update snapshot if enough time has passed
         if should_update_snapshot and not is_invalid and not hidden_subscriber_count:
