@@ -580,12 +580,18 @@ BEGIN
     END IF;
     SELECT sampled_at INTO previous_sample FROM public.country_rank_snapshot_metadata WHERE singleton;
     BEGIN
-        ALTER VIEW public.country_list_creators
-            RENAME TO country_list_creators_failed_refresh_probe;
+        ALTER MATERIALIZED VIEW public.mv_country_creator_ranks
+            RENAME TO mv_country_creator_ranks_failed_refresh_probe;
         PERFORM public.refresh_country_creator_ranks();
     EXCEPTION WHEN OTHERS THEN
         refresh_failed := true;
     END;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_class
+        WHERE oid = 'public.mv_country_creator_ranks'::regclass
+    ) THEN
+        RAISE EXCEPTION 'Failure probe did not restore snapshot materialized view';
+    END IF;
     IF NOT refresh_failed OR (SELECT sampled_at FROM public.country_rank_snapshot_metadata WHERE singleton)
        IS DISTINCT FROM previous_sample THEN
         RAISE EXCEPTION 'Failed refresh must not advance snapshot metadata';
