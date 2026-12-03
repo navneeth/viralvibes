@@ -261,6 +261,59 @@ class TestQueueCreatorAddRequest:
         rate_limit_query.eq.assert_any_call("requested_by", "user-1")
         rate_limit_query.eq.assert_any_call("job_type", "resolve_and_add")
 
+    def test_public_checker_queues_without_fabricated_user(self, monkeypatch):
+        import db as db_module
+
+        insert_query = _chainable(_make_supabase_resp(data=[{"id": 42}]))
+        rate_limit_query = _chainable(_make_supabase_resp(data=[], count=0))
+        jobs_call_count = {"n": 0}
+
+        def make_table(name):
+            if name == db_module.CREATOR_TABLE:
+                return _chainable(_make_supabase_resp(data=[]))
+            jobs_call_count["n"] += 1
+            if jobs_call_count["n"] == 1:
+                return _chainable(_make_supabase_resp(data=[]))
+            if jobs_call_count["n"] == 2:
+                return rate_limit_query
+            return insert_query
+
+        monkeypatch.setattr(db_module, "supabase_client", SimpleNamespace(table=make_table))
+
+        queued, message, creator_id = db_module.queue_creator_add_request(
+            "@NewCreator", None, source="monetization_checker"
+        )
+
+        assert (queued, message, creator_id) == (True, "queued", None)
+        job = insert_query.insert.call_args.args[0]
+        assert job["requested_by"] is None
+        assert job["source"] == "monetization_checker"
+        rate_limit_query.eq.assert_any_call("source", "monetization_checker")
+
+    def test_public_checker_global_limit_is_enforced(self, monkeypatch):
+        import db as db_module
+
+        jobs_call_count = {"n": 0}
+
+        def make_table(name):
+            if name == db_module.CREATOR_TABLE:
+                return _chainable(_make_supabase_resp(data=[]))
+            jobs_call_count["n"] += 1
+            if jobs_call_count["n"] == 1:
+                return _chainable(_make_supabase_resp(data=[]))
+            return _chainable(_make_supabase_resp(data=[], count=30))
+
+        monkeypatch.setattr(db_module, "supabase_client", SimpleNamespace(table=make_table))
+        monkeypatch.setattr(db_module, "_PUBLIC_ADD_REQUEST_LIMIT", 30)
+
+        queued, message, creator_id = db_module.queue_creator_add_request(
+            "@NewCreator", None, source="monetization_checker"
+        )
+
+        assert queued is False
+        assert "daily request limit" in message.lower()
+        assert creator_id is None
+
     def test_unique_conflict_with_pending_job_is_success(self, monkeypatch):
         import db as db_module
 

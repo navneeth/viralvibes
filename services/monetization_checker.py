@@ -1,25 +1,16 @@
-"""YouTube monetization readiness lookup using public YouTube Data API data."""
+"""Build a monetization readiness estimate from creator-worker database signals."""
 
 from __future__ import annotations
 
-import json
-import os
 import re
-import threading
-import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
-from urllib.parse import parse_qs, urlencode, urlparse
-from urllib.request import Request, urlopen
+from urllib.parse import urlparse
 
 from utils.revenue_model import RevenueProfile, estimate_monthly_ad_revenue
 
-CACHE_TTL_SECONDS = 24 * 60 * 60
-_API_ROOT = "https://www.googleapis.com/youtube/v3"
 _CHANNEL_ID_PATTERN = r"UC[A-Za-z0-9_-]{22}"
-_CACHE: dict[str, tuple[float, "MonetizationResult"]] = {}
-_CACHE_LOCK = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -27,7 +18,7 @@ class MonetizationResult:
     channel_id: str
     title: str
     thumbnail_url: str
-    subscribers: int
+    subscribers: int | None
     video_count: int
     lifetime_view_count: int
     country: str | None
@@ -97,90 +88,11 @@ def parse_channel_input(raw: str) -> _ChannelInput:
     raise MonetizationLookupError("Enter a valid YouTube channel URL, @handle, or UC channel ID.")
 
 
-def _api_key() -> str:
-    key = os.getenv("YOUTUBE_API_KEY_CREATORS") or os.getenv("YOUTUBE_API_KEY")
-    if not key:
-        raise MonetizationLookupError("YouTube API access is not configured.")
-    return key
-
-
-def _get_json(params: dict[str, str]) -> dict[str, Any]:
-    api_path = params.pop("_path")
-    query = urlencode({**params, "key": _api_key()})
-    url = f"{_API_ROOT}/{api_path}?{query}"
-    request = Request(
-        url,
-        headers={"Accept": "application/json", "User-Agent": "ViralVibes-Monetization-Checker/1.0"},
-    )
-    try:
-        with urlopen(request, timeout=10) as response:
-            payload = response.read()
-        return json.loads(payload.decode("utf-8"))
-    except Exception as exc:
-        raise MonetizationLookupError("YouTube could not be reached. Please try again.") from exc
-
-
-def _channel_request(channel_input: _ChannelInput) -> dict[str, Any]:
-    params: dict[str, str] = {
-        "_path": "channels",
-        "part": "id,snippet,statistics,contentDetails,topicDetails",
-        "maxResults": "1",
-    }
-    if channel_input.kind == "id":
-        params["id"] = channel_input.value
-    elif channel_input.kind == "handle":
-        params["forHandle"] = channel_input.value
-    elif channel_input.kind == "username":
-        params["forUsername"] = channel_input.value
-    else:
-        payload = _get_json(
-            {
-                "_path": "search",
-                "part": "snippet",
-                "type": "channel",
-                "q": channel_input.value,
-                "maxResults": "5",
-            }
-        )
-        items = payload.get("items") or []
-        if not items:
-            return {"items": []}
-        params["id"] = items[0]["snippet"]["channelId"]
-    return _get_json(params)
-
-
-def _count_recent_uploads(uploads_playlist_id: str | None, now: datetime) -> int:
-    if not uploads_playlist_id:
-        return 0
-    payload = _get_json(
-        {
-            "_path": "playlistItems",
-            "part": "snippet,contentDetails",
-            "playlistId": uploads_playlist_id,
-            "maxResults": "50",
-        }
-    )
-    cutoff = now.timestamp() - 90 * 24 * 60 * 60
-    count = 0
-    for item in payload.get("items") or []:
-        snippet = item.get("snippet") or {}
-        published = snippet.get("publishedAt") or (item.get("contentDetails") or {}).get(
-            "videoPublishedAt"
-        )
-        if not published:
-            continue
-        try:
-            published_dt = datetime.fromisoformat(published.replace("Z", "+00:00"))
-        except ValueError:
-            continue
-        if published_dt.timestamp() >= cutoff:
-            count += 1
-    return count
-
-
 def evaluate_monetization(
-    subscribers: int, recent_uploads: int, estimated_watch_hours: float | None
+    subscribers: int | None, recent_uploads: int, estimated_watch_hours: float | None
 ) -> tuple[str, str, bool, bool]:
+    if subscribers is None:
+        return "incomplete", "Subscriber Count Unavailable", False, False
     full_ready = (
         subscribers >= 1000 and estimated_watch_hours is not None and estimated_watch_hours >= 4000
     )
@@ -191,104 +103,105 @@ def evaluate_monetization(
         and estimated_watch_hours >= 3000
     )
     if subscribers < 500:
-        return "sub_threshold", "Sub-Threshold", lower_ready, full_ready
+        return "sub_threshold", "Below 500-Subscriber Threshold", lower_ready, full_ready
     if full_ready:
-        return "likely_full", "Likely Full Monetization Ready", lower_ready, full_ready
+        return "likely_full", "Public Signals Reach Full-Tier Targets", lower_ready, full_ready
     if lower_ready:
-        return "lower_tier_ready", "Lower-Tier Features Ready", lower_ready, full_ready
-    return "approaching", "Approaching YPP Threshold", lower_ready, full_ready
+        return (
+            "lower_tier_ready",
+            "Public Signals Reach Lower-Tier Targets",
+            lower_ready,
+            full_ready,
+        )
+    return "approaching", "Below One or More Public Targets", lower_ready, full_ready
 
 
-def _estimate_watch_hours(view_count: int, published_at: str | None, now: datetime) -> float | None:
-    if view_count <= 0 or not published_at:
+def _parse_aware_datetime(value: Any) -> datetime | None:
+    if not isinstance(value, str):
         return None
     try:
-        published = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
-    age_years = max((now - published).total_seconds() / (365.25 * 24 * 60 * 60), 0.25)
-    lifetime_average_annual_views = view_count / age_years
-    # Explicit public-data proxy: 5-minute average watch time, 100% public long-form.
-    # It deliberately excludes Shorts and cannot verify qualified watch hours.
-    return lifetime_average_annual_views * (5 / 60)
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
 
 
-def check_monetization(raw_input: str) -> MonetizationResult:
+def check_monetization_from_creator(
+    raw_input: str, creator: dict[str, Any]
+) -> MonetizationResult | None:
+    """Use a fresh synced DB row and recent-video snapshot without YouTube API calls."""
     channel_input = parse_channel_input(raw_input)
-    if channel_input.kind == "id":
-        cache_key = channel_input.value
-    else:
-        cache_key = f"{channel_input.kind}:{channel_input.value.strip().lower()}"
+    if creator.get("sync_status") not in {"synced", "synced_partial"} or creator.get("archived_at"):
+        return None
+
+    channel_id = creator.get("channel_id")
+    if not isinstance(channel_id, str) or not re.fullmatch(_CHANNEL_ID_PATTERN, channel_id):
+        return None
 
     now = datetime.now(timezone.utc)
-    with _CACHE_LOCK:
-        cached = _CACHE.get(cache_key)
-        if cached and now.timestamp() - cached[0] < CACHE_TTL_SECONDS:
-            return cached[1]
+    signal_fetched_at = _parse_aware_datetime(creator.get("recent_uploads_90d_checked_at"))
+    if (
+        signal_fetched_at is None
+        or signal_fetched_at > now
+        or signal_fetched_at < now - timedelta(days=7)
+    ):
+        return None
+    try:
+        recent_upload_count = int(creator.get("recent_uploads_90d_count"))
+    except (TypeError, ValueError):
+        return None
+    if recent_upload_count not in {0, 1, 2, 3}:
+        return None
 
-    payload = _channel_request(channel_input)
-    items = payload.get("items") or []
-    if not items:
-        raise MonetizationLookupError("Channel not found. Check the URL or handle and try again.")
-
-    item = items[0]
-    channel_id = item.get("id")
-    if not isinstance(channel_id, str) or not re.fullmatch(r"UC[A-Za-z0-9_-]{22}", channel_id):
-        raise MonetizationLookupError("YouTube returned an invalid channel identifier.")
-
-    with _CACHE_LOCK:
-        cached = _CACHE.get(channel_id)
-        if cached and now.timestamp() - cached[0] < CACHE_TTL_SECONDS:
-            return cached[1]
-
-    snippet = item.get("snippet") or {}
-    statistics = item.get("statistics") or {}
-    content_details = item.get("contentDetails") or {}
-    subscribers = int(statistics.get("subscriberCount") or 0)
-    video_count = int(statistics.get("videoCount") or 0)
-    lifetime_view_count = int(statistics.get("viewCount") or 0)
-    published_at = snippet.get("publishedAt")
-    thumbnails = snippet.get("thumbnails") or {}
-    thumbnail_url = (
-        thumbnails.get("high", {}).get("url")
-        or thumbnails.get("medium", {}).get("url")
-        or thumbnails.get("default", {}).get("url")
-        or ""
+    creator_fetched_at = _parse_aware_datetime(
+        creator.get("last_synced_at") or creator.get("last_updated_at")
     )
-    uploads_playlist_id = (content_details.get("relatedPlaylists") or {}).get("uploads")
-    recent_upload_count = _count_recent_uploads(uploads_playlist_id, now)
-    estimated_watch_hours = _estimate_watch_hours(lifetime_view_count, published_at, now)
+    if creator_fetched_at is None:
+        return None
+    if creator_fetched_at > now or creator_fetched_at < now - timedelta(days=30):
+        return None
+
+    try:
+        raw_subscribers = creator.get("current_subscribers")
+        subscribers = (
+            None
+            if creator.get("hidden_subscriber_count") or raw_subscribers is None
+            else int(raw_subscribers)
+        )
+        video_count = int(creator.get("current_video_count") or 0)
+        lifetime_view_count = int(creator.get("current_view_count") or 0)
+        age_days = float(creator.get("channel_age_days") or 0)
+    except (TypeError, ValueError):
+        return None
+    if age_days <= 0:
+        return None
+
+    age_years = max(age_days / 365.25, 0.25)
+    estimated_watch_hours = (
+        lifetime_view_count / age_years * (5 / 60) if lifetime_view_count > 0 else None
+    )
     status, status_label, lower_ready, full_ready = evaluate_monetization(
         subscribers, recent_upload_count, estimated_watch_hours
     )
-
-    channel_age_years = None
-    if published_at:
-        try:
-            published_datetime = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
-            channel_age_years = max((now - published_datetime).days / 365.25, 0.25)
-        except ValueError:
-            channel_age_years = None
-
     earnings = estimate_monthly_ad_revenue(
         RevenueProfile(
-            subscribers=float(subscribers) if subscribers > 0 else None,
+            subscribers=float(subscribers) if subscribers is not None and subscribers > 0 else None,
             total_views=float(lifetime_view_count),
             video_count=float(video_count),
-            channel_age_years=channel_age_years,
-            country=(snippet.get("country") or None),
+            channel_age_years=age_years,
+            country=creator.get("country_code") or None,
         )
     )
 
     result = MonetizationResult(
         channel_id=channel_id,
-        title=snippet.get("title") or "YouTube Channel",
-        thumbnail_url=thumbnail_url,
+        title=creator.get("channel_name") or "YouTube Channel",
+        thumbnail_url=creator.get("channel_thumbnail_url") or "",
         subscribers=subscribers,
         video_count=video_count,
         lifetime_view_count=lifetime_view_count,
-        country=snippet.get("country") or None,
-        published_at=published_at,
+        country=creator.get("country_code") or None,
+        published_at=creator.get("published_at"),
         recent_upload_count=recent_upload_count,
         estimated_watch_hours=estimated_watch_hours,
         estimated_shorts_views=None,
@@ -300,15 +213,6 @@ def check_monetization(raw_input: str) -> MonetizationResult:
         earnings_mid=earnings.monthly_usd,
         earnings_high=earnings.high_usd,
         model_version=earnings.model_version,
-        fetched_at=now.isoformat(),
+        fetched_at=creator_fetched_at.isoformat(),
     )
-
-    with _CACHE_LOCK:
-        _CACHE[channel_id] = (now.timestamp(), result)
-        _CACHE[cache_key] = (now.timestamp(), result)
     return result
-
-
-def clear_monetization_cache() -> None:
-    with _CACHE_LOCK:
-        _CACHE.clear()

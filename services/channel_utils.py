@@ -172,9 +172,10 @@ class YouTubeResolver:
         """
         Resolve @handle, /user/, /c/ to actual channel ID.
 
-        Tries multiple YouTube API methods:
-        1. forUsername (for old-style usernames, fastest)
-        2. Search API (for @-handles and custom URLs, more flexible)
+        Tries the low-cost channels.list filters before the expensive search API:
+        1. forHandle for current YouTube handles (1 quota unit)
+        2. forUsername for legacy usernames (1 quota unit)
+        3. Search API as a fallback for custom URLs (100 quota units)
 
         Args:
             handle: YouTube handle (@username, username, or custom URL)
@@ -194,12 +195,11 @@ class YouTubeResolver:
 
         logger.debug(f"[YouTubeResolver] Resolving handle: {handle}")
 
-        # Strategy 1: Try as old-style username with forUsername
-        # This works for legacy usernames but NOT for @-handles
+        # Current handles should resolve without search.list's 100-unit cost.
         try:
             request = youtube.channels().list(
                 part="id,snippet",
-                forUsername=handle,
+                forHandle=handle,
             )
             response = await self._execute_async(request)
 
@@ -211,10 +211,29 @@ class YouTubeResolver:
                 )
                 return channel_id
         except HttpError as e:
+            if is_quota_exhausted_error(e):
+                raise
+            logger.debug(f"[YouTubeResolver] forHandle failed: {e}")
+
+        # Legacy custom usernames are still supported by forUsername.
+        try:
+            request = youtube.channels().list(
+                part="id,snippet",
+                forUsername=handle,
+            )
+            response = await self._execute_async(request)
+
+            if response.get("items"):
+                channel_id = response["items"][0]["id"]
+                channel_name = response["items"][0]["snippet"]["title"]
+                logger.info(f"[YouTubeResolver] Resolved {handle} to {channel_id} ({channel_name})")
+                return channel_id
+        except HttpError as e:
+            if is_quota_exhausted_error(e):
+                raise
             logger.debug(f"[YouTubeResolver] forUsername failed: {e}")
 
-        # Strategy 2: Use search API for @-handles and custom URLs
-        # More flexible than forUsername, works with @-handles
+        # Last resort for legacy custom URLs not accepted by either channels.list filter.
         try:
             request = youtube.search().list(
                 part="snippet",

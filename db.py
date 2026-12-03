@@ -1192,7 +1192,8 @@ def queue_creator_sync(
 
     Args:
         creator_id: Creator UUID from creators table
-        source: How it got queued ('discovered', 'manual', 'scheduled')
+        source: How it got queued ('discovered', 'manual', 'scheduled',
+            'monetization_checker')
 
     Returns:
         True if queued successfully or already active, False otherwise
@@ -1229,6 +1230,21 @@ def queue_creator_sync(
         if existing.data:
             logger.debug(f"Creator {creator_id} already has an active sync job, skipping")
             return True  # Already queued or being processed
+
+        if source == "monetization_checker":
+            window_start = (
+                datetime.now(timezone.utc) - timedelta(hours=_PUBLIC_ADD_REQUEST_WINDOW_HOURS)
+            ).isoformat()
+            recent = (
+                supabase_client.table(CREATOR_SYNC_JOBS_TABLE)
+                .select("id", count="exact")
+                .eq("source", source)
+                .gte("created_at", window_start)
+                .execute()
+            )
+            if (recent.count or 0) >= _PUBLIC_ADD_REQUEST_LIMIT:
+                logger.info("Public monetization checker sync limit reached")
+                return False
 
         payload = {
             "creator_id": creator_id,
@@ -1409,6 +1425,8 @@ _HANDLE_RE = re.compile(r"^@[a-zA-Z0-9._-]{1,100}$")
 # Per-user rate limit: max requests per window
 _ADD_REQUEST_LIMIT = int(os.getenv("CREATOR_ADD_REQUEST_LIMIT", "5"))
 _ADD_REQUEST_WINDOW_HOURS = int(os.getenv("CREATOR_ADD_REQUEST_WINDOW_HOURS", "1"))
+_PUBLIC_ADD_REQUEST_LIMIT = int(os.getenv("PUBLIC_CREATOR_ADD_REQUEST_LIMIT", "30"))
+_PUBLIC_ADD_REQUEST_WINDOW_HOURS = int(os.getenv("PUBLIC_CREATOR_ADD_REQUEST_WINDOW_HOURS", "24"))
 
 
 def _validate_creator_input(q: str) -> tuple[bool, str]:
@@ -1437,7 +1455,9 @@ def _validate_creator_input(q: str) -> tuple[bool, str]:
 
 def queue_creator_add_request(
     input_query: str,
-    user_id: str,
+    user_id: str | None,
+    *,
+    source: str = "user_add",
 ) -> tuple[bool, str, Optional[str]]:
     """
     Submit a user request to add a creator by @handle or channel ID.
@@ -1453,12 +1473,17 @@ def queue_creator_add_request(
         3. No pending ``resolve_and_add`` job for the same ``input_query`` exists
            (enforced by partial unique index). A duplicate pending job is treated
            as success so the UI can keep polling the existing request.
-        4. Per-user rate limit: max ``CREATOR_ADD_REQUEST_LIMIT`` requests per
-           ``CREATOR_ADD_REQUEST_WINDOW_HOURS`` hours.
+        4. Authenticated requests retain the per-user limit configured by
+           ``CREATOR_ADD_REQUEST_LIMIT`` requests per
+           ``CREATOR_ADD_REQUEST_WINDOW_HOURS`` hours. Anonymous monetization
+           checker requests use the global limit configured by
+           ``PUBLIC_CREATOR_ADD_REQUEST_LIMIT`` jobs per
+           ``PUBLIC_CREATOR_ADD_REQUEST_WINDOW_HOURS`` hours.
 
     Args:
         input_query: Raw user input — "@MrBeast" or "UCX6OQ3DkcsbYNE6H8uQQuVA".
-        user_id:     Authenticated user UUID (from session).
+        user_id:     Authenticated user UUID, or None for a bounded public flow.
+        source:      Job source; public callers must use a dedicated source.
 
     Returns:
         ``(True, "queued", None)`` on success or when an identical request is
@@ -1519,20 +1544,32 @@ def queue_creator_add_request(
             return True, "queued", None
 
         # ── 4. Rate limit ─────────────────────────────────────────────────────
-        window_start = (
-            datetime.now(timezone.utc) - timedelta(hours=_ADD_REQUEST_WINDOW_HOURS)
-        ).isoformat()
+        if user_id is None:
+            if source != "monetization_checker":
+                return False, "Anonymous creator requests are not enabled for this source.", None
+            window_hours = _PUBLIC_ADD_REQUEST_WINDOW_HOURS
+            request_limit = _PUBLIC_ADD_REQUEST_LIMIT
+        else:
+            window_hours = _ADD_REQUEST_WINDOW_HOURS
+            request_limit = _ADD_REQUEST_LIMIT
 
-        recent = (
-            supabase_client.table(CREATOR_SYNC_JOBS_TABLE)
-            .select("id", count="exact")
-            .eq("requested_by", user_id)
-            .eq("job_type", "resolve_and_add")
-            .gte("created_at", window_start)
-            .execute()
-        )
+        window_start = (datetime.now(timezone.utc) - timedelta(hours=window_hours)).isoformat()
+        recent_query = supabase_client.table(CREATOR_SYNC_JOBS_TABLE).select("id", count="exact")
+        if user_id is None:
+            recent_query = recent_query.eq("source", source)
+        else:
+            recent_query = recent_query.eq("requested_by", user_id).eq(
+                "job_type", "resolve_and_add"
+            )
+        recent = recent_query.gte("created_at", window_start).execute()
         recent_count = recent.count or 0
-        if recent_count >= _ADD_REQUEST_LIMIT:
+        if recent_count >= request_limit:
+            if user_id is None:
+                return (
+                    False,
+                    "The public checker has reached its daily request limit. Please try again tomorrow.",
+                    None,
+                )
             return (
                 False,
                 (
@@ -1546,7 +1583,7 @@ def queue_creator_add_request(
         payload = {
             "job_type": "resolve_and_add",
             "status": "pending",
-            "source": "user_add",
+            "source": source,
             "input_query": normalised,
             "requested_by": user_id,
             # creator_id intentionally NULL — filled in by the worker
@@ -3609,6 +3646,26 @@ def find_creator_by_handle(handle: str) -> Optional[Dict[str, Any]]:
 
     logger.debug(f"No creator found with handle: {handle}")
     return None
+
+
+def find_creator_by_channel_id(channel_id: str) -> Optional[Dict[str, Any]]:
+    """Find a stored creator row by its canonical YouTube channel ID."""
+    if not supabase_client or not ChannelIDValidator.is_valid(channel_id):
+        return None
+    try:
+        response = _db_execute_readonly(
+            lambda: (
+                supabase_client.table(CREATOR_TABLE)
+                .select("*")
+                .eq("channel_id", channel_id)
+                .limit(1)
+                .execute()
+            )
+        )
+        return response.data[0] if response.data else None
+    except Exception:
+        logger.exception("Creator lookup by channel ID failed")
+        return None
 
 
 def add_creator_by_handle(

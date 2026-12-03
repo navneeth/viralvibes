@@ -544,6 +544,7 @@ BEGIN
 END $$;
 ROLLBACK;
 \ir ../migrations/109_country_rank_snapshot.sql
+\ir ../migrations/110_creator_recent_upload_signal.sql
 BEGIN;
 INSERT INTO public.creators(id, current_subscribers, sync_status, country_code, channel_name)
 VALUES
