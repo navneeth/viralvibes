@@ -9,12 +9,15 @@ import main
 from services.monetization_checker import (
     MonetizationLookupError,
     MonetizationResult,
+    clear_monetization_cache,
     evaluate_monetization,
     parse_channel_input,
 )
 
 
-def _result(*, subscribers: int, status: str = "sub_threshold", status_label: str = "Sub-Threshold"):
+def _result(
+    *, subscribers: int, status: str = "sub_threshold", status_label: str = "Sub-Threshold"
+):
     return MonetizationResult(
         channel_id="UCaaaaaaaaaaaaaaaaaaaaaa",
         title="Test Channel",
@@ -43,6 +46,11 @@ def test_parse_channel_input_supports_handle_url_and_uc_id():
     assert parse_channel_input("@MKBHD").kind == "handle"
     assert parse_channel_input("https://www.youtube.com/@MKBHD").kind == "handle"
     assert parse_channel_input("youtube.com/channel/UCaaaaaaaaaaaaaaaaaaaaaa").kind == "id"
+
+
+def test_parse_channel_input_does_not_extract_bare_id_from_text():
+    with pytest.raises(MonetizationLookupError):
+        parse_channel_input("Compare UCaaaaaaaaaaaaaaaaaaaaaa now")
 
 
 def test_parse_channel_input_rejects_video_url():
@@ -79,7 +87,42 @@ def test_monetization_page_loads_anonymously(monkeypatch):
     assert "YouTube Monetization Checker" in response.text
     assert "Sub-Threshold" in response.text
     assert "YouTube's public API" in response.text
-    assert "public, s-maxage=86400, stale-while-revalidate=43200" in response.headers["cache-control"]
+    assert (
+        "public, s-maxage=86400, stale-while-revalidate=43200" in response.headers["cache-control"]
+    )
+
+
+def test_successful_lookup_reuses_normalized_handle_cache(monkeypatch):
+    import services.monetization_checker as checker
+
+    clear_monetization_cache()
+    channel_payload = {
+        "items": [
+            {
+                "id": "UCaaaaaaaaaaaaaaaaaaaaaa",
+                "snippet": {
+                    "title": "Test Channel",
+                    "publishedAt": "2020-01-01T00:00:00Z",
+                    "country": "US",
+                    "thumbnails": {},
+                },
+                "statistics": {
+                    "subscriberCount": "499",
+                    "videoCount": "4",
+                    "viewCount": "100000",
+                },
+                "contentDetails": {"relatedPlaylists": {"uploads": "UUaaaaaaaaaaaaaaaaaaaaaa"}},
+            }
+        ]
+    }
+    monkeypatch.setattr(checker, "_channel_request", MagicMock(return_value=channel_payload))
+    monkeypatch.setattr(checker, "_count_recent_uploads", MagicMock(return_value=4))
+
+    first = checker.check_monetization("@MKBHD")
+    second = checker.check_monetization("@MKBHD")
+
+    assert first is second
+    assert checker._channel_request.call_count == 1
 
 
 def test_monetization_post_redirects_to_get():
@@ -94,7 +137,9 @@ def test_monetization_post_redirects_to_get():
 
 
 def test_monetized_channel_verdict(monkeypatch):
-    result = _result(subscribers=1200, status="likely_full", status_label="Likely Full Monetization Ready")
+    result = _result(
+        subscribers=1200, status="likely_full", status_label="Likely Full Monetization Ready"
+    )
     monkeypatch.setattr(main, "check_monetization", MagicMock(return_value=result))
     client = TestClient(main.app)
 

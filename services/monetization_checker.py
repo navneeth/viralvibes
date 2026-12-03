@@ -15,9 +15,9 @@ from urllib.request import Request, urlopen
 
 from utils.revenue_model import RevenueProfile, estimate_monthly_ad_revenue
 
-
 CACHE_TTL_SECONDS = 24 * 60 * 60
 _API_ROOT = "https://www.googleapis.com/youtube/v3"
+_CHANNEL_ID_PATTERN = r"UC[A-Za-z0-9_-]{22}"
 _CACHE: dict[str, tuple[float, "MonetizationResult"]] = {}
 _CACHE_LOCK = threading.Lock()
 
@@ -63,9 +63,8 @@ def parse_channel_input(raw: str) -> _ChannelInput:
     if len(value) > 300:
         raise MonetizationLookupError("Channel input is too long.")
 
-    uc_match = re.search(r"\b(UC[A-Za-z0-9_-]{22})\b", value)
-    if uc_match:
-        return _ChannelInput("id", uc_match.group(1))
+    if re.fullmatch(_CHANNEL_ID_PATTERN, value):
+        return _ChannelInput("id", value)
 
     parsed = urlparse(value if "://" in value else f"https://{value}")
     host = (parsed.hostname or "").lower().removeprefix("www.")
@@ -75,7 +74,7 @@ def parse_channel_input(raw: str) -> _ChannelInput:
         if host == "youtu.be":
             raise MonetizationLookupError("Use a YouTube channel URL or handle, not a video URL.")
         if len(parts) >= 2 and parts[0].lower() == "channel":
-            uc_match = re.fullmatch(r"UC[A-Za-z0-9_-]{22}", parts[1])
+            uc_match = re.fullmatch(_CHANNEL_ID_PATTERN, parts[1])
             if uc_match:
                 return _ChannelInput("id", uc_match.group(0))
             raise MonetizationLookupError("The channel ID in this URL is not valid.")
@@ -134,13 +133,15 @@ def _channel_request(channel_input: _ChannelInput) -> dict[str, Any]:
     elif channel_input.kind == "username":
         params["forUsername"] = channel_input.value
     else:
-        payload = _get_json({
-            "_path": "search",
-            "part": "snippet",
-            "type": "channel",
-            "q": channel_input.value,
-            "maxResults": "5",
-        })
+        payload = _get_json(
+            {
+                "_path": "search",
+                "part": "snippet",
+                "type": "channel",
+                "q": channel_input.value,
+                "maxResults": "5",
+            }
+        )
         items = payload.get("items") or []
         if not items:
             return {"items": []}
@@ -151,17 +152,21 @@ def _channel_request(channel_input: _ChannelInput) -> dict[str, Any]:
 def _count_recent_uploads(uploads_playlist_id: str | None, now: datetime) -> int:
     if not uploads_playlist_id:
         return 0
-    payload = _get_json({
-        "_path": "playlistItems",
-        "part": "snippet,contentDetails",
-        "playlistId": uploads_playlist_id,
-        "maxResults": "50",
-    })
+    payload = _get_json(
+        {
+            "_path": "playlistItems",
+            "part": "snippet,contentDetails",
+            "playlistId": uploads_playlist_id,
+            "maxResults": "50",
+        }
+    )
     cutoff = now.timestamp() - 90 * 24 * 60 * 60
     count = 0
     for item in payload.get("items") or []:
         snippet = item.get("snippet") or {}
-        published = snippet.get("publishedAt") or (item.get("contentDetails") or {}).get("videoPublishedAt")
+        published = snippet.get("publishedAt") or (item.get("contentDetails") or {}).get(
+            "videoPublishedAt"
+        )
         if not published:
             continue
         try:
@@ -173,8 +178,12 @@ def _count_recent_uploads(uploads_playlist_id: str | None, now: datetime) -> int
     return count
 
 
-def evaluate_monetization(subscribers: int, recent_uploads: int, estimated_watch_hours: float | None) -> tuple[str, str, bool, bool]:
-    full_ready = subscribers >= 1000 and estimated_watch_hours is not None and estimated_watch_hours >= 4000
+def evaluate_monetization(
+    subscribers: int, recent_uploads: int, estimated_watch_hours: float | None
+) -> tuple[str, str, bool, bool]:
+    full_ready = (
+        subscribers >= 1000 and estimated_watch_hours is not None and estimated_watch_hours >= 4000
+    )
     lower_ready = (
         subscribers >= 500
         and recent_uploads >= 3
@@ -206,11 +215,10 @@ def _estimate_watch_hours(view_count: int, published_at: str | None, now: dateti
 
 def check_monetization(raw_input: str) -> MonetizationResult:
     channel_input = parse_channel_input(raw_input)
-    channel_id_hint = channel_input.value if channel_input.kind == "id" else None
-    if channel_id_hint:
-        cache_key = channel_id_hint
+    if channel_input.kind == "id":
+        cache_key = channel_input.value
     else:
-        cache_key = f"input:{raw_input.strip().lower()}"
+        cache_key = f"{channel_input.kind}:{channel_input.value.strip().lower()}"
 
     now = datetime.now(timezone.utc)
     with _CACHE_LOCK:
@@ -247,9 +255,7 @@ def check_monetization(raw_input: str) -> MonetizationResult:
         or thumbnails.get("default", {}).get("url")
         or ""
     )
-    uploads_playlist_id = (
-        (content_details.get("relatedPlaylists") or {}).get("uploads")
-    )
+    uploads_playlist_id = (content_details.get("relatedPlaylists") or {}).get("uploads")
     recent_upload_count = _count_recent_uploads(uploads_playlist_id, now)
     estimated_watch_hours = _estimate_watch_hours(lifetime_view_count, published_at, now)
     status, status_label, lower_ready, full_ready = evaluate_monetization(
@@ -267,8 +273,8 @@ def check_monetization(raw_input: str) -> MonetizationResult:
     earnings = estimate_monthly_ad_revenue(
         RevenueProfile(
             subscribers=float(subscribers) if subscribers > 0 else None,
-            total_views=float(lifetime_view_count) if lifetime_view_count > 0 else None,
-            video_count=float(video_count) if video_count > 0 else None,
+            total_views=float(lifetime_view_count),
+            video_count=float(video_count),
             channel_age_years=channel_age_years,
             country=(snippet.get("country") or None),
         )
@@ -299,6 +305,7 @@ def check_monetization(raw_input: str) -> MonetizationResult:
 
     with _CACHE_LOCK:
         _CACHE[channel_id] = (now.timestamp(), result)
+        _CACHE[cache_key] = (now.timestamp(), result)
     return result
 
 

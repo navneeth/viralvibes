@@ -23,7 +23,7 @@ def monetization_checker_form(value: str = "", error: str = "") -> Div:
     error_node = P(error, cls="text-sm text-red-700 mt-3", role="alert") if error else ""
     return Div(
         Form(
-            Label("Channel URL or handle", for_= "channel", cls="block text-sm font-semibold mb-2"),
+            Label("Channel URL or handle", for_="channel", cls="block text-sm font-semibold mb-2"),
             Div(
                 Input(
                     id="channel",
@@ -79,9 +79,11 @@ def monetization_result(result: MonetizationResult) -> Div:
     status_cls = (
         "border-emerald-300 bg-emerald-50 text-emerald-900"
         if result.status in {"likely_full", "lower_tier_ready"}
-        else "border-amber-300 bg-amber-50 text-amber-900"
-        if result.status == "approaching"
-        else "border-border bg-muted/40 text-foreground"
+        else (
+            "border-amber-300 bg-amber-50 text-amber-900"
+            if result.status == "approaching"
+            else "border-border bg-muted/40 text-foreground"
+        )
     )
 
     watch_text = (
@@ -93,12 +95,16 @@ def monetization_result(result: MonetizationResult) -> Div:
     return Div(
         Div(
             Div(
-                Img(
-                    src=result.thumbnail_url,
-                    alt="",
-                    cls="size-16 rounded-full border border-border object-cover",
-                    loading="lazy",
-                ) if result.thumbnail_url else "",
+                (
+                    Img(
+                        src=result.thumbnail_url,
+                        alt="",
+                        cls="size-16 rounded-full border border-border object-cover",
+                        loading="lazy",
+                    )
+                    if result.thumbnail_url
+                    else ""
+                ),
                 Div(
                     H2(result.title, cls="text-xl font-bold"),
                     P(f"Channel ID: {result.channel_id}", cls="text-xs text-muted-foreground mt-1"),
@@ -106,7 +112,10 @@ def monetization_result(result: MonetizationResult) -> Div:
                 ),
                 cls="flex items-center gap-4",
             ),
-            Span(result.status_label, cls=f"inline-flex rounded-full border px-3 py-1 text-sm font-semibold {status_cls}"),
+            Span(
+                result.status_label,
+                cls=f"inline-flex rounded-full border px-3 py-1 text-sm font-semibold {status_cls}",
+            ),
             cls="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4",
         ),
         P(
@@ -115,15 +124,24 @@ def monetization_result(result: MonetizationResult) -> Div:
         ),
         Div(
             _metric_card("Subscribers", _number(result.subscribers), "Public YPP threshold: 1,000"),
-            _metric_card("Public uploads", _number(result.video_count), f"{result.recent_upload_count} uploaded in the last 90 days"),
-            _metric_card("Lifetime views", _number(result.lifetime_view_count), "Public channel total"),
+            _metric_card(
+                "Public uploads",
+                _number(result.video_count),
+                f"{result.recent_upload_count} uploaded in the last 90 days",
+            ),
+            _metric_card(
+                "Lifetime views", _number(result.lifetime_view_count), "Public channel total"
+            ),
             _metric_card("Watch-hour proxy", watch_text, "5-minute lifetime view proxy"),
             cls="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-5",
         ),
         Div(
             Div(
                 H2("YPP progress", cls="text-lg font-semibold"),
-                P("Based only on public metrics exposed by YouTube.", cls="text-sm text-muted-foreground mt-1"),
+                P(
+                    "Based only on public metrics exposed by YouTube.",
+                    cls="text-sm text-muted-foreground mt-1",
+                ),
                 cls="mb-5",
             ),
             _progress_bar("Subscribers for ad revenue", result.subscribers, 1000),
@@ -165,11 +183,19 @@ def monetization_result(result: MonetizationResult) -> Div:
     )
 
 
-def monetization_checker_page(input_value: str = "", error: str = "", result: MonetizationResult | None = None) -> Div:
+def monetization_checker_page(
+    input_value: str = "", error: str = "", result: MonetizationResult | None = None
+) -> Div:
     return Div(
         Div(
-            Span("FREE CREATOR TOOL", cls="text-xs font-semibold uppercase tracking-[0.18em] text-primary"),
-            H1("YouTube Monetization Checker", cls="text-4xl sm:text-5xl font-bold tracking-tight mt-3"),
+            Span(
+                "FREE CREATOR TOOL",
+                cls="text-xs font-semibold uppercase tracking-[0.18em] text-primary",
+            ),
+            H1(
+                "YouTube Monetization Checker",
+                cls="text-4xl sm:text-5xl font-bold tracking-tight mt-3",
+            ),
             P(
                 "Check public subscriber, upload, and estimated watch-time signals against YouTube Partner Program thresholds.",
                 cls="text-lg text-muted-foreground max-w-3xl mt-4",
@@ -189,9 +215,21 @@ def monetization_checker_page(input_value: str = "", error: str = "", result: Mo
                 cls="text-sm text-muted-foreground mt-2",
             ),
             Div(
-                A("Official YPP eligibility", href="https://support.google.com/youtube/answer/72851", target="_blank", rel="noopener noreferrer", cls="text-sm font-semibold text-primary underline underline-offset-2"),
+                A(
+                    "Official YPP eligibility",
+                    href="https://support.google.com/youtube/answer/72851",
+                    target="_blank",
+                    rel="noopener noreferrer",
+                    cls="text-sm font-semibold text-primary underline underline-offset-2",
+                ),
                 Span(" · ", cls="text-muted-foreground"),
-                A("YouTube Channels API", href="https://developers.google.com/youtube/v3/docs/channels/list", target="_blank", rel="noopener noreferrer", cls="text-sm font-semibold text-primary underline underline-offset-2"),
+                A(
+                    "YouTube Channels API",
+                    href="https://developers.google.com/youtube/v3/docs/channels/list",
+                    target="_blank",
+                    rel="noopener noreferrer",
+                    cls="text-sm font-semibold text-primary underline underline-offset-2",
+                ),
                 cls="mt-3",
             ),
             cls="rounded-xl border border-border bg-muted/30 p-5 mt-5 mb-12",

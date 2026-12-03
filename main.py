@@ -4,6 +4,7 @@ Modernized with Tailwind-inspired design and MonsterUI components.
 Includes Google OAuth with token revocation support.
 """
 
+import asyncio
 import csv
 import io
 import json
@@ -2622,7 +2623,7 @@ async def youtube_monetization_checker(req, sess):
     result = None
     if channel:
         try:
-            result = check_monetization(channel)
+            result = await asyncio.to_thread(check_monetization, channel)
         except MonetizationLookupError as exc:
             error = str(exc)
         except Exception:
