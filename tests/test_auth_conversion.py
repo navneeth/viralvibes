@@ -1,7 +1,11 @@
 import pytest
 
 from components.navigation import _branded_login_href, _branded_signup_href
-from controllers.auth_routes import login_subheadline_for_return_url, safe_local_return_url
+from controllers.auth_routes import (
+    login_subheadline_for_return_url,
+    normalize_intended_url,
+    safe_local_return_url,
+)
 from routes.pricing import _free_cta_target
 
 
@@ -197,6 +201,51 @@ def test_nav_auth_links_preserve_intended_return_url():
         url = URL()
 
     assert _branded_login_href(Req()) == ("/login?return_url=%2Fcreators%3Fcountry%3DUS")
+
+
+@pytest.mark.parametrize("entry_path", ["/login", "/signup", "/login/new", "/login/onetap"])
+@pytest.mark.parametrize("query_key", ["return_url", "return_to"])
+def test_explicit_comparison_return_url_clears_stale_session_intent(entry_path, query_key):
+    from base64 import b64decode, b64encode
+    import json
+    from types import SimpleNamespace
+
+    import main
+    from auth.auth_service import ViralVibesAuth
+    from starlette.middleware.sessions import SessionMiddleware
+    from starlette.testclient import TestClient
+
+    client = TestClient(main.app)
+    configuration = next(item for item in main.app.user_middleware if item.cls is SessionMiddleware)
+    middleware = SessionMiddleware(main.app, **configuration.kwargs)
+    session = {"intended_url": "/me/dashboards", "marker": "keep"}
+    client.cookies.set(
+        middleware.session_cookie,
+        middleware.signer.sign(b64encode(json.dumps(session).encode())).decode(),
+    )
+
+    response = client.get(f"{entry_path}?{query_key}=%2Fvs%2Fmodash")
+    assert response.status_code == 200
+    assert "state=%2Fvs%2Fmodash" in response.text
+    saved = json.loads(
+        b64decode(middleware.signer.unsign(response.cookies[middleware.session_cookie]))
+    )
+    assert saved == {"marker": "keep"}
+
+    auth = ViralVibesAuth.__new__(ViralVibesAuth)
+    auth.supabase_client = None
+    info = SimpleNamespace(email="test@example.com", name="Test", email_verified=True)
+    callback = auth.get_auth(info, "test", saved, "/vs/modash")
+    assert callback.headers["location"] == "/vs/modash"
+
+
+@pytest.mark.parametrize(
+    "return_url", [None, "", "https://evil.example/", "//evil.example/", "/login"]
+)
+def test_missing_or_unsafe_return_url_keeps_stored_intent(return_url):
+    session = {"intended_url": "/me/dashboards"}
+    normalize_intended_url(session, return_url)
+    assert session["intended_url"] == "/me/dashboards"
 
 
 def test_signup_entry_point_explains_creation_and_preserves_return_url():

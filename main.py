@@ -655,14 +655,10 @@ def login(req, sess):
     if _is_bot_request(req):
         return Response(status_code=410)
 
-    # Normalize session: if user manually visited /login (no intended_url),
-    # clear any stale URLs so they get redirected to homepage after login
-    normalize_intended_url(sess)
-
-    return_url = safe_local_return_url(
-        req.query_params.get("return_url") or req.query_params.get("return_to"),
-        default="/",
-    )
+    # Preserve pre-auth intent on manual visits unless a valid explicit URL takes precedence.
+    explicit_return_url = req.query_params.get("return_url") or req.query_params.get("return_to")
+    normalize_intended_url(sess, explicit_return_url)
+    return_url = safe_local_return_url(explicit_return_url, default="/")
 
     # Consume any contextual message set by a pre-auth redirect (e.g. checkout)
     subheadline = sess.pop("login_context", None) or login_subheadline_for_return_url(return_url)
@@ -692,11 +688,9 @@ def signup(req, sess):
     if _is_bot_request(req):
         return Response(status_code=410)
 
-    normalize_intended_url(sess)
-    return_url = safe_local_return_url(
-        req.query_params.get("return_url") or req.query_params.get("return_to"),
-        default="/",
-    )
+    explicit_return_url = req.query_params.get("return_url") or req.query_params.get("return_to")
+    normalize_intended_url(sess, explicit_return_url)
+    return_url = safe_local_return_url(explicit_return_url, default="/")
     subheadline = sess.pop("login_context", None) if sess else None
     return build_auth_redirect_page(
         oauth,
@@ -718,12 +712,9 @@ def login_onetap_test(req, sess):
 
     Redirects to /login with new UI enabled.
     """
-    # Normalize session: clear stale intended_url if this was a manual visit
-    normalize_intended_url(sess)
-    return_url = safe_local_return_url(
-        req.query_params.get("return_url") or req.query_params.get("return_to"),
-        default="/",
-    )
+    explicit_return_url = req.query_params.get("return_url") or req.query_params.get("return_to")
+    normalize_intended_url(sess, explicit_return_url)
+    return_url = safe_local_return_url(explicit_return_url, default="/")
     subheadline = sess.pop("login_context", None) or login_subheadline_for_return_url(return_url)
 
     # Use unified builder with force new UI (respects sess['intended_url'])
@@ -746,12 +737,9 @@ def login_new_ui(req, sess):
 
     Access: http://localhost:5001/login/new
     """
-    # Normalize session: clear stale intended_url if this was a manual visit
-    normalize_intended_url(sess)
-    return_url = safe_local_return_url(
-        req.query_params.get("return_url") or req.query_params.get("return_to"),
-        default="/",
-    )
+    explicit_return_url = req.query_params.get("return_url") or req.query_params.get("return_to")
+    normalize_intended_url(sess, explicit_return_url)
+    return_url = safe_local_return_url(explicit_return_url, default="/")
     subheadline = sess.pop("login_context", None) or login_subheadline_for_return_url(return_url)
 
     # Use unified builder but FORCE new UI (respects sess['intended_url'])

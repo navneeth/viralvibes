@@ -124,10 +124,18 @@ class TestBuildSitemapXml:
 
         monkeypatch.setitem(main._SITEMAP_CACHE, "xml", None)
         monkeypatch.setitem(main._SITEMAP_CACHE, "generated_at", None)
-        monkeypatch.setattr(main, "_build_sitemap_xml", lambda: build_sitemap_xml([]))
+        client = object()
+        monkeypatch.setattr(main, "supabase_client", client)
+        monkeypatch.setattr(
+            main,
+            "fetch_synced_creators",
+            lambda current: [{"id": "creator-1"}] if current is client else [],
+        )
+        monkeypatch.setattr(main, "fetch_aplus_creators", lambda current: [])
         response = TestClient(main.app).get("/sitemap.xml")
         assert response.status_code == 200
         locs = _parse_locs(response.text)
+        assert "https://www.viralvibes.fyi/creator/creator-1" in locs
         for path in (
             "/alternatives",
             "/vs/social-blade",
