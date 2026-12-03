@@ -579,14 +579,13 @@ BEGIN
         RAISE EXCEPTION 'Snapshot must hide archived and changed-country creators';
     END IF;
     SELECT sampled_at INTO previous_sample FROM public.country_rank_snapshot_metadata WHERE singleton;
-    DROP INDEX public.idx_mv_country_creator_ranks_creator_id;
     BEGIN
+        ALTER VIEW public.country_list_creators
+            RENAME TO country_list_creators_failed_refresh_probe;
         PERFORM public.refresh_country_creator_ranks();
     EXCEPTION WHEN OTHERS THEN
         refresh_failed := true;
     END;
-    CREATE UNIQUE INDEX idx_mv_country_creator_ranks_creator_id
-        ON public.mv_country_creator_ranks (creator_id);
     IF NOT refresh_failed OR (SELECT sampled_at FROM public.country_rank_snapshot_metadata WHERE singleton)
        IS DISTINCT FROM previous_sample THEN
         RAISE EXCEPTION 'Failed refresh must not advance snapshot metadata';
@@ -595,9 +594,9 @@ BEGIN
     IF EXISTS (SELECT 1 FROM public.get_country_creator_rank_snapshot(lpad('9101', 32, '0')::uuid)) THEN
         RAISE EXCEPTION 'Stale snapshot must not be served';
     END IF;
-    IF NOT public.refresh_country_creator_ranks() THEN RAISE EXCEPTION 'Concurrent refresh failed'; END IF;
+    IF NOT public.refresh_country_creator_ranks() THEN RAISE EXCEPTION 'Snapshot refresh failed'; END IF;
     IF (SELECT country_rank FROM public.get_country_creator_rank_snapshot(lpad('9103', 32, '0')::uuid)) IS DISTINCT FROM 2 THEN
-        RAISE EXCEPTION 'Concurrent refresh did not update country ranks';
+        RAISE EXCEPTION 'Snapshot refresh did not update country ranks';
     END IF;
     IF has_function_privilege('anon', 'public.refresh_country_creator_ranks(boolean)', 'EXECUTE')
        OR has_function_privilege('authenticated', 'public.refresh_country_creator_ranks(boolean)', 'EXECUTE')

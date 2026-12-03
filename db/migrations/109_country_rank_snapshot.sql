@@ -63,7 +63,7 @@ BEGIN
         END IF;
         REFRESH MATERIALIZED VIEW public.mv_country_creator_ranks;
     ELSE
-        REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_country_creator_ranks;
+        REFRESH MATERIALIZED VIEW public.mv_country_creator_ranks;
     END IF;
     INSERT INTO public.country_rank_snapshot_metadata (singleton, sampled_at)
     VALUES (true, refresh_started_at)

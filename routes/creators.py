@@ -690,15 +690,21 @@ def creators_route(request, is_authenticated: bool = False, user_id: str | None 
     )
 
 
-def _get_context_ranks(creator: dict) -> dict:
+def _get_context_ranks(creator: dict, use_country_snapshot: bool | None = None) -> dict:
     """
     Compute this creator's subscriber rank in their country, language, and
-    primary category — each is a single server-side COUNT (no row transfer).
-    All three queries run in parallel via a thread pool.
+    primary category. All three queries run in parallel via a thread pool.
+
+    Args:
+        creator: Creator row used to determine eligible ranking tasks.
+        use_country_snapshot: Whether to use the country-rank snapshot. When
+            omitted, uses the COUNTRY_RANK_SNAPSHOT_ENABLED environment flag.
 
     Returns:
-        dict with keys country_rank, language_rank, category_rank.
-        Each value is an int (1-based position) or None when unavailable.
+        dict with country_rank, language_rank, and category_rank. Each rank
+        is an integer (1-based position) or None when unavailable. Snapshot
+        lookups also include an optional country_rank_as_of ISO timestamp
+        string; live lookups do not include it.
     """
     subs = int(creator.get("current_subscribers") or 0)
     country = creator.get("country_code", "")
@@ -719,7 +725,11 @@ def _get_context_ranks(creator: dict) -> dict:
     if subs and category:
         tasks["category_rank"] = ("primary_category", category)
 
-    snapshot_enabled = os.getenv("COUNTRY_RANK_SNAPSHOT_ENABLED", "").strip().lower() == "true"
+    snapshot_enabled = (
+        os.getenv("COUNTRY_RANK_SNAPSHOT_ENABLED", "").strip().lower() == "true"
+        if use_country_snapshot is None
+        else use_country_snapshot
+    )
     result: dict[str, int | str | None] = {
         "country_rank": None,
         "language_rank": None,
@@ -1063,8 +1073,8 @@ def compare_creators_route(request, user_id: str | None = None):
 
     # Fetch ranks in parallel — same pattern as creator profile
     with ThreadPoolExecutor(max_workers=2) as pool:
-        fut_a = pool.submit(_get_context_ranks, creator_a)
-        fut_b = pool.submit(_get_context_ranks, creator_b)
+        fut_a = pool.submit(_get_context_ranks, creator_a, False)
+        fut_b = pool.submit(_get_context_ranks, creator_b, False)
         ranks_a = fut_a.result()
         ranks_b = fut_b.result()
 

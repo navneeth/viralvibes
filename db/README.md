@@ -65,7 +65,7 @@ Roll out only after these gates:
 
 1. Run the `creator-recovery-sql` PostgreSQL CI job and focused Python tests on
   Python 3.12. Migration 098 and its country-list view are prerequisites.
-2. Benchmark initial population and a concurrent refresh on a production-sized
+2. Benchmark initial population and subsequent blocking refreshes on a production-sized
   staging database. Measure duration, database CPU, storage and index size,
   query latency, and impact on other workloads; do not enable the snapshot if
   the refresh exceeds your resource or freshness budget.
@@ -81,8 +81,10 @@ Roll out only after these gates:
   view is also restricted; only the rank-read RPC is exposed to client roles.
 
   The initial refresh is non-concurrent because PostgreSQL cannot concurrently
-  refresh an unpopulated view. Later calls use concurrent refresh and a shared
-  advisory lock. A failed refresh leaves both prior rows and timestamp intact.
+  refresh an unpopulated view. Subsequent calls use a normal blocking refresh
+  because PostgreSQL does not allow concurrent refresh commands inside the
+  transaction context of a PL/pgSQL function. A shared advisory lock prevents
+  overlapping calls. A failed refresh leaves both prior rows and timestamp intact.
   A `false` result means another refresh holds the lock, not that it completed.
 4. Verify the timestamp and sample ranks against the live RPC for eligible
   creators, including subscriber ties and different countries. Check the unique

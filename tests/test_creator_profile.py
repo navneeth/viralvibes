@@ -234,11 +234,37 @@ def test_context_ranks_use_snapshot_when_enabled_without_live_fallback(monkeypat
     live.assert_not_called()
 
 
+def test_context_ranks_can_force_live_country_rank_with_snapshot_enabled(monkeypatch):
+    from unittest.mock import MagicMock
+    from routes import creators as creator_routes
+
+    monkeypatch.setenv("COUNTRY_RANK_SNAPSHOT_ENABLED", "true")
+    snapshot = MagicMock()
+    live = MagicMock(return_value=17)
+    monkeypatch.setattr(creator_routes, "get_country_creator_rank_snapshot", snapshot)
+    monkeypatch.setattr(creator_routes, "get_country_creator_rank", live)
+    creator = {
+        "id": "creator-1",
+        "channel_name": "Creator",
+        "current_subscribers": 100,
+        "country_code": "GB",
+        "sync_status": "synced",
+    }
+
+    result = creator_routes._get_context_ranks(creator, use_country_snapshot=False)
+    assert result["country_rank"] == 17
+    assert "country_rank_as_of" not in result
+    live.assert_called_once_with("creator-1")
+    snapshot.assert_not_called()
+
+
 def test_profile_displays_country_rank_snapshot_age():
     from datetime import datetime, timezone
     from fasthtml.common import to_xml
+    from utils.dates import format_date_relative
     from views.creators import render_creator_profile_page
 
+    snapshot_at = datetime.now(timezone.utc).isoformat()
     creator = {
         "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
         "channel_name": "Creator",
@@ -248,14 +274,11 @@ def test_profile_displays_country_rank_snapshot_age():
     }
     html = to_xml(
         render_creator_profile_page(
-            creator,
-            context_ranks={
-                "country_rank": 42,
-                "country_rank_as_of": datetime.now(timezone.utc).isoformat(),
-            },
+            creator, context_ranks={"country_rank": 42, "country_rank_as_of": snapshot_at}
         )
     )
     assert "Snapshot" in html
+    assert format_date_relative(snapshot_at) in html
     assert "#42" in html
 
 
