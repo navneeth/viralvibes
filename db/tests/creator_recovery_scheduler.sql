@@ -543,3 +543,71 @@ BEGIN
     END IF;
 END $$;
 ROLLBACK;
+\ir ../migrations/109_country_rank_snapshot.sql
+BEGIN;
+INSERT INTO public.creators(id, current_subscribers, sync_status, country_code, channel_name)
+VALUES
+    (lpad('9101', 32, '0')::uuid, 100, 'synced', 'US', 'First'),
+    (lpad('9102', 32, '0')::uuid, 100, 'synced_partial', 'US', 'Second'),
+    (lpad('9103', 32, '0')::uuid, 10, 'synced', 'US', 'Third'),
+    (lpad('9104', 32, '0')::uuid, 100, 'synced', 'GB', 'Other country'),
+    (lpad('9105', 32, '0')::uuid, 200, 'pending', 'US', 'Ineligible');
+DO $$
+DECLARE snapshot record; initial_blocked boolean := false; refresh_failed boolean := false; previous_sample timestamptz;
+BEGIN
+    IF EXISTS (SELECT 1 FROM public.get_country_creator_rank_snapshot(lpad('9101', 32, '0')::uuid)) THEN
+        RAISE EXCEPTION 'Unpopulated country snapshot must return no rank';
+    END IF;
+    BEGIN
+        PERFORM public.refresh_country_creator_ranks();
+    EXCEPTION WHEN OTHERS THEN
+        initial_blocked := true;
+    END;
+    IF NOT initial_blocked THEN RAISE EXCEPTION 'Initial population must require explicit approval'; END IF;
+    IF NOT public.refresh_country_creator_ranks(true) THEN RAISE EXCEPTION 'Initial refresh failed'; END IF;
+    SELECT * INTO snapshot FROM public.get_country_creator_rank_snapshot(lpad('9102', 32, '0')::uuid);
+     IF snapshot.country_rank IS DISTINCT FROM 2 OR snapshot.sampled_at IS NULL
+         OR (SELECT country_rank FROM public.get_country_creator_rank_snapshot(lpad('9103', 32, '0')::uuid)) IS DISTINCT FROM 3
+         OR (SELECT country_rank FROM public.get_country_creator_rank_snapshot(lpad('9104', 32, '0')::uuid)) IS DISTINCT FROM 1
+       OR EXISTS (SELECT 1 FROM public.get_country_creator_rank_snapshot(lpad('9105', 32, '0')::uuid)) THEN
+        RAISE EXCEPTION 'Country snapshot ranking or eligibility is incorrect';
+    END IF;
+    UPDATE public.creators SET archived_at = now() WHERE id = lpad('9102', 32, '0')::uuid;
+    UPDATE public.creators SET country_code = 'GB' WHERE id = lpad('9103', 32, '0')::uuid;
+    IF EXISTS (SELECT 1 FROM public.get_country_creator_rank_snapshot(lpad('9102', 32, '0')::uuid))
+       OR EXISTS (SELECT 1 FROM public.get_country_creator_rank_snapshot(lpad('9103', 32, '0')::uuid)) THEN
+        RAISE EXCEPTION 'Snapshot must hide archived and changed-country creators';
+    END IF;
+    SELECT sampled_at INTO previous_sample FROM public.country_rank_snapshot_metadata WHERE singleton;
+    BEGIN
+        ALTER MATERIALIZED VIEW public.mv_country_creator_ranks
+            RENAME TO mv_country_creator_ranks_failed_refresh_probe;
+        PERFORM public.refresh_country_creator_ranks();
+    EXCEPTION WHEN OTHERS THEN
+        refresh_failed := true;
+    END;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_class
+        WHERE oid = 'public.mv_country_creator_ranks'::regclass
+    ) THEN
+        RAISE EXCEPTION 'Failure probe did not restore snapshot materialized view';
+    END IF;
+    IF NOT refresh_failed OR (SELECT sampled_at FROM public.country_rank_snapshot_metadata WHERE singleton)
+       IS DISTINCT FROM previous_sample THEN
+        RAISE EXCEPTION 'Failed refresh must not advance snapshot metadata';
+    END IF;
+    UPDATE public.country_rank_snapshot_metadata SET sampled_at = now() - interval '49 hours';
+    IF EXISTS (SELECT 1 FROM public.get_country_creator_rank_snapshot(lpad('9101', 32, '0')::uuid)) THEN
+        RAISE EXCEPTION 'Stale snapshot must not be served';
+    END IF;
+    IF NOT public.refresh_country_creator_ranks() THEN RAISE EXCEPTION 'Snapshot refresh failed'; END IF;
+    IF (SELECT country_rank FROM public.get_country_creator_rank_snapshot(lpad('9103', 32, '0')::uuid)) IS DISTINCT FROM 2 THEN
+        RAISE EXCEPTION 'Snapshot refresh did not update country ranks';
+    END IF;
+    IF has_function_privilege('anon', 'public.refresh_country_creator_ranks(boolean)', 'EXECUTE')
+       OR has_function_privilege('authenticated', 'public.refresh_country_creator_ranks(boolean)', 'EXECUTE')
+       OR NOT has_function_privilege('anon', 'public.get_country_creator_rank_snapshot(uuid)', 'EXECUTE') THEN
+        RAISE EXCEPTION 'Country snapshot privileges are incorrect';
+    END IF;
+END $$;
+ROLLBACK;

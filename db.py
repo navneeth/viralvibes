@@ -2286,7 +2286,7 @@ def get_country_creator_rank(creator_id: str) -> int | None:
     if not supabase_client or not creator_id:
         return None
     try:
-        response = _db_execute_readonly(
+        response = _db_execute_readonly_without_read_timeout(
             lambda: supabase_client.rpc(
                 "get_country_creator_rank", {"p_creator_id": creator_id}
             ).execute()
@@ -2294,6 +2294,37 @@ def get_country_creator_rank(creator_id: str) -> int | None:
         return int(response.data) if response.data is not None else None
     except Exception:
         logger.exception("Error computing country rank for creator %s", creator_id)
+        return None
+
+
+def get_country_creator_rank_snapshot(creator_id: str) -> tuple[int, str] | None:
+    """Return a fresh country-rank snapshot and its timestamp, or None."""
+    if not supabase_client or not creator_id:
+        return None
+    try:
+        response = _db_execute_readonly_without_read_timeout(
+            lambda: supabase_client.rpc(
+                "get_country_creator_rank_snapshot", {"p_creator_id": creator_id}
+            ).execute()
+        )
+        rows = response.data or []
+        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+            return None
+        rank = rows[0].get("country_rank")
+        sampled_at = rows[0].get("sampled_at")
+        if (
+            isinstance(rank, bool)
+            or not isinstance(rank, int)
+            or rank <= 0
+            or not isinstance(sampled_at, str)
+        ):
+            return None
+        timestamp = datetime.fromisoformat(sampled_at.replace("Z", "+00:00"))
+        if timestamp.tzinfo is None:
+            return None
+        return rank, sampled_at
+    except Exception:
+        logger.exception("Error reading country-rank snapshot for creator %s", creator_id)
         return None
 
 

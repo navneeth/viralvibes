@@ -3665,6 +3665,10 @@ def render_creator_profile_page(
 
     # ── context ranks (from route layer) ──────────────────────────────────────
     country_rank = context_ranks.get("country_rank")
+    country_rank_as_of = context_ranks.get("country_rank_as_of")
+    country_rank_snapshot_label = (
+        f"Snapshot {format_date_relative(country_rank_as_of)}" if country_rank_as_of else None
+    )
     language_rank = context_ranks.get("language_rank")
     category_rank = context_ranks.get("category_rank")
 
@@ -3881,6 +3885,11 @@ def render_creator_profile_page(
                             else None
                         ),
                         (
+                            Span(country_rank_snapshot_label, cls="text-xs text-muted-foreground")
+                            if country_rank is not None and country_rank_snapshot_label
+                            else None
+                        ),
+                        (
                             _rank_chip(
                                 f"#{category_rank} {get_topic_category_emoji(primary_category)} {primary_category[:20]}",
                                 href=f"/lists/category/{slugify(primary_category)}",
@@ -3956,6 +3965,11 @@ def render_creator_profile_page(
                 Span(
                     f" in {country_flag} {country_code.upper()}",
                     cls=_CLS_MUTED_XS,
+                ),
+                (
+                    Span(f" · {country_rank_snapshot_label}", cls=_CLS_MUTED_XS)
+                    if country_rank_snapshot_label
+                    else None
                 ),
                 cls="mt-2",
             )
@@ -4690,6 +4704,14 @@ def render_creator_profile_page(
                         title=f"Ranked #{country_rank} in {country_code.upper()} by subscribers",
                     ),
                     Span("in country", cls="text-xs text-muted-foreground ml-1"),
+                    (
+                        Span(
+                            f" · {country_rank_snapshot_label}",
+                            cls="text-xs text-muted-foreground ml-1",
+                        )
+                        if country_rank_snapshot_label
+                        else None
+                    ),
                     cls="flex items-center",
                 ),
                 cls=_CLS_ROW_DIVIDED,
