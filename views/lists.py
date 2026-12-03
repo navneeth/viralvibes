@@ -1364,6 +1364,27 @@ def render_lists_page(
             ),
             cls="mb-6 pt-6",
         ),
+        # ── Featured free tool ─────────────────────────────────────────────────
+        A(
+            Div(
+                Span(
+                    "FREE CREATOR TOOL",
+                    cls="text-xs font-semibold uppercase tracking-[0.16em] text-red-600",
+                ),
+                H2(
+                    "Check YouTube monetization readiness",
+                    cls="text-lg font-bold text-foreground mt-1",
+                ),
+                P(
+                    "Paste a channel URL or handle to review public YPP thresholds.",
+                    cls="text-sm text-muted-foreground mt-1",
+                ),
+                cls="flex-1",
+            ),
+            Span("Open checker →", cls="text-sm font-semibold text-red-600 shrink-0"),
+            href="/tools/youtube-monetization-checker",
+            cls="flex items-center justify-between gap-4 rounded-lg border border-border bg-card px-5 py-4 no-underline mb-6 hover:border-red-300",
+        ),
         # ── Editors' Shortlist rail ────────────────────────────────────────────
         # Surfaces the A+ tier landing pages so curated lists remain one click
         # away from the broader directory below. Lazy-imported + try/except so

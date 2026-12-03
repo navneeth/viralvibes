@@ -198,6 +198,8 @@ from views.dashboard import render_full_dashboard
 from views.favourites import render_favourites_page
 from views.lists import _list_heart_btn, _unslugify
 from views.methodology import methodology_page_content
+from views.monetization_checker import monetization_checker_page
+from services.monetization_checker import MonetizationLookupError, check_monetization
 from views.my_dashboards import (
     render_dashboard_page_partial,
     render_my_dashboards_page,
@@ -296,6 +298,7 @@ def _render_page(ft_response, *, include_landing_script: bool = True) -> str:
 # separate session-isolation design makes public HTML safely cacheable there.
 _CC_STD = "public, s-maxage=300, stale-while-revalidate=3600"  # creator profiles, lists, blueprints
 _CC_BLOG = "public, s-maxage=3600, stale-while-revalidate=86400"  # blog pages — rarely change
+_CC_MONETIZATION = "public, s-maxage=86400, stale-while-revalidate=43200"
 _CC_RSS = "public, s-maxage=900, stale-while-revalidate=3600"  # RSS feed
 
 
@@ -2599,6 +2602,49 @@ def privacy(req, sess):
         ),
     )
     return _public_cached_response(sess, page, _CC_BLOG)
+
+
+@rt("/tools/youtube-monetization-checker", methods=["GET", "POST"])
+async def youtube_monetization_checker(req, sess):
+    """Public YouTube Partner Program readiness checker."""
+    if req.method == "POST":
+        form = await req.form()
+        channel = str(form.get("channel") or "").strip()
+        if not channel:
+            channel = ""
+        return RedirectResponse(
+            f"/tools/youtube-monetization-checker?channel={quote_plus(channel)}",
+            status_code=303,
+        )
+
+    channel = str(req.query_params.get("channel") or "").strip()
+    error = ""
+    result = None
+    if channel:
+        try:
+            result = check_monetization(channel)
+        except MonetizationLookupError as exc:
+            error = str(exc)
+        except Exception:
+            logger.exception("[MonetizationChecker] Lookup failed")
+            error = "The channel lookup failed. Please try again."
+
+    title = "YouTube Monetization Checker | ViralVibes"
+    page = Titled(
+        title,
+        *page_seo_tags(
+            title,
+            "Check public YouTube subscriber, upload, and estimated watch-time signals against YPP thresholds.",
+            "/tools/youtube-monetization-checker",
+        ),
+        Container(
+            NavComponent(oauth, req, sess),
+            monetization_checker_page(channel, error, result),
+            cls=ContainerT.xl,
+        ),
+        footer(),
+    )
+    return _public_cached_response(sess, page, _CC_MONETIZATION)
 
 
 @rt("/methodology")

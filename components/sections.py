@@ -844,6 +844,7 @@ def footer(*, responsive: bool = False):
         ("Lists", "/lists"),
         ("Analyze", "/analysis"),
         ("Pricing", "/pricing"),
+        ("Monetization Checker", "/tools/youtube-monetization-checker"),
     ]
     company: list[tuple[str, str]] = [
         ("About", "/about"),
