@@ -40,6 +40,44 @@ def test_empty_article_is_not_published():
     assert "/blog/engagement-rate-vs-subscribers" not in client.get("/rss.xml").text
 
 
+def test_comparison_drafts_are_separate_from_blog_and_rss():
+    client = TestClient(main.app)
+    assert blog.get_comparison_page("social-blade").placeholder is True
+    assert blog.get_comparison_page("../social-blade-alternative") is None
+    assert "/vs/social-blade" not in client.get("/rss.xml").text
+    assert "ViralVibes vs Social Blade" not in client.get("/blog").text
+    hub = client.get("/alternatives").text
+    for path in ("/vs/social-blade", "/vs/modash", "/vs/hypeauditor", "/vs/channel-crawler"):
+        assert f'href="{path}"' in hub
+
+
+def test_comparison_placeholder_image_is_served():
+    response = TestClient(main.app).get("/static/lists_shots_so.png")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("image/png")
+    assert response.content.startswith(b"\x89PNG\r\n\x1a\n")
+
+
+def test_comparison_content_can_be_replaced_and_unknown_slugs_are_not_published(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(blog, "_POSTS_DIR", tmp_path)
+    comparison_dir = tmp_path / "comparisons"
+    comparison_dir.mkdir()
+    (comparison_dir / "modash.md").write_text(
+        '---\ntitle: "ViralVibes vs Modash"\nexcerpt: "A supplied comparison."\nplaceholder: false\n---\n\n'
+        "Supplied article text.\n\n![A creator profile](/static/comparison-example.webp)\n",
+        encoding="utf-8",
+    )
+    client = TestClient(main.app)
+    response = client.get("/vs/modash")
+    assert response.status_code == 200
+    assert "Supplied article text." in response.text
+    assert 'src="/static/comparison-example.webp"' in response.text
+    assert client.get("/vs/alternatives").status_code == 404
+    assert client.get("/vs/social-blade").status_code == 404
+
+
 @pytest.mark.parametrize(
     "publication_date,is_published",
     [

@@ -72,7 +72,7 @@ def TopAlertBar():
     )
 
 
-def NavComponent(oauth, req=None, sess=None):
+def NavComponent(oauth, req=None, sess=None, *, return_url: str | None = None):
     """
     Reusable navigation component with auth-aware rendering.
 
@@ -115,8 +115,16 @@ def NavComponent(oauth, req=None, sess=None):
     # ============================================================================
 
     # Keep account creation and returning-user sign-in as distinct entry points.
-    login_href = _branded_login_href(req)
-    signup_href = _branded_signup_href(req)
+    login_href = (
+        _branded_login_href(req)
+        if return_url is None
+        else f"/login?{urlencode({'return_url': return_url})}"
+    )
+    signup_href = (
+        _branded_signup_href(req)
+        if return_url is None
+        else f"/signup?{urlencode({'return_url': return_url})}"
+    )
 
     if is_authenticated:
         # ✅ LOGGED IN: Use AuthDropdown component

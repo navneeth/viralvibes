@@ -221,17 +221,23 @@ def require_auth(
 # =============================================================================
 
 
-def normalize_intended_url(sess):
-    """Normalize stored intended_url for manual login visits.
+def normalize_intended_url(sess, explicit_return_url: str | None = None):
+    """Normalize the stored destination before building a login page.
 
-    If the user manually visits a login route (no intended_url previously set),
-    clear any stored intended_url so they get redirected to the homepage
-    after login instead of a stale URL.
+    A valid explicit local return URL takes precedence, so remove any stored
+    ``intended_url`` that would otherwise override it during the OAuth callback.
+    For a manual login without a valid explicit URL, preserve a meaningful
+    stored destination from an earlier flow; without one, login falls back to
+    the homepage. Empty stored values are cleared, and other session state is
+    left untouched.
 
     Args:
         sess: Session object (optional)
+        explicit_return_url: Untrusted return URL from the login request, if any.
     """
-    if sess and not sess.get("intended_url"):
+    if sess and explicit_return_url and safe_local_return_url(explicit_return_url, default=""):
+        sess.pop("intended_url", None)
+    elif sess and not sess.get("intended_url"):
         sess.pop("intended_url", None)
 
 

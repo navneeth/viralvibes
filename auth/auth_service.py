@@ -54,6 +54,8 @@ AUTH_SKIP_ROUTE_PATTERNS: list[str] = [
     r"/creators/top(?:/[^/]+)?/?",
     r"/rankings/[^/]+/[^/]+(?:/more)?/?",
     r"/blog(?:/[^/]+)?/?",
+    r"/alternatives/?",
+    r"/vs/(?:social-blade|modash|hypeauditor|channel-crawler)/?",
     r"/rss\.xml",
     r"/creator/.*",
     # Canonical handle URLs were introduced to make creator profiles indexable.
