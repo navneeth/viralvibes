@@ -29,6 +29,7 @@ from db import (
     get_category_leaderboard,
     get_category_peer_benchmarks,
     get_country_creator_rank,
+    get_country_creator_rank_snapshot,
     get_creator_add_request_status,
     get_creator_hero_stats,
     get_creator_rank,
@@ -718,7 +719,8 @@ def _get_context_ranks(creator: dict) -> dict:
     if subs and category:
         tasks["category_rank"] = ("primary_category", category)
 
-    result: dict[str, int | None] = {
+    snapshot_enabled = os.getenv("COUNTRY_RANK_SNAPSHOT_ENABLED", "").strip().lower() == "true"
+    result: dict[str, int | str | None] = {
         "country_rank": None,
         "language_rank": None,
         "category_rank": None,
@@ -729,7 +731,14 @@ def _get_context_ranks(creator: dict) -> dict:
     with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
         futures = {
             (
-                pool.submit(get_country_creator_rank, creator.get("id"))
+                pool.submit(
+                    (
+                        get_country_creator_rank_snapshot
+                        if snapshot_enabled
+                        else get_country_creator_rank
+                    ),
+                    creator.get("id"),
+                )
                 if key == "country_code"
                 else pool.submit(get_creator_rank, subs, key, val)
             ): name
@@ -738,7 +747,12 @@ def _get_context_ranks(creator: dict) -> dict:
         for future in as_completed(futures):
             name = futures[future]
             try:
-                result[name] = future.result()
+                value = future.result()
+                if name == "country_rank" and snapshot_enabled:
+                    if value is not None:
+                        result[name], result["country_rank_as_of"] = value
+                else:
+                    result[name] = value
             except Exception:
                 logger.exception("[CreatorProfile] Rank query failed for %s", name)
 

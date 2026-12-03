@@ -49,6 +49,66 @@ done
 
 ## Current Migrations
 
+### Country Rank Snapshot (109)
+
+Migration 109 creates an unpopulated materialized view of country ranks using
+the existing `country_list_creators` eligibility and subscriber-descending,
+ID-ascending tie order. It does not populate the view or schedule refreshes.
+The legacy live rank RPC remains unchanged. The new snapshot RPC returns a rank
+and refresh-start timestamp only when the view is populated, the snapshot is
+at most 48 hours old, and the creator is still eligible in the same country.
+Otherwise it returns no row; it does not fall back to the expensive live count.
+The profile displays the snapshot age. This age describes the rank calculation,
+not the age of the underlying subscriber data.
+
+Roll out only after these gates:
+
+1. Run the `creator-recovery-sql` PostgreSQL CI job and focused Python tests on
+  Python 3.12. Migration 098 and its country-list view are prerequisites.
+2. Benchmark initial population and a concurrent refresh on a production-sized
+  staging database. Measure duration, database CPU, storage and index size,
+  query latency, and impact on other workloads; do not enable the snapshot if
+  the refresh exceeds your resource or freshness budget.
+3. Apply migration 109. After approving the benchmark, populate the empty view
+  once during a quiet period using an appropriately bounded operator session:
+
+  ```sql
+  SELECT public.refresh_country_creator_ranks(true);
+  ```
+
+  Migration 109 enables Row Level Security on the snapshot metadata table and
+  revokes direct access from `PUBLIC`, `anon`, and `authenticated`. The snapshot
+  view is also restricted; only the rank-read RPC is exposed to client roles.
+
+  The initial refresh is non-concurrent because PostgreSQL cannot concurrently
+  refresh an unpopulated view. Later calls use concurrent refresh and a shared
+  advisory lock. A failed refresh leaves both prior rows and timestamp intact.
+  A `false` result means another refresh holds the lock, not that it completed.
+4. Verify the timestamp and sample ranks against the live RPC for eligible
+  creators, including subscriber ties and different countries. Check the unique
+  index is valid and ready. Confirm the snapshot age is shown in a profile.
+5. After verifying `pg_cron` is installed, check its configured timezone and
+  existing jobs. Schedule one daily off-peak job using the deployment's chosen
+  UTC-equivalent time and `SELECT public.refresh_country_creator_ranks(false)`.
+  For example, after checking that no job with this name exists:
+
+  ```sql
+  SELECT cron.schedule(
+     'country-creator-ranks-daily', '10 3 * * *',
+     'SELECT public.refresh_country_creator_ranks(false)'
+  );
+  ```
+
+  Adjust the schedule to the configured cron timezone and an approved quiet
+  window. Monitor `cron.job_run_details` for failures and refresh duration, and
+  monitor `country_rank_snapshot_metadata.sampled_at` independently: a skipped
+  refresh returns false and may still appear as a successful cron statement.
+  Alert if the snapshot approaches the 48-hour cutoff.
+6. Deploy the application and set `COUNTRY_RANK_SNAPSHOT_ENABLED=true` only
+  after a successful initial refresh and schedule verification. Set it back to
+  `false` to restore the existing live lookup. When enabled, missing or stale
+  snapshots suppress the country badge rather than running the live query.
+
 ### Creator Availability Doctor (102-108)
 
 This opt-in doctor checks channels associated with explicit YouTube not-found

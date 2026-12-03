@@ -115,6 +115,69 @@ def test_country_rank_failure_does_not_fall_back_to_inconsistent_count(monkeypat
     client.table.assert_not_called()
 
 
+def test_country_rank_read_timeout_is_not_retried(monkeypatch):
+    from unittest.mock import MagicMock
+
+    import httpx
+    import db
+
+    client = MagicMock()
+    client.rpc.return_value.execute.side_effect = httpx.ReadTimeout("rank query timed out")
+    monkeypatch.setattr(db, "supabase_client", client)
+
+    assert db.get_country_creator_rank("creator-1") is None
+    assert client.rpc.return_value.execute.call_count == 1
+
+
+def test_country_rank_snapshot_returns_rank_and_timestamp(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    import db
+
+    client = MagicMock()
+    client.rpc.return_value.execute.return_value = SimpleNamespace(
+        data=[{"country_rank": 42, "sampled_at": "2026-12-03T03:00:00+00:00"}]
+    )
+    monkeypatch.setattr(db, "supabase_client", client)
+    assert db.get_country_creator_rank_snapshot("creator-1") == (42, "2026-12-03T03:00:00+00:00")
+    client.rpc.assert_called_once_with(
+        "get_country_creator_rank_snapshot", {"p_creator_id": "creator-1"}
+    )
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [],
+        [{"country_rank": 0, "sampled_at": "2026-12-03T03:00:00Z"}],
+        [{"country_rank": 1, "sampled_at": "invalid"}],
+    ],
+)
+def test_country_rank_snapshot_invalid_or_missing_data_is_hidden(monkeypatch, rows):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    import db
+
+    client = MagicMock()
+    client.rpc.return_value.execute.return_value = SimpleNamespace(data=rows)
+    monkeypatch.setattr(db, "supabase_client", client)
+    assert db.get_country_creator_rank_snapshot("creator-1") is None
+
+
+def test_country_rank_snapshot_timeout_is_not_retried(monkeypatch):
+    from unittest.mock import MagicMock
+    import httpx
+    import db
+
+    client = MagicMock()
+    client.rpc.return_value.execute.side_effect = httpx.ReadTimeout("snapshot timed out")
+    monkeypatch.setattr(db, "supabase_client", client)
+    assert db.get_country_creator_rank_snapshot("creator-1") is None
+    assert client.rpc.return_value.execute.call_count == 1
+
+
 def test_context_ranks_keep_language_and_category_on_legacy_path(monkeypatch):
     from unittest.mock import MagicMock
 
@@ -143,6 +206,57 @@ def test_context_ranks_keep_language_and_category_on_legacy_path(monkeypatch):
     segment_rank.assert_any_call(100, "default_language", "en")
     segment_rank.assert_any_call(100, "primary_category", "Music")
     assert segment_rank.call_count == 2
+
+
+def test_context_ranks_use_snapshot_when_enabled_without_live_fallback(monkeypatch):
+    from unittest.mock import MagicMock
+    from routes import creators as creator_routes
+
+    monkeypatch.setenv("COUNTRY_RANK_SNAPSHOT_ENABLED", "true")
+    snapshot = MagicMock(return_value=(42, "2026-12-03T03:00:00+00:00"))
+    live = MagicMock()
+    monkeypatch.setattr(creator_routes, "get_country_creator_rank_snapshot", snapshot)
+    monkeypatch.setattr(creator_routes, "get_country_creator_rank", live)
+    creator = {
+        "id": "creator-1",
+        "channel_name": "Creator",
+        "current_subscribers": 100,
+        "country_code": "GB",
+        "sync_status": "synced",
+    }
+
+    result = creator_routes._get_context_ranks(creator)
+    assert result["country_rank"] == 42
+    assert result["country_rank_as_of"] == "2026-12-03T03:00:00+00:00"
+    live.assert_not_called()
+    snapshot.return_value = None
+    assert creator_routes._get_context_ranks(creator)["country_rank"] is None
+    live.assert_not_called()
+
+
+def test_profile_displays_country_rank_snapshot_age():
+    from datetime import datetime, timezone
+    from fasthtml.common import to_xml
+    from views.creators import render_creator_profile_page
+
+    creator = {
+        "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "channel_name": "Creator",
+        "channel_id": "UC" + "A" * 22,
+        "current_subscribers": 100,
+        "country_code": "US",
+    }
+    html = to_xml(
+        render_creator_profile_page(
+            creator,
+            context_ranks={
+                "country_rank": 42,
+                "country_rank_as_of": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+    )
+    assert "Snapshot" in html
+    assert "#42" in html
 
 
 def test_video_deep_dive_is_read_only_bounded_and_escapes_titles():
