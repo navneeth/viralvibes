@@ -180,10 +180,11 @@ CORE_VALUE_PROPS = [
     },
     {
         "icon": "dollar-sign",
-        "title": "Estimate",
-        "headline": "Revenue potential",
-        "description": "Calculate estimated monthly earnings based on views, niche, "
-        "and country. Compare creator ROI instantly.",
+        "title": "Monetization Checker",
+        "headline": "Check YPP readiness",
+        "description": "Paste a public channel URL or handle to check subscriber, upload, "
+        "and estimated watch-time signals against YPP thresholds.",
+        "href": "/tools/youtube-monetization-checker",
     },
 ]
 

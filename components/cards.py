@@ -1276,7 +1276,7 @@ def CoreValuePropsSection() -> Section:
 
     def value_prop_card(prop: dict) -> Div:
         """Create a single value proposition card."""
-        return Div(
+        card = Div(
             # Icon container
             Div(
                 UkIcon(prop["icon"], cls="w-12 h-12 text-red-600"),
@@ -1303,6 +1303,7 @@ def CoreValuePropsSection() -> Section:
                 "flex flex-col"
             ),
         )
+        return A(card, href=prop["href"], cls="no-underline") if prop.get("href") else card
 
     return Section(
         # Section header
