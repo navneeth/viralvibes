@@ -1643,8 +1643,9 @@ def get_creator_add_request_status(
     Return the status of the most recent resolve_and_add job for *input_query*.
 
     The worker converts the job to job_type='sync_stats' once a creator row
-    exists, so we query by input_query alone (no job_type filter) and
-    use the presence of a non-NULL creator_id to signal completion.
+    exists, so we query by input_query alone (no job_type filter). A non-NULL
+    creator_id means resolution completed; callers that need synced data must
+    separately verify the creator row and its freshness.
 
     Returns a dict with keys status and creator_id, or None
     if no matching job is found or the input is invalid.
@@ -1666,7 +1667,7 @@ def get_creator_add_request_status(
         resp = _db_execute(
             lambda: (
                 supabase_client.table(CREATOR_SYNC_JOBS_TABLE)
-                .select("status,creator_id")
+                .select("status,creator_id,created_at,started_at,completed_at,error_message")
                 .eq("input_query", normalised)
                 .order("created_at", desc=True)
                 .limit(1)
@@ -1678,19 +1679,31 @@ def get_creator_add_request_status(
             # Search path: no job exists — caller should show the add CTA.
             if if_missing == "none":
                 return None
-            return {"status": "processing", "creator_id": None}
+            return {
+                "status": "processing",
+                "creator_id": None,
+                "created_at": None,
+                "started_at": None,
+                "completed_at": None,
+            }
 
         row = resp.data[0]
         creator_id = row.get("creator_id")
 
+        metadata = {
+            "creator_id": creator_id,
+            "created_at": row.get("created_at"),
+            "started_at": row.get("started_at"),
+            "completed_at": row.get("completed_at"),
+        }
         if creator_id:
-            return {"status": "completed", "creator_id": creator_id}
+            return {"status": "completed", **metadata}
 
         raw_status = row.get("status", "")
         if raw_status == "failed":
-            return {"status": "failed", "creator_id": None}
+            return {"status": "failed", **metadata}
 
-        return {"status": "processing", "creator_id": None}
+        return {"status": "processing", **metadata}
 
     except Exception as e:
         if _is_transient_disconnect(e):
@@ -1698,9 +1711,42 @@ def get_creator_add_request_status(
                 "get_creator_add_request_status transient disconnect for %s; keeping poll alive",
                 normalised,
             )
-            return {"status": "processing", "creator_id": None}
+            return {
+                "status": "processing",
+                "creator_id": None,
+                "created_at": None,
+                "started_at": None,
+                "completed_at": None,
+            }
         logger.exception("get_creator_add_request_status error for %s: %s", normalised, e)
-        return {"status": "failed", "creator_id": None}
+        return {
+            "status": "failed",
+            "creator_id": None,
+            "created_at": None,
+            "started_at": None,
+            "completed_at": None,
+        }
+
+
+def get_creator_sync_job_status(creator_id: str) -> Optional[dict]:
+    """Return the latest sync job state and timestamps for a creator."""
+    if not supabase_client or not creator_id:
+        return None
+    try:
+        response = _db_execute_readonly(
+            lambda: (
+                supabase_client.table(CREATOR_SYNC_JOBS_TABLE)
+                .select("status,created_at,started_at,completed_at,error_message")
+                .eq("creator_id", creator_id)
+                .order("created_at", desc=True)
+                .limit(1)
+                .execute()
+            )
+        )
+        return response.data[0] if response.data else None
+    except Exception as e:
+        logger.exception("Error fetching creator sync status for %s: %s", creator_id, e)
+        return None
 
 
 # ============================================================================
@@ -3665,6 +3711,26 @@ def find_creator_by_channel_id(channel_id: str) -> Optional[Dict[str, Any]]:
         return response.data[0] if response.data else None
     except Exception:
         logger.exception("Creator lookup by channel ID failed")
+        return None
+
+
+def find_creator_by_id(creator_id: str) -> Optional[Dict[str, Any]]:
+    """Find a stored creator row by its database ID."""
+    if not supabase_client or not creator_id:
+        return None
+    try:
+        response = _db_execute_readonly(
+            lambda: (
+                supabase_client.table(CREATOR_TABLE)
+                .select("*")
+                .eq("id", creator_id)
+                .limit(1)
+                .execute()
+            )
+        )
+        return response.data[0] if response.data else None
+    except Exception:
+        logger.exception("Creator lookup by ID failed")
         return None
 
 
