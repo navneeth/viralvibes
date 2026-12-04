@@ -20,7 +20,7 @@ The public page accepts a YouTube channel URL, handle, legacy username/custom UR
 ## Worker and database flow
 
 1. Normalize and validate the submitted handle or canonical `UC...` ID.
-2. Read the creator row. Return an estimate only when the normal creator sync is fresh and the worker's 90-day upload signal is no older than seven days.
+2. Read the creator row. Return public signals only when the normal creator sync is fresh and the worker's 90-day upload signal is no older than seven days.
 3. If the creator is known but either signal is stale or missing, enqueue a deduplicated `sync_stats` job with source `monetization_checker`.
 4. If the creator is unknown, enqueue the existing `resolve_and_add` job with `requested_by=NULL`. The creator worker resolves the handle, inserts the creator, and continues through its standard stats sync.
 5. Poll the read-only `/tools/youtube-monetization-checker/status` endpoint while queued or processing. The poll completes only after fresh creator and 90-day upload signals are available, or stops on a terminal worker failure.
@@ -29,7 +29,7 @@ All YouTube Data API calls remain in the creator worker. It resolves current han
 
 The worker derives `recent_uploads_90d_count` from the existing uploads-playlist request, without another API request. It stores a count capped at 3 (where 3 means 3 or more) and `recent_uploads_90d_checked_at`. A failed playlist fetch does not update either field. Migration `110_creator_recent_upload_signal.sql` must be applied before deploying the worker code.
 
-Anonymous checker requests share a global rolling limit of 30 jobs per 24 hours by default. Configure with `PUBLIC_CREATOR_ADD_REQUEST_LIMIT` and `PUBLIC_CREATOR_ADD_REQUEST_WINDOW_HOURS`. Pending duplicate resolve requests and active syncs are deduplicated by the existing queue mechanisms. Completed results have a 60-second CDN max-age; pending, error, and status-poll responses are `no-store`. Pending UI reports elapsed time from the job's `created_at`; it does not promise a fixed wait or ETA.
+Anonymous checker requests share a global rolling limit of 30 jobs per 24 hours by default. Configure with `PUBLIC_CREATOR_ADD_REQUEST_LIMIT` and `PUBLIC_CREATOR_ADD_REQUEST_WINDOW_HOURS`. Pending duplicate resolve requests and active syncs are deduplicated by the existing queue mechanisms. Only an anonymous, ready, channel-only page response may use the 60-second CDN max-age. Authenticated responses, pending/error pages, Studio metric POST responses, and all status-poll responses (including ready results) are `no-store`. Studio metric POSTs render directly rather than redirecting, and their values are sent in the poll body if worker data is still pending. Pending UI reports elapsed time from the job's `created_at`; it does not promise a fixed wait or ETA.
 
 ## Public-data limitation
 
@@ -64,11 +64,12 @@ The checker does not display earnings estimates. ViralVibes' revenue model remai
 ## Caching
 
 - database creator rows are the persistent source of truth;
-- checker results use a 60-second CDN max-age;
-- pending and error responses are not stored;
-- the status-poll endpoint is read-only and `no-store`;
+- only anonymous, ready, channel-only checker pages use a 60-second CDN max-age;
+- pending/error responses and authenticated responses are not stored;
+- Studio metric POST responses render directly and are `no-store`;
+- the read-only status-poll endpoint is always `no-store`, including ready results;
 - authenticated users: `private, no-store`;
-- POST submissions redirect to a canonical query-string GET page;
+- channel-only submissions redirect to a canonical channel-only GET page;
 
 ## UI
 

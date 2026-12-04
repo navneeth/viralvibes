@@ -393,6 +393,16 @@ class TestGetCreatorAddRequestStatus:
         assert result["status"] == "failed"
         assert result["creator_id"] is None
 
+    def test_explicit_worker_failure_wins_when_creator_id_exists(self, monkeypatch):
+        import db as db_module
+
+        self._patch_jobs_table(monkeypatch, {"status": "failed", "creator_id": "uuid-123"})
+
+        result = db_module.get_creator_add_request_status("@mrbeast")
+
+        assert result["status"] == "failed"
+        assert result["creator_id"] == "uuid-123"
+
     def test_processing_when_pending(self, monkeypatch):
         import db as db_module
 
@@ -436,6 +446,20 @@ class TestGetCreatorAddRequestStatus:
         # No client — None means the query could not be attempted at all
         result = db_module.get_creator_add_request_status("@mrbeast")
         assert result is None
+
+    def test_persistent_read_timeout_keeps_poll_retryable(self, monkeypatch):
+        import db as db_module
+
+        monkeypatch.setattr(db_module, "supabase_client", object())
+        from httpx import ReadTimeout
+
+        readonly_read = MagicMock(side_effect=ReadTimeout("status read timeout"))
+        monkeypatch.setattr(db_module, "_db_execute_readonly", readonly_read)
+
+        result = db_module.get_creator_add_request_status("@mrbeast")
+
+        assert result["status"] == "processing"
+        readonly_read.assert_called_once()
 
 
 # ===========================================================================

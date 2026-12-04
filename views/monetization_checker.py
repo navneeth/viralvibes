@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from urllib.parse import quote_plus
 
 from fasthtml.common import A, Button, Div, Form, H1, H2, Img, Input, Label, P, Progress, Span
 
@@ -16,9 +15,14 @@ def _number(value: int | None) -> str:
 
 def _progress(label: str, current: int | None, target: int, suffix: str = "") -> Div:
     progress = (
-        Progress(max=target, cls="w-full accent-red-600 mt-2")
+        Progress(max=target, aria_label=label, cls="w-full accent-red-600 mt-2")
         if current is None
-        else Progress(value=min(current, target), max=target, cls="w-full accent-red-600 mt-2")
+        else Progress(
+            value=min(current, target),
+            max=target,
+            aria_label=label,
+            cls="w-full accent-red-600 mt-2",
+        )
     )
     return Div(
         Div(
@@ -69,7 +73,7 @@ def _studio_metrics_form(channel: str, metrics: StudioMetrics) -> Div:
             Div(
                 Label(
                     "Qualified public watch hours (last 365 days)",
-                    for_="watch_hours",
+                    fr="watch_hours",
                     cls="block text-sm font-semibold mb-2",
                 ),
                 Input(
@@ -91,7 +95,7 @@ def _studio_metrics_form(channel: str, metrics: StudioMetrics) -> Div:
             Div(
                 Label(
                     "Qualified Shorts views (last 90 days)",
-                    for_="shorts_views",
+                    fr="shorts_views",
                     cls="block text-sm font-semibold mb-2",
                 ),
                 Input(
@@ -127,9 +131,15 @@ def _studio_metrics_form(channel: str, metrics: StudioMetrics) -> Div:
     )
 
 
-def _comparison_text(value: bool | None) -> str:
+def _comparison_text(
+    value: bool | None, subscribers_available: bool, metrics: StudioMetrics
+) -> str:
     if value is None:
-        return "Studio metrics needed"
+        if not subscribers_available:
+            return "Subscriber count hidden; comparison unavailable"
+        if metrics.qualified_watch_hours_365d is None or metrics.qualified_shorts_views_90d is None:
+            return "Add the missing Studio metric to compare both qualification paths"
+        return "Comparison unavailable"
     return "Entered numeric thresholds met" if value else "One or more numeric thresholds not met"
 
 
@@ -215,7 +225,16 @@ def monetization_result(
                         "500 subscribers + 3 public uploads in 90 days, and 3,000 qualified public watch hours in 365 days OR 3 million qualified Shorts views in 90 days.",
                         cls="text-sm mt-2",
                     ),
-                    P(_comparison_text(comparison.expanded_ypp), cls="text-sm font-semibold mt-3"),
+                    P(
+                        _comparison_text(
+                            comparison.expanded_ypp, result.subscribers is not None, metrics
+                        ),
+                        cls="text-sm font-semibold mt-3",
+                    ),
+                    P(
+                        "The public upload count is a signal only; this checker cannot verify YouTube's valid-upload criteria.",
+                        cls="text-xs text-muted-foreground mt-2",
+                    ),
                     cls="border-l-2 border-emerald-600 pl-4",
                 ),
                 Div(
@@ -225,7 +244,9 @@ def monetization_result(
                         cls="text-sm mt-2",
                     ),
                     P(
-                        _comparison_text(comparison.full_ypp_current),
+                        _comparison_text(
+                            comparison.full_ypp_current, result.subscribers is not None, metrics
+                        ),
                         cls="text-sm font-semibold mt-3",
                     ),
                     cls="border-l-2 border-red-600 pl-4",
@@ -236,7 +257,12 @@ def monetization_result(
                         "1,000 subscribers + 8,000 qualified public watch hours in 365 days OR 20 million qualified Shorts views in 90 days. Existing YPP members are unaffected.",
                         cls="text-sm mt-2",
                     ),
-                    P(_comparison_text(comparison.full_ypp_2027), cls="text-sm font-semibold mt-3"),
+                    P(
+                        _comparison_text(
+                            comparison.full_ypp_2027, result.subscribers is not None, metrics
+                        ),
+                        cls="text-sm font-semibold mt-3",
+                    ),
                     cls="border-l-2 border-amber-600 pl-4",
                 ),
                 cls="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-5",
@@ -282,39 +308,69 @@ def _elapsed(created_at: str | None) -> str:
 
 
 def monetization_pending(
-    channel: str, *, created_at: str | None = None, started: bool = False, polling: bool = True
+    channel: str,
+    *,
+    created_at: str | None = None,
+    started: bool = False,
+    metrics: StudioMetrics = StudioMetrics(),
 ) -> Div:
-    poll_attrs = (
-        {
-            "hx_get": f"/tools/youtube-monetization-checker/status?channel={quote_plus(channel)}",
-            "hx_trigger": "every 4s",
-            "hx_swap": "outerHTML",
-        }
-        if polling
-        else {}
-    )
-    return Div(
-        H2(
-            "Checking public channel data" if started else "Request queued",
-            cls="text-lg font-semibold",
-        ),
-        P(
-            (
-                "The creator worker is syncing the public channel signals."
-                if started
-                else "The creator worker will resolve the channel and sync its public signals."
+    return Form(
+        Input(type="hidden", name="channel", value=channel),
+        Input(
+            type="hidden",
+            name="watch_hours",
+            value=(
+                ""
+                if metrics.qualified_watch_hours_365d is None
+                else metrics.qualified_watch_hours_365d
             ),
-            cls="text-sm text-muted-foreground mt-2",
         ),
-        Progress(max=100, cls="w-full accent-red-600 mt-4"),
-        P(_elapsed(created_at), cls="text-sm font-medium mt-3", aria_live="polite"),
-        P(
-            "A reliable typical completion time is not available yet.",
-            cls="text-xs text-muted-foreground mt-1",
+        Input(
+            type="hidden",
+            name="shorts_views",
+            value=(
+                ""
+                if metrics.qualified_shorts_views_90d is None
+                else metrics.qualified_shorts_views_90d
+            ),
         ),
-        cls="border-y border-border py-5 mt-5",
-        role="status",
-        **poll_attrs,
+        Div(
+            H2(
+                "Checking public channel data" if started else "Request queued",
+                cls="text-lg font-semibold",
+            ),
+            P(
+                (
+                    "The creator worker is syncing the public channel signals."
+                    if started
+                    else "The creator worker will resolve the channel and sync its public signals."
+                ),
+                cls="text-sm text-muted-foreground mt-2",
+            ),
+            Progress(max=100, aria_hidden="true", cls="w-full accent-red-600 mt-4"),
+            P(_elapsed(created_at), cls="text-sm font-medium mt-3", aria_live="polite"),
+            P(
+                "A reliable typical completion time is not available yet.",
+                cls="text-xs text-muted-foreground mt-1",
+            ),
+            P(
+                (
+                    "Your entered Studio metrics will be compared when public data is ready."
+                    if metrics.qualified_watch_hours_365d is not None
+                    or metrics.qualified_shorts_views_90d is not None
+                    else ""
+                ),
+                cls="text-xs text-muted-foreground mt-2",
+            ),
+            cls="border-y border-border py-5 mt-5",
+            role="status",
+        ),
+        method="post",
+        action="/tools/youtube-monetization-checker/status",
+        hx_post="/tools/youtube-monetization-checker/status",
+        hx_trigger="every 4s",
+        hx_target="this",
+        hx_swap="outerHTML",
     )
 
 

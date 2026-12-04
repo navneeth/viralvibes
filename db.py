@@ -1664,7 +1664,7 @@ def get_creator_add_request_status(
         return None
 
     try:
-        resp = _db_execute(
+        resp = _db_execute_readonly(
             lambda: (
                 supabase_client.table(CREATOR_SYNC_JOBS_TABLE)
                 .select("status,creator_id,created_at,started_at,completed_at,error_message")
@@ -1696,31 +1696,20 @@ def get_creator_add_request_status(
             "started_at": row.get("started_at"),
             "completed_at": row.get("completed_at"),
         }
-        if creator_id:
-            return {"status": "completed", **metadata}
-
         raw_status = row.get("status", "")
         if raw_status == "failed":
             return {"status": "failed", **metadata}
+        if creator_id:
+            return {"status": "completed", **metadata}
 
         return {"status": "processing", **metadata}
 
-    except Exception as e:
-        if _is_transient_disconnect(e):
-            logger.warning(
-                "get_creator_add_request_status transient disconnect for %s; keeping poll alive",
-                normalised,
-            )
-            return {
-                "status": "processing",
-                "creator_id": None,
-                "created_at": None,
-                "started_at": None,
-                "completed_at": None,
-            }
-        logger.exception("get_creator_add_request_status error for %s: %s", normalised, e)
+    except Exception:
+        logger.exception("get_creator_add_request_status read failed for %s", normalised)
+        if if_missing == "none":
+            return None
         return {
-            "status": "failed",
+            "status": "processing",
             "creator_id": None,
             "created_at": None,
             "started_at": None,

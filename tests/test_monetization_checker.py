@@ -47,6 +47,11 @@ def test_parse_channel_input_rejects_video_url():
         parse_channel_input("https://youtu.be/dQw4w9WgXcQ")
 
 
+def test_studio_metric_rejects_non_ascii_digits_with_input_error():
+    with pytest.raises(MonetizationLookupError, match="Studio metrics"):
+        main._parse_studio_metric({"watch_hours": "²"}, "watch_hours", 100_000_000)
+
+
 def test_ypp_comparison_uses_studio_metrics_and_distinguishes_2027_rules():
     signals = _result(subscribers=1000)
     comparison = compare_ypp_targets(
@@ -95,6 +100,9 @@ def test_monetization_page_loads_anonymously(monkeypatch):
     assert "Public signals" in response.text
     assert "Not assessed from public channel data" in response.text
     assert "Feb 1, 2027" in response.text
+    assert 'for="watch_hours"' in response.text
+    assert 'for="shorts_views"' in response.text
+    assert 'aria-label="Subscribers"' in response.text
     assert "public, s-maxage=60, stale-while-revalidate=30" in response.headers["cache-control"]
 
 
@@ -238,13 +246,62 @@ def test_studio_metrics_post_renders_without_putting_values_in_url(monkeypatch):
         data={
             "channel": "@MKBHD",
             "watch_hours": "4000",
-            "shorts_views": "10000000",
+            "shorts_views": "10000001",
         },
     )
     assert response.status_code == 200
-    assert "10,000,000" in response.text
+    assert 'value="10000001"' in response.text
+    assert "Entered numeric thresholds met" in response.text
     assert response.url.query == b""
     assert response.headers["cache-control"] == "no-store"
+
+
+def test_get_query_studio_metrics_are_ignored_and_channel_result_is_cacheable(monkeypatch):
+    monkeypatch.setattr(
+        main,
+        "_lookup_monetization",
+        lambda _channel: (_result(subscribers=1200), False, ""),
+    )
+    response = TestClient(main.app).get(
+        "/tools/youtube-monetization-checker?channel=%40MKBHD&watch_hours=4000&shorts_views=10000000"
+    )
+    assert response.status_code == 200
+    assert "Entered numeric thresholds met" not in response.text
+    assert "Add the missing Studio metric" in response.text
+    assert response.headers["cache-control"] == "public, s-maxage=60, stale-while-revalidate=30"
+
+
+def test_pending_studio_post_carries_values_through_ready_poll(monkeypatch):
+    monkeypatch.setattr(main, "_lookup_monetization", lambda _channel: (None, True, ""))
+    client = TestClient(main.app)
+    pending = client.post(
+        "/tools/youtube-monetization-checker",
+        data={
+            "channel": "@MKBHD",
+            "watch_hours": "4000",
+            "shorts_views": "10000001",
+        },
+    )
+    assert pending.status_code == 200
+    assert 'name="shorts_views" value="10000001"' in pending.text
+    assert 'hx-post="/tools/youtube-monetization-checker/status"' in pending.text
+    assert pending.url.query == b""
+    assert pending.headers["cache-control"] == "no-store"
+
+    monkeypatch.setattr(
+        main,
+        "_lookup_monetization_status",
+        lambda _channel: {"status": "ready", "signals": _result(subscribers=1200)},
+    )
+    ready = client.post(
+        "/tools/youtube-monetization-checker/status",
+        data={"channel": "@MKBHD", "watch_hours": "4000", "shorts_views": "10000001"},
+    )
+    assert ready.status_code == 200
+    assert 'value="10000001"' in ready.text
+    assert "Entered numeric thresholds met" in ready.text
+    assert ready.url.query == b""
+    assert ready.headers["cache-control"] == "no-store"
 
 
 def test_status_lookup_does_not_enqueue_work(monkeypatch):
@@ -268,3 +325,34 @@ def test_status_lookup_does_not_enqueue_work(monkeypatch):
     assert state["status"] == "processing"
     assert state["created_at"] == "2026-12-03T00:00:00Z"
     queue.assert_not_called()
+
+
+def test_status_lookup_normalizes_url_before_reading_resolve_job(monkeypatch):
+    monkeypatch.setattr(main, "find_creator_by_handle", lambda _handle: None)
+    add_status = MagicMock(return_value={"status": "processing", "creator_id": None})
+    monkeypatch.setattr(main, "get_creator_add_request_status", add_status)
+
+    state = main._lookup_monetization_status("https://youtube.com/@MKBHD")
+
+    assert state["status"] == "processing"
+    add_status.assert_called_once_with("@MKBHD")
+
+
+def test_terminal_sync_rereads_creator_before_returning_failure(monkeypatch):
+    stale = {"id": "creator-1", "sync_status": "syncing"}
+    fresh = {"id": "creator-1", "sync_status": "synced"}
+    signals = _result(subscribers=1200)
+    monkeypatch.setattr(main, "find_creator_by_handle", lambda _handle: stale)
+    monkeypatch.setattr(
+        main, "get_creator_sync_job_status", lambda _creator_id: {"status": "completed"}
+    )
+    monkeypatch.setattr(main, "find_creator_by_id", lambda _creator_id: fresh)
+    monkeypatch.setattr(
+        main,
+        "build_creator_signals_from_creator",
+        MagicMock(side_effect=[None, signals]),
+    )
+
+    state = main._lookup_monetization_status("@MKBHD")
+
+    assert state == {"status": "ready", "signals": signals}
