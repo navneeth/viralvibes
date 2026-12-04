@@ -335,7 +335,7 @@ def test_bootstrap_passes_initialized_client_to_queue_helpers(
         "queue_invalid_creators_for_retry",
         lambda **kwargs: events.append("retry") or 0,
     )
-    monkeypatch.setattr(bootstrap, "refresh_category_stats_cache", lambda: 0)
+    monkeypatch.setattr(bootstrap, "refresh_category_stats_cache", lambda **_kwargs: 0)
     monkeypatch.setattr(
         bootstrap,
         "refresh_creator_sync_coverage",
@@ -494,7 +494,7 @@ def test_bootstrap_recovery_health_check_reports_failures(row, expected):
     ],
 )
 def test_bootstrap_health_gate_requires_incomplete_admission_progress(
-    monkeypatch, bucket, health, should_fail
+    monkeypatch, bucket, health, should_fail, caplog
 ):
     client = MagicMock()
 
@@ -529,6 +529,74 @@ def test_bootstrap_health_gate_requires_incomplete_admission_progress(
         assert exc_info.value.code == 1
     else:
         bootstrap.main()
+        assert "Recovery health remains overdue" in caplog.text
+        assert "Recovery health check failed" not in caplog.text
+
+
+@pytest.mark.parametrize("category_failure", [False, True])
+def test_bootstrap_reports_category_failure_after_queueing_and_other_maintenance(
+    monkeypatch, category_failure, caplog
+):
+    client = MagicMock()
+    events = []
+
+    def rpc(name, params=None):
+        response = MagicMock()
+        events.append(name)
+        if name == "enqueue_creator_syncs":
+            response.execute.return_value = SimpleNamespace(
+                data=[{"bucket": "1_incomplete", "selected": 560}]
+            )
+        elif name == "get_creator_recovery_health":
+            response.execute.return_value = SimpleNamespace(
+                data=[{"overdue_incomplete": 3200, "exhausted_partial": 0}]
+            )
+        return response
+
+    def category_refresh(*, raise_on_error):
+        events.append("category")
+        assert raise_on_error is True
+        if category_failure:
+            raise RuntimeError("category RPC timed out")
+        return 0
+
+    client.rpc.side_effect = rpc
+    monkeypatch.setattr(bootstrap, "init_supabase", lambda: client)
+    monkeypatch.setattr(bootstrap, "terminal_creator_auto_archive_enabled", lambda: False)
+    monkeypatch.setattr(bootstrap, "refresh_category_stats_cache", category_refresh)
+    monkeypatch.setattr(
+        bootstrap,
+        "refresh_hero_stats_cache",
+        lambda: events.append("hero") or {"success": True, "materialized_views": []},
+    )
+    monkeypatch.setattr(
+        bootstrap, "refresh_creator_sync_coverage", lambda **_kwargs: events.append("coverage")
+    )
+    monkeypatch.setattr(bootstrap, "refresh_total_categories", lambda: events.append("categories"))
+    monkeypatch.setattr(
+        bootstrap.sys,
+        "argv",
+        ["bootstrap", "--priority-batch", "700", "--check-recovery-health"],
+    )
+
+    if category_failure:
+        with pytest.raises(SystemExit) as exc_info:
+            bootstrap.main()
+        assert exc_info.value.code == 1
+        assert "Category stats refresh failed" in caplog.text
+    else:
+        bootstrap.main()
+        assert "Category stats refresh failed" not in caplog.text
+
+    assert events == [
+        "enqueue_creator_syncs",
+        "get_creator_recovery_health",
+        "category",
+        "hero",
+        "coverage",
+        "categories",
+    ]
+    assert "Recovery health check failed" not in caplog.text
 
 
 def test_bootstrap_queues_without_automatically_archiving_terminal_creators(monkeypatch):

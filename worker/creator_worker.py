@@ -148,11 +148,15 @@ class WorkerOutcome(Enum):
       0 = SUCCESS       — a job was processed
       2 = EMPTY_QUEUE   — no pending jobs found
       3 = QUOTA_EXHAUSTED — YouTube quota hit; loop should stop immediately
+        4 = JOB_FAILED    — a job was attempted but did not complete successfully
+        5 = QUEUE_ERROR   — repeated queue reads failed
     """
 
     SUCCESS = 0
     EMPTY_QUEUE = 2
     QUOTA_EXHAUSTED = 3
+    JOB_FAILED = 4
+    QUEUE_ERROR = 5
 
 
 _worker_outcome: WorkerOutcome | None = None  # Set before exit; None means queue was empty
@@ -175,11 +179,15 @@ class WorkerMetrics:
     """Metrics tracking for worker health."""
 
     syncs_processed: int = 0
+    syncs_partial: int = 0
+    syncs_not_written: int = 0
+    resolves_processed: int = 0
     syncs_failed: int = 0
     syncs_retried: int = 0
     api_errors: int = 0
     db_errors: int = 0
     timeout_errors: int = 0
+    video_intelligence_fetch_errors: int = 0
     video_snapshots_saved: int = 0
     video_snapshot_write_errors: int = 0
     video_snapshot_schema_skips: int = 0
@@ -657,6 +665,37 @@ def _empty_recent_video_intelligence() -> dict:
         "primary_category_id": None,
         "category_distribution": {},
     }
+
+
+def _recent_video_outlier_fields(video_intel: dict) -> dict:
+    if not video_intel.get("recent_video_fetch_succeeded"):
+        return {}
+    return {
+        field: video_intel[field]
+        for field in (
+            "recent_views_median",
+            "recent_video_sample_size",
+            "outlier_scored_video_count",
+            "outlier_method_version",
+            "outlier_count",
+            "outlier_videos",
+        )
+    }
+
+
+def _discard_failed_recent_video_fields(payload: dict, video_intel: dict) -> None:
+    if video_intel.get("recent_video_fetch_succeeded"):
+        return
+    for field in (
+        "quality_grade",
+        "engagement_score",
+        "recent_upload",
+        "avg_views_10",
+        "avg_likes_10",
+        "avg_comments_10",
+        "avg_days_between_uploads",
+    ):
+        payload.pop(field, None)
 
 
 def _preserve_cached_recent_upload_fields(video_intel: dict, creator: dict) -> dict:
@@ -1358,7 +1397,10 @@ async def _fetch_recent_video_intelligence(
             logger.debug(f"[RecentVideos] playlistItems failed for {channel_id}: {e}")
             return _empty_recent_video_intelligence()
 
-        playlist_items = playlist_response.get("items", [])
+        playlist_items = playlist_response.get("items")
+        if not isinstance(playlist_items, list):
+            logger.warning("[RecentVideos] playlist response missing items for %s", channel_id)
+            return _empty_recent_video_intelligence()
         checked_at = datetime.now(timezone.utc)
         recent_upload_signal = _recent_uploads_90d_signal(playlist_items, checked_at)
         video_ids = [
@@ -1367,6 +1409,11 @@ async def _fetch_recent_video_intelligence(
             if item.get("contentDetails", {}).get("videoId")
         ]
         if not video_ids:
+            if playlist_items:
+                logger.warning(
+                    "[RecentVideos] playlist response has no video IDs for %s", channel_id
+                )
+                return _empty_recent_video_intelligence()
             result = _empty_recent_video_intelligence_success()
             result.update(recent_upload_signal)
             if include_snapshot and playlist_response.get("items") == []:
@@ -1390,24 +1437,27 @@ async def _fetch_recent_video_intelligence(
             result.update(recent_upload_signal)
             return result
 
-        result = _build_recent_video_intelligence(
-            playlist_items,
-            videos_response.get("items", []),
-        )
+        video_items = videos_response.get("items")
+        if not isinstance(video_items, list):
+            logger.warning("[RecentVideos] video response missing items for %s", channel_id)
+            result = _empty_recent_video_intelligence()
+            result.update(recent_upload_signal)
+            return result
+
+        result = _build_recent_video_intelligence(playlist_items, video_items)
         result.update(recent_upload_signal)
+        if video_items and not result.get("recent_video_sample_size"):
+            logger.warning("[RecentVideos] video response has no valid videos for %s", channel_id)
+            return result
         result["recent_video_fetch_succeeded"] = True
         if include_snapshot:
             try:
-                video_items = videos_response.get("items")
-                if isinstance(video_items, list):
-                    snapshot = _build_recent_video_snapshot(video_items)
-                    if snapshot or not video_items:
-                        result["recent_videos"] = snapshot
-                    else:
-                        result["recent_video_snapshot_failed"] = True
-                        logger.warning("Recent-video snapshot skipped: no valid metadata rows")
+                snapshot = _build_recent_video_snapshot(video_items)
+                if snapshot or not video_items:
+                    result["recent_videos"] = snapshot
                 else:
                     result["recent_video_snapshot_failed"] = True
+                    logger.warning("Recent-video snapshot skipped: no valid metadata rows")
             except Exception as error:
                 result["recent_video_snapshot_failed"] = True
                 logger.warning("Recent-video snapshot normalization failed: %s", error)
@@ -1978,6 +2028,7 @@ async def handle_resolve_and_add_job(
             job_id,
             creator_id,
         )
+        metrics.resolves_processed += 1
         metrics.syncs_processed += 1
         return True
 
@@ -2135,6 +2186,9 @@ async def handle_sync_job(
             uploads_playlist_id=channel_data.get("uploads_playlist_id"),
             **({"include_snapshot": True} if snapshot_enabled else {}),
         )
+        if not video_intel.get("recent_video_fetch_succeeded"):
+            metrics.video_intelligence_fetch_errors += 1
+            logger.warning("%s Recent-video fetch failed for %s", job_tag, channel_id)
         video_intel = _preserve_cached_recent_upload_fields(video_intel, creator)
         engagement = video_intel["engagement_score"]
         if should_fetch_categories:
@@ -2398,12 +2452,7 @@ async def handle_sync_job(
                 "avg_comments_10": video_intel["avg_comments_10"],
                 "avg_days_between_uploads": video_intel["avg_days_between_uploads"],
                 # ── Outlier discovery (viral pattern identification) ──────
-                "recent_views_median": video_intel["recent_views_median"],
-                "recent_video_sample_size": video_intel["recent_video_sample_size"],
-                "outlier_scored_video_count": video_intel["outlier_scored_video_count"],
-                "outlier_method_version": video_intel["outlier_method_version"],
-                "outlier_count": video_intel["outlier_count"],
-                "outlier_videos": video_intel["outlier_videos"],
+                **_recent_video_outlier_fields(video_intel),
                 # ── Tier 1 brand safety (from channels.list status part) ───
                 "is_made_for_kids": channel_data.get("is_made_for_kids", False),
                 "has_long_upload_status": channel_data.get("has_long_upload_status", False),
@@ -2414,6 +2463,7 @@ async def handle_sync_job(
                 "last_synced_at": snapshot_started_at.isoformat(),
             }
         )
+        _discard_failed_recent_video_fields(full_payload, video_intel)
 
         # STAGE 4.5: Extract and persist contact signals
         # Extract email, website, Instagram, X, TikTok, LinkedIn from channel_description/keywords
@@ -2441,6 +2491,7 @@ async def handle_sync_job(
             )
 
         partial_sync = False
+        core_written = False
         # STAGE 4: Write to DB
         try:
             result = _update_creator_snapshot(creator_id, update_payload, snapshot_started_at)
@@ -2451,6 +2502,7 @@ async def handle_sync_job(
                     "or a newer sync may already be stored."
                 )
             else:
+                core_written = True
                 logger.info(f"{job_tag} ✅ DB updated ({len(update_payload)} fields written)")
 
         except Exception as update_error:
@@ -2473,8 +2525,14 @@ async def handle_sync_job(
             }
 
             try:
-                _update_creator_snapshot(creator_id, minimal_payload, snapshot_started_at)
-                logger.info(f"{job_tag} ✅ Fallback write succeeded (core stats only)")
+                fallback_result = _update_creator_snapshot(
+                    creator_id, minimal_payload, snapshot_started_at
+                )
+                core_written = bool(fallback_result.data)
+                if core_written:
+                    logger.info(f"{job_tag} ✅ Fallback write succeeded (core stats only)")
+                else:
+                    logger.warning(f"{job_tag} Fallback snapshot was not written")
             except Exception as fallback_error:
                 logger.error(f"{job_tag} ❌ Both full and fallback updates failed:")
                 logger.error(f"   Full error:     {update_error}")
@@ -2507,12 +2565,16 @@ async def handle_sync_job(
             if not mark_creator_sync_completed(job_id):
                 logger.error(
                     f"{job_tag} ❌ mark_creator_sync_completed({job_id}) returned False — "
-                    "job will stay in 'processing' and be re-queued on next startup. "
+                    "job may remain in 'processing' and require manual review. "
                     "Check SUPABASE_SERVICE_KEY is set and RLS allows UPDATE on creator_sync_jobs."
                 )
                 metrics.syncs_failed += 1
                 return False
-            if partial_sync:
+            if not core_written:
+                metrics.syncs_not_written += 1
+                logger.warning("%s Sync completed without a creator snapshot write", job_tag)
+            elif partial_sync:
+                metrics.syncs_partial += 1
                 logger.warning(
                     "%s PARTIAL sync for %s; core fields saved, full update still requires recovery",
                     job_tag,
@@ -2595,81 +2657,31 @@ async def handle_sync_job(
 # =============================================================================
 
 
-def _reset_stuck_processing_jobs() -> None:
-    """
-    Reset jobs left in 'processing' status by a previously crashed worker.
+def _warn_processing_jobs() -> None:
+    """Report processing jobs without assuming they belong to a crashed worker.
 
-    A segfault or SIGABRT after mark_creator_sync_processing() but before
-    mark_creator_sync_completed/failed() leaves the job permanently invisible
-    to _fetch_pending_jobs (which only polls status='pending').
-
-    Safe to run on every startup: a fresh process cannot legitimately have
-    a job in 'processing' since EXIT_AFTER_JOB=True means the previous process
-    has already exited before this one starts.
-
-    Handles the unique constraint idx_creator_sync_jobs_pending_unique:
-    When a pending job already exists for the same creator, deletes the
-    orphaned processing job rather than trying to reset it (which would
-    violate the constraint). The existing pending job will handle retrying.
+    A crash after a claim can leave a job invisible to pending-job polling.
+    The former startup reset also affected jobs owned by other workers and
+    could delete rows after a pending-job uniqueness conflict. Until claims
+    have ownership and fenced recovery, investigate orphaned jobs manually.
     """
     if not supabase_client:
         return
     try:
-        stuck = (
+        processing = (
             supabase_client.table(CREATOR_SYNC_JOBS_TABLE)
-            .select("id, creator_id")
+            .select("id")
             .eq("status", JobStatus.PROCESSING.value)
+            .limit(1)
             .execute()
         )
-        if not stuck.data:
-            return
-
-        reset_count = 0
-        deleted_count = 0
-        for job in stuck.data:
-            job_id = job["id"]
-            creator_id = job["creator_id"]
-            try:
-                # Try to reset the processing job to pending.
-                # This may fail if another worker created a pending job for this
-                # creator between our existence check and now (rare race condition).
-                # If so, catch the unique constraint error and delete this job instead.
-                try:
-                    supabase_client.table(CREATOR_SYNC_JOBS_TABLE).update(
-                        {
-                            "status": JobStatus.PENDING.value,
-                            "retry_at": None,
-                            "next_retry_at": None,
-                        }
-                    ).eq("id", job_id).execute()
-                    reset_count += 1
-                except Exception as update_e:
-                    # If unique constraint violation, another pending job was created
-                    # between our check and this update. Delete this orphaned job.
-                    if "unique" in str(update_e).lower() or "duplicate" in str(update_e).lower():
-                        supabase_client.table(CREATOR_SYNC_JOBS_TABLE).delete().eq(
-                            "id", job_id
-                        ).execute()
-                        deleted_count += 1
-                        logger.debug(
-                            f"Deleted orphaned processing job {job_id} for creator "
-                            f"{creator_id} (pending job created by another worker)"
-                        )
-                    else:
-                        # Other error — re-raise
-                        raise
-            except Exception as e:
-                logger.error(
-                    f"  ❌ Could not reset/delete stuck job {job_id} (creator={creator_id}): {e}"
-                )
-
-        if reset_count or deleted_count:
+        if processing.data:
             logger.warning(
-                f"⚠️  Orphaned 'processing' jobs recovered (prior crash detected): "
-                f"{reset_count} reset → pending, {deleted_count} deleted (had pending duplicate)"
+                "Creator jobs are processing. Automatic recovery is disabled because "
+                "another worker may own them; inspect the queue before manual recovery."
             )
     except Exception as e:
-        logger.error(f"  ❌ Could not reset stuck processing jobs: {e}")
+        logger.error(f"  ❌ Could not inspect processing jobs: {e}")
 
 
 async def init():
@@ -2717,12 +2729,7 @@ async def init():
     metrics.start_time = time.time()
     logger.info("✅ Worker initialization complete")
 
-    # Reset orphaned 'processing' jobs left behind by crashed processes.
-    # Each worker process marks a job 'processing' before fetching from YouTube.
-    # A segfault/SIGABRT after that point leaves the job permanently stuck because
-    # _fetch_pending_jobs only polls status='pending'. Reset them on every startup
-    # so they re-enter the queue and are retried by the next iteration.
-    _reset_stuck_processing_jobs()
+    _warn_processing_jobs()
 
     # Run DB diagnosis on first startup only.
     # When the bash loop restarts the process 500 times, running 4 HTTP
@@ -2752,6 +2759,8 @@ async def init():
 
 
 async def process_creator_syncs():
+    global _worker_outcome
+
     logger.info(
         f"Starting worker loop | "
         f"poll_interval={POLL_INTERVAL}s, batch_size={BATCH_SIZE}, "
@@ -2761,6 +2770,7 @@ async def process_creator_syncs():
 
     start_time = time.time()
     empty_poll_count = 0  # Track consecutive empty polls for backoff
+    fetch_failure_count = 0
     # Defer first check/refresh - both run after their respective intervals
     now = time.time()
     last_periodic_check = now
@@ -2776,6 +2786,8 @@ async def process_creator_syncs():
 
         if remaining <= 0:
             logger.info(f"Max runtime ({MAX_RUNTIME}s) exceeded — exiting")
+            if fetch_failure_count:
+                _worker_outcome = WorkerOutcome.QUEUE_ERROR
             break
 
         # ── Periodic: legacy queue admission ─────────────────────────────────
@@ -2862,7 +2874,18 @@ async def process_creator_syncs():
 
         try:
             # ── Fetch pending jobs (respects retry_at) ────────────────────────
-            jobs = _fetch_pending_jobs(BATCH_SIZE)
+            try:
+                jobs = _fetch_pending_jobs(BATCH_SIZE, raise_on_error=True)
+                fetch_failure_count = 0
+            except Exception as error:
+                empty_poll_count = 0
+                fetch_failure_count += 1
+                logger.error("Queue read failed (%d/3): %s", fetch_failure_count, error)
+                if fetch_failure_count >= 3:
+                    _worker_outcome = WorkerOutcome.QUEUE_ERROR
+                    break
+                await asyncio.sleep(min(EMPTY_QUEUE_BACKOFF_BASE, EMPTY_QUEUE_BACKOFF_MAX))
+                continue
 
             if not jobs:
                 empty_poll_count += 1
@@ -2944,7 +2967,6 @@ async def process_creator_syncs():
 
                 # MV refresh is handled by pg_cron (every 30 min) — no per-job call needed.
 
-                global _worker_outcome
                 quota_hit = any(
                     isinstance(r, QuotaExceededException)
                     for r in results
@@ -2956,6 +2978,8 @@ async def process_creator_syncs():
                         "⏸️  Quota exhausted — signalling shell loop to stop "
                         "(exit 3). Jobs scheduled for retry after quota reset."
                     )
+                elif failures:
+                    _worker_outcome = WorkerOutcome.JOB_FAILED
                 else:
                     _worker_outcome = WorkerOutcome.SUCCESS
                 break
@@ -3002,6 +3026,9 @@ async def main():
             f"Worker shutdown complete | "
             f"Uptime: {metrics.uptime():.0f}s | "
             f"Processed: {metrics.syncs_processed} | "
+            f"Partial: {metrics.syncs_partial} | "
+            f"Not written: {metrics.syncs_not_written} | "
+            f"Resolved: {metrics.resolves_processed} | "
             f"Failed: {metrics.syncs_failed} | "
             f"Retried: {metrics.syncs_retried} | "
             f"API errors: {metrics.api_errors} | "

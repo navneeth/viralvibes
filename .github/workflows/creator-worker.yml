@@ -84,6 +84,7 @@ jobs:
           EMPTY_RUNS=0
           MAX_EMPTY_RUNS=3
           CRASHED_JOBS=0
+          FAILED_JOBS=0
           PURGED_CHANNELS=0
 
           while [ $JOBS_PROCESSED -lt $MAX_JOBS ]; do
@@ -122,6 +123,16 @@ jobs:
               echo "    Pending jobs will retry automatically once quota resets (~midnight Pacific / 08:00 UTC)"
               break
 
+            elif [ "$EXIT_CODE" -eq 4 ]; then
+              JOBS_PROCESSED=$((JOBS_PROCESSED + 1))
+              FAILED_JOBS=$((FAILED_JOBS + 1))
+              EMPTY_RUNS=0
+              echo "Worker attempted a job but it failed or was not completed"
+
+            elif [ "$EXIT_CODE" -eq 5 ]; then
+              echo "Queue reads failed; stopping the worker workflow"
+              exit 1
+
             else
               # Non-zero, non-2/3: crash or unhandled error (e.g. exit 134 SIGABRT).
               # Could be ChannelNotFoundException purge (which counts as "failed" job)
@@ -142,6 +153,7 @@ jobs:
           echo "Creator worker loop finished at $(date)"
           echo "Summary:"
           echo "  - Jobs processed: $JOBS_PROCESSED"
+          echo "  - Failed attempts: $FAILED_JOBS"
           echo "  - Crashed/purged: $CRASHED_JOBS"
           echo "  - Empty queue runs: $EMPTY_RUNS"
           echo "═══════════════════════════════════════════════════════════"

@@ -165,13 +165,15 @@ def _check_recovery_health(client) -> tuple[int, int]:
         exhausted,
         oldest or "none",
     )
-    if overdue or exhausted:
+    if exhausted:
         logger.error(
             "Recovery health check failed: %d overdue incomplete creator(s), "
             "%d exhausted partial sync(s)",
             overdue,
             exhausted,
         )
+    elif overdue:
+        logger.warning("Recovery health: %d incomplete creator(s) are overdue", overdue)
     return overdue, exhausted
 
 
@@ -190,6 +192,7 @@ def main() -> None:
     incomplete_queued = 0
     overdue_incomplete = 0
     exhausted_partial = 0
+    category_refresh_failed = False
 
     if not args.priority_preview and terminal_creator_auto_archive_enabled():
         archived = archive_permanently_failed_creators()
@@ -293,8 +296,12 @@ def main() -> None:
         logger.info("── Maintenance refreshes skipped for read-only priority preview")
     elif not args.no_stats:
         logger.info("── Pass 4: refreshing category stats cache")
-        refreshed = refresh_category_stats_cache()
-        logger.info(f"   Refreshed: {refreshed} categories")
+        try:
+            refreshed = refresh_category_stats_cache(raise_on_error=True)
+            logger.info(f"   Refreshed: {refreshed} categories")
+        except Exception:
+            category_refresh_failed = True
+            logger.exception("Category stats refresh failed; continuing remaining maintenance")
     else:
         logger.info("── Pass 4: category stats skipped (--no-stats)")
 
@@ -342,6 +349,13 @@ def main() -> None:
             incomplete_queued,
         )
     elif overdue_incomplete:
+        logger.error(
+            "Recovery health check failed: %d incomplete creator(s) are overdue "
+            "and no incomplete jobs were admitted",
+            overdue_incomplete,
+        )
+        raise SystemExit(1)
+    if category_refresh_failed:
         raise SystemExit(1)
 
 

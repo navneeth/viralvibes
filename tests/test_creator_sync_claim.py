@@ -340,6 +340,282 @@ def test_mark_creator_sync_processing_returns_false_when_claim_was_lost(monkeypa
     assert db.mark_creator_sync_processing(7) is False
 
 
+def test_processing_job_inspection_never_resets_active_jobs(monkeypatch, caplog):
+    import worker.creator_worker as creator_worker
+
+    client = MagicMock()
+    query = client.table.return_value
+    query.select.return_value = query
+    query.eq.return_value = query
+    query.limit.return_value = query
+    query.execute.return_value = SimpleNamespace(data=[{"id": 7}])
+    monkeypatch.setattr(creator_worker, "supabase_client", client)
+
+    creator_worker._warn_processing_jobs()
+
+    query.eq.assert_called_once_with("status", "processing")
+    query.limit.assert_called_once_with(1)
+    query.update.assert_not_called()
+    query.delete.assert_not_called()
+    assert "Automatic recovery is disabled" in caplog.text
+
+
+@pytest.mark.parametrize("success", [False, True])
+def test_worker_loop_reports_failed_attempts(monkeypatch, success):
+    import worker.creator_worker as creator_worker
+
+    monkeypatch.setattr(creator_worker, "_worker_outcome", None)
+    monkeypatch.setattr(creator_worker.stop_event, "is_set", lambda: False)
+    monkeypatch.setattr(
+        creator_worker,
+        "_fetch_pending_jobs",
+        lambda _batch_size, **_kwargs: [{"id": 7, "creator_id": "creator-1"}],
+    )
+    monkeypatch.setattr(creator_worker, "handle_sync_job", AsyncMock(return_value=success))
+
+    asyncio.run(creator_worker.process_creator_syncs())
+
+    assert creator_worker._worker_outcome == (
+        creator_worker.WorkerOutcome.SUCCESS if success else creator_worker.WorkerOutcome.JOB_FAILED
+    )
+
+
+def test_worker_loop_reports_queue_read_failure(monkeypatch):
+    import worker.creator_worker as creator_worker
+
+    monkeypatch.setattr(creator_worker, "_worker_outcome", None)
+    monkeypatch.setattr(creator_worker.stop_event, "is_set", lambda: False)
+    fetch = MagicMock(side_effect=RuntimeError("database unavailable"))
+    monkeypatch.setattr(creator_worker, "_fetch_pending_jobs", fetch)
+    monkeypatch.setattr(creator_worker.asyncio, "sleep", AsyncMock())
+
+    asyncio.run(creator_worker.process_creator_syncs())
+
+    assert fetch.call_count == 3
+    assert all(call.kwargs["raise_on_error"] for call in fetch.call_args_list)
+    assert creator_worker._worker_outcome == creator_worker.WorkerOutcome.QUEUE_ERROR
+
+
+def test_worker_runtime_limit_does_not_hide_queue_read_failure(monkeypatch):
+    import worker.creator_worker as creator_worker
+
+    clock = [0.0]
+    monkeypatch.setattr(creator_worker, "_worker_outcome", None)
+    monkeypatch.setattr(creator_worker, "MAX_RUNTIME", 1)
+    monkeypatch.setattr(creator_worker.time, "time", lambda: clock[0])
+    monkeypatch.setattr(creator_worker.stop_event, "is_set", lambda: False)
+    monkeypatch.setattr(creator_worker.asyncio, "sleep", AsyncMock())
+
+    def failed_fetch(*_args, **_kwargs):
+        clock[0] = 2.0
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(creator_worker, "_fetch_pending_jobs", failed_fetch)
+
+    asyncio.run(creator_worker.process_creator_syncs())
+
+    assert creator_worker._worker_outcome == creator_worker.WorkerOutcome.QUEUE_ERROR
+
+
+@pytest.mark.parametrize("job_type", ["sync_stats", "resolve_and_add"])
+def test_single_job_runner_preserves_dispatch_details(monkeypatch, job_type):
+    import worker.run_one_job as runner
+
+    monkeypatch.setattr(runner._cw, "init", AsyncMock())
+    sync = AsyncMock(return_value=True)
+    resolve = AsyncMock(return_value=True)
+    monkeypatch.setattr(runner._cw, "handle_sync_job", sync)
+    monkeypatch.setattr(runner._cw, "handle_resolve_and_add_job", resolve)
+
+    asyncio.run(
+        runner.main(
+            job_id=7,
+            creator_id="creator-1" if job_type == "sync_stats" else "",
+            job_number=1,
+            source="video_snapshot_refresh",
+            job_type=job_type,
+            input_query="@creator",
+        )
+    )
+
+    if job_type == "sync_stats":
+        assert sync.await_args.kwargs["source"] == "video_snapshot_refresh"
+        resolve.assert_not_awaited()
+    else:
+        resolve.assert_awaited_once_with(job_id=7, input_query="@creator", job_number=1)
+        sync.assert_not_awaited()
+
+
+def test_render_subprocess_receives_resolution_and_source(monkeypatch):
+    import worker.render_worker as render_worker
+
+    process = SimpleNamespace(communicate=AsyncMock(return_value=(b"", None)), returncode=0)
+    spawn = AsyncMock(return_value=process)
+    monkeypatch.setattr(render_worker.asyncio, "create_subprocess_exec", spawn)
+
+    result = asyncio.run(
+        render_worker._run_job_subprocess(
+            job_id=7,
+            creator_id=None,
+            job_number=1,
+            source="video_snapshot_refresh",
+            job_type="resolve_and_add",
+            input_query="@creator",
+        )
+    )
+
+    assert result is True
+    command = spawn.await_args.args
+    assert command[command.index("--creator-id") + 1] == ""
+    assert "--job-type=resolve_and_add" in command
+    assert "--input-query=@creator" in command
+    assert "--source=video_snapshot_refresh" in command
+
+
+def test_render_queue_errors_break_consecutive_empty_polls(monkeypatch, caplog):
+    import worker.render_worker as render_worker
+
+    monkeypatch.setattr(render_worker._cw, "init", AsyncMock())
+    monkeypatch.setattr(
+        render_worker._shutdown, "is_set", MagicMock(side_effect=[False, False, False, True])
+    )
+    monkeypatch.setattr(
+        render_worker._cw,
+        "_fetch_pending_jobs",
+        MagicMock(side_effect=[[], RuntimeError("database unavailable"), []]),
+    )
+    monkeypatch.setattr(render_worker, "EMPTY_WARN_THRESHOLD", 2)
+    monkeypatch.setattr(render_worker.asyncio, "sleep", AsyncMock())
+    caplog.set_level("INFO", logger="render_worker")
+
+    asyncio.run(render_worker._supervisor_loop())
+
+    assert caplog.text.count("Queue empty — sleeping") == 2
+    assert "Queue read failed" in caplog.text
+    assert "Queue has been empty for 2 consecutive polls" not in caplog.text
+
+
+def test_single_job_runner_returns_failure_for_failed_handler(monkeypatch):
+    import worker.run_one_job as runner
+
+    monkeypatch.setattr(runner._cw, "init", AsyncMock())
+    monkeypatch.setattr(runner._cw, "handle_sync_job", AsyncMock(return_value=False))
+
+    assert asyncio.run(runner.main(job_id=7, creator_id="creator-1", job_number=1)) is False
+
+
+def test_single_job_runner_reports_timeout_without_assuming_retry(monkeypatch, caplog):
+    import worker.run_one_job as runner
+
+    monkeypatch.setattr(runner._cw, "init", AsyncMock())
+    monkeypatch.setattr(runner._cw, "SYNC_TIMEOUT", -29.99)
+    started = []
+
+    async def blocked_handler(**_kwargs):
+        started.append(True)
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(runner._cw, "handle_sync_job", blocked_handler)
+
+    assert asyncio.run(runner.main(job_id=7, creator_id="creator-1", job_number=1)) is False
+    assert started == [True]
+    assert "inspect its processing state" in caplog.text
+
+
+def test_partial_core_write_is_counted_separately(monkeypatch):
+    import worker.creator_worker as creator_worker
+
+    monkeypatch.setattr(creator_worker, "supabase_client", MagicMock())
+    monkeypatch.setattr(creator_worker, "mark_creator_sync_processing", lambda _job_id: True)
+    monkeypatch.setattr(creator_worker, "mark_creator_sync_completed", lambda _job_id: True)
+    monkeypatch.setattr(
+        creator_worker,
+        "_fetch_creator_state",
+        lambda _creator_id: {"channel_id": "UCcreator", "primary_category": "Music"},
+    )
+    monkeypatch.setattr(
+        creator_worker,
+        "_fetch_channel_data",
+        AsyncMock(
+            return_value={
+                "channel_name": "Creator",
+                "current_subscribers": 100,
+                "current_view_count": 1000,
+                "current_video_count": 10,
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        creator_worker,
+        "_fetch_recent_video_intelligence",
+        AsyncMock(return_value=creator_worker._empty_recent_video_intelligence_success()),
+    )
+    monkeypatch.setattr(creator_worker, "_recent_video_snapshot_enabled", lambda _id: False)
+    monkeypatch.setattr(
+        creator_worker.schema_detector, "filter_payload", lambda payload: (payload, [])
+    )
+    monkeypatch.setattr(
+        creator_worker.ContactExtractorService, "build_db_update_payload", lambda _payload: {}
+    )
+    update = MagicMock(side_effect=[RuntimeError("full write failed"), SimpleNamespace(data=[{}])])
+    monkeypatch.setattr(creator_worker, "_update_creator_snapshot", update)
+    monkeypatch.setattr(creator_worker.metrics, "syncs_processed", 0)
+    monkeypatch.setattr(creator_worker.metrics, "syncs_partial", 0)
+
+    assert asyncio.run(creator_worker.handle_sync_job(7, "creator-1")) is True
+    assert creator_worker.metrics.syncs_processed == 1
+    assert creator_worker.metrics.syncs_partial == 1
+    assert update.call_args_list[1].args[1]["sync_status"] == "synced_partial"
+
+
+@pytest.mark.parametrize("full_update_failed", [False, True])
+def test_unwritten_core_snapshot_is_not_counted_as_partial(monkeypatch, full_update_failed):
+    import worker.creator_worker as creator_worker
+
+    monkeypatch.setattr(creator_worker, "supabase_client", MagicMock())
+    monkeypatch.setattr(creator_worker, "mark_creator_sync_processing", lambda _job_id: True)
+    monkeypatch.setattr(creator_worker, "mark_creator_sync_completed", lambda _job_id: True)
+    monkeypatch.setattr(
+        creator_worker,
+        "_fetch_creator_state",
+        lambda _creator_id: {"channel_id": "UCcreator", "primary_category": "Music"},
+    )
+    monkeypatch.setattr(
+        creator_worker,
+        "_fetch_channel_data",
+        AsyncMock(
+            return_value={
+                "channel_name": "Creator",
+                "current_subscribers": 100,
+                "current_view_count": 1000,
+                "current_video_count": 10,
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        creator_worker,
+        "_fetch_recent_video_intelligence",
+        AsyncMock(return_value=creator_worker._empty_recent_video_intelligence_success()),
+    )
+    monkeypatch.setattr(creator_worker, "_recent_video_snapshot_enabled", lambda _id: False)
+    monkeypatch.setattr(
+        creator_worker.schema_detector, "filter_payload", lambda payload: (payload, [])
+    )
+    monkeypatch.setattr(
+        creator_worker.ContactExtractorService, "build_db_update_payload", lambda _payload: {}
+    )
+    update = MagicMock(return_value=SimpleNamespace(data=[]))
+    if full_update_failed:
+        update.side_effect = [RuntimeError("full write failed"), SimpleNamespace(data=[])]
+    monkeypatch.setattr(creator_worker, "_update_creator_snapshot", update)
+    monkeypatch.setattr(creator_worker.metrics, "syncs_not_written", 0)
+    monkeypatch.setattr(creator_worker.metrics, "syncs_partial", 0)
+
+    assert asyncio.run(creator_worker.handle_sync_job(7, "creator-1")) is True
+    assert creator_worker.metrics.syncs_not_written == 1
+    assert creator_worker.metrics.syncs_partial == 0
+
+
 def test_creator_snapshot_update_rejects_older_syncs(monkeypatch):
     import worker.creator_worker as creator_worker
 
@@ -449,6 +725,7 @@ def test_channel_fetch_failure_preserves_creator_and_uses_bounded_retries(
 @pytest.mark.parametrize("snapshot_enabled", [False, True])
 @pytest.mark.parametrize("enrolled", [False, True])
 @pytest.mark.parametrize("source", [None, "video_snapshot_refresh"])
+@pytest.mark.parametrize("fetch_succeeded", [False, True])
 def test_sync_rollover_stores_fresh_counts_only_for_valid_stats(
     monkeypatch,
     fresh_subscribers,
@@ -459,6 +736,7 @@ def test_sync_rollover_stores_fresh_counts_only_for_valid_stats(
     snapshot_enabled,
     enrolled,
     source,
+    fetch_succeeded,
 ):
     import worker.creator_worker as creator_worker
 
@@ -491,6 +769,7 @@ def test_sync_rollover_stores_fresh_counts_only_for_valid_stats(
     client = MagicMock()
     client.table.return_value = query
     monkeypatch.setattr(creator_worker, "supabase_client", client)
+    monkeypatch.setattr(creator_worker.metrics, "video_intelligence_fetch_errors", 0)
     monkeypatch.setattr(creator_worker, "mark_creator_sync_processing", lambda _job_id: True)
     monkeypatch.setattr(creator_worker, "mark_creator_sync_completed", lambda _job_id: True)
     monkeypatch.setattr(creator_worker, "_needs_category_fetch", lambda _category: False)
@@ -539,7 +818,11 @@ def test_sync_rollover_stores_fresh_counts_only_for_valid_stats(
 
     async def _fetch_recent_video_intelligence(*_args, **_kwargs):
         fetch_options.update(_kwargs)
-        result = creator_worker._empty_recent_video_intelligence_success()
+        result = (
+            creator_worker._empty_recent_video_intelligence_success()
+            if fetch_succeeded
+            else creator_worker._empty_recent_video_intelligence()
+        )
         result["recent_video_sample_size"] = 1
         result["recent_videos"] = []
         result["recent_uploads_90d_count"] = 2
@@ -571,9 +854,10 @@ def test_sync_rollover_stores_fresh_counts_only_for_valid_stats(
 
     result = asyncio.run(creator_worker.handle_sync_job(7, "creator-1", source=source))
 
+    assert creator_worker.metrics.video_intelligence_fetch_errors == int(not fetch_succeeded)
     assert fetch_options.get("include_snapshot", False) is (snapshot_enabled or enrolled)
     assert snapshot_write.call_count == int(snapshot_enabled or enrolled)
-    assert query.update.call_count == int(snapshot_enabled or enrolled)
+    assert query.update.call_count == int((snapshot_enabled or enrolled) and fetch_succeeded)
     assert snapshot_failure_calls == (
         [(7, "video_snapshot_refresh")]
         if source == "video_snapshot_refresh" and (snapshot_enabled or enrolled)
@@ -611,8 +895,14 @@ def test_sync_rollover_stores_fresh_counts_only_for_valid_stats(
         else:
             assert captured["current_view_count"] == fresh_views
             assert captured["current_video_count"] == fresh_videos
-        assert captured["recent_upload"] == creator["recent_upload"]
-        assert captured["avg_days_between_uploads"] == 4.25
+        if fetch_succeeded:
+            assert captured["recent_upload"] == creator["recent_upload"]
+            assert captured["avg_days_between_uploads"] == 4.25
+        else:
+            assert "recent_upload" not in captured
+            assert "avg_days_between_uploads" not in captured
+            assert "outlier_videos" not in captured
+            assert "engagement_score" not in captured
         assert not failed_jobs
     else:
         assert result is False

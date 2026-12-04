@@ -5195,7 +5195,7 @@ def get_cached_category_box_stats(category: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-def refresh_category_stats_cache() -> int:
+def refresh_category_stats_cache(*, raise_on_error: bool = False) -> int:
     """
     Recompute box plot percentile stats for every distinct category and upsert
     into category_stats_cache. Called by worker/bootstrap_creators.py (Pass 4).
@@ -5213,8 +5213,13 @@ def refresh_category_stats_cache() -> int:
 
     Returns:
         Number of categories successfully refreshed.
+
+    When raise_on_error is true, propagate errors so maintenance callers can
+    distinguish a failed refresh from a successful empty result.
     """
     if not supabase_client:
+        if raise_on_error:
+            raise RuntimeError("Supabase client is not initialized")
         return 0
 
     try:
@@ -5222,7 +5227,7 @@ def refresh_category_stats_cache() -> int:
         try:
             resp = _db_execute(lambda: supabase_client.rpc("get_all_category_box_stats").execute())
         except Exception:
-            logger.exception(
+            logger.error(
                 "refresh_category_stats_cache: batched RPC failed after %.0fms "
                 "(server duration unavailable)",
                 (time.monotonic() - rpc_started) * 1000,
@@ -5303,6 +5308,8 @@ def refresh_category_stats_cache() -> int:
         return len(rows_to_upsert)
 
     except Exception:
+        if raise_on_error:
+            raise
         logger.exception("refresh_category_stats_cache: unexpected error")
         return 0
 
