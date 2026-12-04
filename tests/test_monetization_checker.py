@@ -7,21 +7,17 @@ from starlette.testclient import TestClient
 
 import main
 from services.monetization_checker import (
+    CreatorSignals,
     MonetizationLookupError,
-    MonetizationResult,
-    check_monetization_from_creator,
-    evaluate_monetization,
+    StudioMetrics,
+    build_creator_signals_from_creator,
+    compare_ypp_targets,
     parse_channel_input,
 )
 
 
-def _result(
-    *,
-    subscribers: int,
-    status: str = "sub_threshold",
-    status_label: str = "Below 500-Subscriber Threshold",
-):
-    return MonetizationResult(
+def _result(*, subscribers: int, recent_upload_count: int = 3):
+    return CreatorSignals(
         channel_id="UCaaaaaaaaaaaaaaaaaaaaaa",
         title="Test Channel",
         thumbnail_url="https://example.com/thumb.jpg",
@@ -30,17 +26,7 @@ def _result(
         lifetime_view_count=100000,
         country="US",
         published_at="2020-01-01T00:00:00Z",
-        recent_upload_count=3,
-        estimated_watch_hours=500 if subscribers < 500 else 5000,
-        estimated_shorts_views=None,
-        status=status,
-        status_label=status_label,
-        lower_tier_ready=status in {"lower_tier_ready", "likely_full"},
-        full_tier_ready=status == "likely_full",
-        earnings_low=10.0,
-        earnings_mid=30.0,
-        earnings_high=90.0,
-        model_version="test",
+        recent_upload_count=recent_upload_count,
         fetched_at="2026-12-03T00:00:00+00:00",
     )
 
@@ -61,28 +47,45 @@ def test_parse_channel_input_rejects_video_url():
         parse_channel_input("https://youtu.be/dQw4w9WgXcQ")
 
 
-def test_monetization_threshold_evaluator():
-    sub_status, sub_label, lower, full = evaluate_monetization(499, 4, 500)
-    assert sub_status == "sub_threshold"
-    assert sub_label == "Below 500-Subscriber Threshold"
-    assert lower is False
-    assert full is False
+def test_studio_metric_rejects_non_ascii_digits_with_input_error():
+    with pytest.raises(MonetizationLookupError, match="Studio metrics"):
+        main._parse_studio_metric({"watch_hours": "²"}, "watch_hours", 100_000_000)
 
-    lower_status, _, lower, full = evaluate_monetization(500, 3, 3000)
-    assert lower_status == "lower_tier_ready"
-    assert lower is True
-    assert full is False
 
-    full_status, _, lower, full = evaluate_monetization(1000, 10, 4000)
-    assert full_status == "likely_full"
-    assert lower is True
-    assert full is True
+def test_ypp_comparison_uses_studio_metrics_and_distinguishes_2027_rules():
+    signals = _result(subscribers=1000)
+    comparison = compare_ypp_targets(
+        signals,
+        StudioMetrics(
+            qualified_watch_hours_365d=4000,
+            qualified_shorts_views_90d=10_000_000,
+        ),
+    )
+    assert comparison.expanded_ypp is True
+    assert comparison.full_ypp_current is True
+    assert comparison.full_ypp_2027 is False
 
-    unknown_status, unknown_label, lower, full = evaluate_monetization(None, 4, 5000)
-    assert unknown_status == "incomplete"
-    assert unknown_label == "Subscriber Count Unavailable"
-    assert lower is False
-    assert full is False
+
+def test_ypp_comparison_does_not_infer_missing_studio_metrics():
+    signals = _result(subscribers=700)
+    comparison = compare_ypp_targets(signals, StudioMetrics())
+    assert comparison.expanded_ypp is None
+    assert comparison.full_ypp_current is False
+    assert comparison.full_ypp_2027 is False
+
+
+def test_hidden_subscriber_count_keeps_threshold_comparison_unknown():
+    signals = _result(subscribers=None)
+    comparison = compare_ypp_targets(
+        signals,
+        StudioMetrics(
+            qualified_watch_hours_365d=9000,
+            qualified_shorts_views_90d=25_000_000,
+        ),
+    )
+    assert comparison.expanded_ypp is None
+    assert comparison.full_ypp_current is None
+    assert comparison.full_ypp_2027 is None
 
 
 def test_monetization_page_loads_anonymously(monkeypatch):
@@ -94,8 +97,12 @@ def test_monetization_page_loads_anonymously(monkeypatch):
 
     assert response.status_code == 200
     assert "YouTube Monetization Checker" in response.text
-    assert "Below 500-Subscriber Threshold" in response.text
-    assert "YouTube's public API" in response.text
+    assert "Public signals" in response.text
+    assert "Not assessed from public channel data" in response.text
+    assert "Feb 1, 2027" in response.text
+    assert 'for="watch_hours"' in response.text
+    assert 'for="shorts_views"' in response.text
+    assert 'aria-label="Subscribers"' in response.text
     assert "public, s-maxage=60, stale-while-revalidate=30" in response.headers["cache-control"]
 
 
@@ -117,7 +124,7 @@ def test_fresh_worker_signals_build_result_from_database():
         "recent_uploads_90d_count": 3,
     }
 
-    result = check_monetization_from_creator("@StoredCreator", creator)
+    result = build_creator_signals_from_creator("@StoredCreator", creator)
 
     assert result is not None
     assert result.title == "Stored Creator"
@@ -133,7 +140,7 @@ def test_stale_worker_signal_returns_no_result():
         "recent_uploads_90d_checked_at": "2020-01-01T00:00:00+00:00",
         "recent_uploads_90d_count": 0,
     }
-    assert check_monetization_from_creator("@StoredCreator", creator) is None
+    assert build_creator_signals_from_creator("@StoredCreator", creator) is None
 
 
 def test_route_uses_fresh_database_creator_without_api(monkeypatch):
@@ -199,17 +206,153 @@ def test_monetization_post_redirects_to_get():
     assert "channel=" in response.headers["location"]
 
 
-def test_monetized_channel_verdict(monkeypatch):
-    result = _result(
-        subscribers=1200,
-        status="likely_full",
-        status_label="Public Signals Reach Full-Tier Targets",
-    )
+def test_channel_result_reports_signals_not_eligibility_or_revenue(monkeypatch):
+    result = _result(subscribers=1200)
     monkeypatch.setattr(main, "_lookup_monetization", MagicMock(return_value=(result, False, "")))
     client = TestClient(main.app)
 
     response = client.get("/tools/youtube-monetization-checker?channel=%40MKBHD")
 
     assert response.status_code == 200
-    assert "Public Signals Reach Full-Tier Targets" in response.text
-    assert "$10.00" in response.text
+    assert "Public signals" in response.text
+    assert "not a YPP eligibility decision" in response.text
+    assert "Estimated monthly ad revenue" not in response.text
+
+
+def test_status_endpoint_returns_read_only_poll_fragment(monkeypatch):
+    monkeypatch.setattr(
+        main,
+        "_lookup_monetization_status",
+        lambda _channel: {"status": "processing", "created_at": None, "started": False},
+    )
+    response = TestClient(main.app).get(
+        "/tools/youtube-monetization-checker/status?channel=%40MKBHD"
+    )
+    assert response.status_code == 200
+    assert "Request queued" in response.text
+    assert "A reliable typical completion time is not available" in response.text
+    assert 'hx-trigger="every 4s"' in response.text
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_studio_metrics_post_renders_without_putting_values_in_url(monkeypatch):
+    monkeypatch.setattr(
+        main,
+        "_lookup_monetization",
+        lambda _channel: (_result(subscribers=1200), False, ""),
+    )
+    response = TestClient(main.app).post(
+        "/tools/youtube-monetization-checker",
+        data={
+            "channel": "@MKBHD",
+            "watch_hours": "4000",
+            "shorts_views": "10000001",
+        },
+    )
+    assert response.status_code == 200
+    assert 'value="10000001"' in response.text
+    assert "Entered numeric thresholds met" in response.text
+    assert response.url.query == b""
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_get_query_studio_metrics_are_ignored_and_channel_result_is_cacheable(monkeypatch):
+    monkeypatch.setattr(
+        main,
+        "_lookup_monetization",
+        lambda _channel: (_result(subscribers=1200), False, ""),
+    )
+    response = TestClient(main.app).get(
+        "/tools/youtube-monetization-checker?channel=%40MKBHD&watch_hours=4000&shorts_views=10000000"
+    )
+    assert response.status_code == 200
+    assert "Entered numeric thresholds met" not in response.text
+    assert "Add the missing Studio metric" in response.text
+    assert response.headers["cache-control"] == "public, s-maxage=60, stale-while-revalidate=30"
+
+
+def test_pending_studio_post_carries_values_through_ready_poll(monkeypatch):
+    monkeypatch.setattr(main, "_lookup_monetization", lambda _channel: (None, True, ""))
+    client = TestClient(main.app)
+    pending = client.post(
+        "/tools/youtube-monetization-checker",
+        data={
+            "channel": "@MKBHD",
+            "watch_hours": "4000",
+            "shorts_views": "10000001",
+        },
+    )
+    assert pending.status_code == 200
+    assert 'name="shorts_views" value="10000001"' in pending.text
+    assert 'hx-post="/tools/youtube-monetization-checker/status"' in pending.text
+    assert pending.url.query == b""
+    assert pending.headers["cache-control"] == "no-store"
+
+    monkeypatch.setattr(
+        main,
+        "_lookup_monetization_status",
+        lambda _channel: {"status": "ready", "signals": _result(subscribers=1200)},
+    )
+    ready = client.post(
+        "/tools/youtube-monetization-checker/status",
+        data={"channel": "@MKBHD", "watch_hours": "4000", "shorts_views": "10000001"},
+    )
+    assert ready.status_code == 200
+    assert 'value="10000001"' in ready.text
+    assert "Entered numeric thresholds met" in ready.text
+    assert ready.url.query == b""
+    assert ready.headers["cache-control"] == "no-store"
+
+
+def test_status_lookup_does_not_enqueue_work(monkeypatch):
+    creator = {"id": "creator-1", "sync_status": "synced"}
+    monkeypatch.setattr(main, "find_creator_by_handle", lambda _handle: creator)
+    monkeypatch.setattr(
+        main,
+        "build_creator_signals_from_creator",
+        lambda *_args: None,
+    )
+    monkeypatch.setattr(
+        main,
+        "get_creator_sync_job_status",
+        lambda _creator_id: {"status": "pending", "created_at": "2026-12-03T00:00:00Z"},
+    )
+    queue = MagicMock()
+    monkeypatch.setattr(main, "queue_creator_sync", queue)
+
+    state = main._lookup_monetization_status("@MKBHD")
+
+    assert state["status"] == "processing"
+    assert state["created_at"] == "2026-12-03T00:00:00Z"
+    queue.assert_not_called()
+
+
+def test_status_lookup_normalizes_url_before_reading_resolve_job(monkeypatch):
+    monkeypatch.setattr(main, "find_creator_by_handle", lambda _handle: None)
+    add_status = MagicMock(return_value={"status": "processing", "creator_id": None})
+    monkeypatch.setattr(main, "get_creator_add_request_status", add_status)
+
+    state = main._lookup_monetization_status("https://youtube.com/@MKBHD")
+
+    assert state["status"] == "processing"
+    add_status.assert_called_once_with("@MKBHD")
+
+
+def test_terminal_sync_rereads_creator_before_returning_failure(monkeypatch):
+    stale = {"id": "creator-1", "sync_status": "syncing"}
+    fresh = {"id": "creator-1", "sync_status": "synced"}
+    signals = _result(subscribers=1200)
+    monkeypatch.setattr(main, "find_creator_by_handle", lambda _handle: stale)
+    monkeypatch.setattr(
+        main, "get_creator_sync_job_status", lambda _creator_id: {"status": "completed"}
+    )
+    monkeypatch.setattr(main, "find_creator_by_id", lambda _creator_id: fresh)
+    monkeypatch.setattr(
+        main,
+        "build_creator_signals_from_creator",
+        MagicMock(side_effect=[None, signals]),
+    )
+
+    state = main._lookup_monetization_status("@MKBHD")
+
+    assert state == {"status": "ready", "signals": signals}

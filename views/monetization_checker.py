@@ -2,28 +2,44 @@
 
 from __future__ import annotations
 
-from fasthtml.common import A, Button, Div, Form, H1, H2, Img, Input, Label, P, Span
+from datetime import datetime, timezone
 
-from services.monetization_checker import MonetizationResult
+from fasthtml.common import A, Button, Div, Form, H1, H2, Img, Input, Label, P, Progress, Span
+
+from services.monetization_checker import CreatorSignals, StudioMetrics, YPPTargetComparison
 
 
 def _number(value: int | None) -> str:
-    return f"{value:,}" if value is not None else "Unavailable"
+    return f"{value:,}" if value is not None else "Not available"
 
 
-def _money(value: float | None) -> str:
-    if value is None:
-        return "Unavailable"
-    if value >= 1_000:
-        return f"${value:,.0f}"
-    return f"${value:,.2f}"
+def _progress(label: str, current: int | None, target: int, suffix: str = "") -> Div:
+    progress = (
+        Progress(max=target, aria_label=label, cls="w-full accent-red-600 mt-2")
+        if current is None
+        else Progress(
+            value=min(current, target),
+            max=target,
+            aria_label=label,
+            cls="w-full accent-red-600 mt-2",
+        )
+    )
+    return Div(
+        Div(
+            Span(label, cls="text-sm font-semibold"),
+            Span(f"{_number(current)} / {target:,}{suffix}", cls="text-sm text-muted-foreground"),
+            cls="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1",
+        ),
+        progress,
+        cls="space-y-1",
+    )
 
 
 def monetization_checker_form(value: str = "", error: str = "") -> Div:
     error_node = P(error, cls="text-sm text-red-700 mt-3", role="alert") if error else ""
     return Div(
         Form(
-            Label("Channel URL or handle", for_="channel", cls="block text-sm font-semibold mb-2"),
+            Label("YouTube channel", for_="channel", cls="block text-sm font-semibold mb-2"),
             Div(
                 Input(
                     id="channel",
@@ -35,7 +51,7 @@ def monetization_checker_form(value: str = "", error: str = "") -> Div:
                     cls="w-full rounded-lg border border-border bg-background px-4 py-3 text-base",
                 ),
                 Button(
-                    "Check readiness",
+                    "Check public signals",
                     type="submit",
                     cls="shrink-0 rounded-lg bg-red-600 px-5 py-3 font-semibold text-white hover:bg-red-700",
                 ),
@@ -46,59 +62,93 @@ def monetization_checker_form(value: str = "", error: str = "") -> Div:
             action="/tools/youtube-monetization-checker",
             cls="mt-6",
         ),
-        cls="rounded-xl border border-border bg-card p-5 sm:p-7",
+        cls="rounded-lg border border-border bg-card p-5 sm:p-7",
     )
 
 
-def _progress_bar(label: str, current: int | None, target: int) -> Div:
-    percentage = (
-        0
-        if current is None
-        else 100 if target <= 0 or current >= target else round(current / target * 100)
-    )
-    return Div(
+def _studio_metrics_form(channel: str, metrics: StudioMetrics) -> Div:
+    return Form(
+        Input(type="hidden", name="channel", value=channel),
         Div(
-            Span(label, cls="text-sm font-semibold"),
-            Span(
-                f"{_number(current)} / {_number(target)}",
-                cls="text-sm text-muted-foreground",
+            Div(
+                Label(
+                    "Qualified public watch hours (last 365 days)",
+                    fr="watch_hours",
+                    cls="block text-sm font-semibold mb-2",
+                ),
+                Input(
+                    id="watch_hours",
+                    name="watch_hours",
+                    type="number",
+                    min="0",
+                    max="100000000",
+                    step="1",
+                    value=(
+                        ""
+                        if metrics.qualified_watch_hours_365d is None
+                        else metrics.qualified_watch_hours_365d
+                    ),
+                    placeholder="From YouTube Studio",
+                    cls="w-full rounded-lg border border-border bg-background px-3 py-2",
+                ),
             ),
-            cls="flex items-center justify-between gap-3",
+            Div(
+                Label(
+                    "Qualified Shorts views (last 90 days)",
+                    fr="shorts_views",
+                    cls="block text-sm font-semibold mb-2",
+                ),
+                Input(
+                    id="shorts_views",
+                    name="shorts_views",
+                    type="number",
+                    min="0",
+                    max="1000000000",
+                    step="1",
+                    value=(
+                        ""
+                        if metrics.qualified_shorts_views_90d is None
+                        else metrics.qualified_shorts_views_90d
+                    ),
+                    placeholder="From YouTube Studio",
+                    cls="w-full rounded-lg border border-border bg-background px-3 py-2",
+                ),
+            ),
+            cls="grid grid-cols-1 sm:grid-cols-2 gap-4",
         ),
-        Div(
-            Div(cls="h-2 rounded-full bg-red-600", style=f"width: {min(percentage, 100)}%"),
-            cls="mt-2 h-2 rounded-full bg-muted overflow-hidden",
+        Button(
+            "Compare Studio metrics",
+            type="submit",
+            cls="rounded-lg border border-border px-4 py-2 font-semibold hover:bg-muted mt-4",
         ),
-        cls="space-y-1",
+        P(
+            "These values are used only for this comparison and are not saved to your account.",
+            cls="text-xs text-muted-foreground mt-3",
+        ),
+        method="post",
+        action="/tools/youtube-monetization-checker",
+        cls="mt-4",
     )
 
 
-def _metric_card(label: str, value: str, detail: str) -> Div:
-    return Div(
-        P(label, cls="text-xs font-semibold uppercase tracking-wide text-muted-foreground"),
-        P(value, cls="text-2xl font-bold text-foreground mt-1"),
-        P(detail, cls="text-sm text-muted-foreground mt-1"),
-        cls="rounded-lg border border-border bg-background p-4",
-    )
+def _comparison_text(
+    value: bool | None, subscribers_available: bool, metrics: StudioMetrics
+) -> str:
+    if value is None:
+        if not subscribers_available:
+            return "Subscriber count hidden; comparison unavailable"
+        if metrics.qualified_watch_hours_365d is None or metrics.qualified_shorts_views_90d is None:
+            return "Add the missing Studio metric to compare both qualification paths"
+        return "Comparison unavailable"
+    return "Entered numeric thresholds met" if value else "One or more numeric thresholds not met"
 
 
-def monetization_result(result: MonetizationResult) -> Div:
-    status_cls = (
-        "border-emerald-300 bg-emerald-50 text-emerald-900"
-        if result.status in {"likely_full", "lower_tier_ready"}
-        else (
-            "border-amber-300 bg-amber-50 text-amber-900"
-            if result.status == "approaching"
-            else "border-border bg-muted/40 text-foreground"
-        )
-    )
-
-    watch_text = (
-        f"~{result.estimated_watch_hours:,.0f} hours/year"
-        if result.estimated_watch_hours is not None
-        else "Not available publicly"
-    )
-
+def monetization_result(
+    result: CreatorSignals,
+    channel: str,
+    metrics: StudioMetrics,
+    comparison: YPPTargetComparison,
+) -> Div:
     return Div(
         Div(
             Div(
@@ -106,7 +156,7 @@ def monetization_result(result: MonetizationResult) -> Div:
                     Img(
                         src=result.thumbnail_url,
                         alt="",
-                        cls="size-16 rounded-full border border-border object-cover",
+                        cls="size-14 rounded-full border border-border object-cover",
                         loading="lazy",
                     )
                     if result.thumbnail_url
@@ -115,94 +165,235 @@ def monetization_result(result: MonetizationResult) -> Div:
                 Div(
                     H2(result.title, cls="text-xl font-bold"),
                     P(f"Channel ID: {result.channel_id}", cls="text-xs text-muted-foreground mt-1"),
-                    cls="min-w-0",
                 ),
-                cls="flex items-center gap-4",
+                cls="flex items-center gap-4 min-w-0",
             ),
-            Span(
-                result.status_label,
-                cls=f"inline-flex rounded-full border px-3 py-1 text-sm font-semibold {status_cls}",
-            ),
+            P("Public signals", cls="text-sm font-semibold text-emerald-800"),
             cls="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4",
         ),
         P(
-            "This compares public metrics and a rough watch-time proxy with numeric targets. It cannot determine YPP eligibility or active monetization.",
-            cls="mt-4 text-sm text-muted-foreground",
-        ),
-        Div(
-            _metric_card("Subscribers", _number(result.subscribers), "Public YPP threshold: 1,000"),
-            _metric_card(
-                "Public uploads",
-                _number(result.video_count),
-                (
-                    "3+ uploaded in the last 90 days"
-                    if result.recent_upload_count >= 3
-                    else f"{result.recent_upload_count} uploaded in the last 90 days"
-                ),
-            ),
-            _metric_card(
-                "Lifetime views", _number(result.lifetime_view_count), "Public channel total"
-            ),
-            _metric_card(
-                "Estimated watch-time proxy",
-                watch_text,
-                "Lifetime views may include Shorts and other non-qualifying views.",
-            ),
-            cls="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-5",
+            "This is a comparison of public counts and any Studio values you enter, not a YPP eligibility decision or confirmation of active monetization.",
+            cls="text-sm text-muted-foreground mt-3",
         ),
         Div(
             Div(
-                H2("Public target comparison", cls="text-lg font-semibold"),
+                H2("Public channel data", cls="text-lg font-semibold"),
+                P("Fetched " + result.fetched_at[:10], cls="text-xs text-muted-foreground mt-1"),
+                Div(
+                    _progress("Subscribers", result.subscribers, 1000),
+                    _progress("Public uploads in last 90 days", result.recent_upload_count, 3, "+"),
+                    cls="space-y-5 mt-5",
+                ),
                 P(
-                    "A rough comparison only; qualified watch hours and Shorts views are not public.",
+                    f"{_number(result.lifetime_view_count)} lifetime public views · {_number(result.video_count)} total public videos · Country field: {result.country or 'not supplied'} (not used as account/YPP region)",
+                    cls="text-sm text-muted-foreground mt-5",
+                ),
+            ),
+            Div(
+                H2("Qualified metrics from Studio", cls="text-lg font-semibold"),
+                P(
+                    "YouTube does not expose these qualified rolling totals through public channel data.",
                     cls="text-sm text-muted-foreground mt-1",
                 ),
-                cls="mb-5",
+                _studio_metrics_form(channel, metrics),
+                Div(
+                    _progress(
+                        "Qualified watch hours · current full-tier target",
+                        metrics.qualified_watch_hours_365d,
+                        4000,
+                    ),
+                    _progress(
+                        "Qualified Shorts views · current full-tier target",
+                        metrics.qualified_shorts_views_90d,
+                        10_000_000,
+                    ),
+                    cls="space-y-5 mt-5",
+                ),
             ),
-            _progress_bar("Subscribers for ad revenue", result.subscribers, 1000),
-            Div(
-                _progress_bar("Lower-tier uploads", result.recent_upload_count, 3),
-                cls="mt-4",
-            ),
-            cls="rounded-xl border border-border bg-card p-5 mt-5",
+            cls="grid grid-cols-1 lg:grid-cols-2 gap-6 border-y border-border py-6 mt-5",
         ),
         Div(
-            H2("Estimated monthly ad revenue", cls="text-lg font-semibold"),
+            H2("Threshold comparison", cls="text-lg font-semibold"),
+            P(
+                "Rules shown for reference. Numeric counts do not account for policy, region, account, or application requirements.",
+                cls="text-sm text-muted-foreground mt-1",
+            ),
             Div(
                 Div(
-                    P("Low", cls="text-xs font-semibold text-muted-foreground"),
-                    P(_money(result.earnings_low), cls="text-xl font-bold"),
+                    H2("Expanded YPP", cls="text-base font-semibold"),
+                    P(
+                        "500 subscribers + 3 public uploads in 90 days, and 3,000 qualified public watch hours in 365 days OR 3 million qualified Shorts views in 90 days.",
+                        cls="text-sm mt-2",
+                    ),
+                    P(
+                        _comparison_text(
+                            comparison.expanded_ypp, result.subscribers is not None, metrics
+                        ),
+                        cls="text-sm font-semibold mt-3",
+                    ),
+                    P(
+                        "The public upload count is a signal only; this checker cannot verify YouTube's valid-upload criteria.",
+                        cls="text-xs text-muted-foreground mt-2",
+                    ),
+                    cls="border-l-2 border-emerald-600 pl-4",
                 ),
                 Div(
-                    P("Central", cls="text-xs font-semibold text-muted-foreground"),
-                    P(_money(result.earnings_mid), cls="text-2xl font-bold text-red-700"),
+                    H2("Full YPP · through Jan 31, 2027", cls="text-base font-semibold"),
+                    P(
+                        "1,000 subscribers + 4,000 qualified public watch hours in 365 days OR 10 million qualified Shorts views in 90 days.",
+                        cls="text-sm mt-2",
+                    ),
+                    P(
+                        _comparison_text(
+                            comparison.full_ypp_current, result.subscribers is not None, metrics
+                        ),
+                        cls="text-sm font-semibold mt-3",
+                    ),
+                    cls="border-l-2 border-red-600 pl-4",
                 ),
                 Div(
-                    P("High", cls="text-xs font-semibold text-muted-foreground"),
-                    P(_money(result.earnings_high), cls="text-xl font-bold"),
+                    H2("Full YPP · new applicants from Feb 1, 2027", cls="text-base font-semibold"),
+                    P(
+                        "1,000 subscribers + 8,000 qualified public watch hours in 365 days OR 20 million qualified Shorts views in 90 days. Existing YPP members are unaffected.",
+                        cls="text-sm mt-2",
+                    ),
+                    P(
+                        _comparison_text(
+                            comparison.full_ypp_2027, result.subscribers is not None, metrics
+                        ),
+                        cls="text-sm font-semibold mt-3",
+                    ),
+                    cls="border-l-2 border-amber-600 pl-4",
                 ),
-                cls="grid grid-cols-3 gap-3 mt-4",
+                cls="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-5",
+            ),
+            cls="py-6 border-b border-border",
+        ),
+        Div(
+            H2("Account and policy checks", cls="text-lg font-semibold"),
+            P(
+                "Not assessed from public channel data",
+                cls="text-sm font-semibold text-amber-800 mt-2",
             ),
             P(
-                "Defensible scenario range from ViralVibes' fixed earnings model, not verified earnings.",
-                cls="text-sm text-muted-foreground mt-4",
+                "Eligible country or region · channel policy compliance and active strikes · 2-Step Verification · Advanced Features · AdSense for YouTube · application and current YPP status",
+                cls="text-sm text-muted-foreground mt-2",
             ),
             A(
-                "Read the revenue methodology",
-                href="/methodology",
-                cls="inline-block text-sm font-semibold text-primary underline underline-offset-2 mt-2",
+                "Review YouTube's current YPP requirements",
+                href="https://support.google.com/youtube/answer/72851",
+                target="_blank",
+                rel="noopener noreferrer",
+                cls="inline-block text-sm font-semibold text-primary underline underline-offset-2 mt-3",
             ),
-            cls="rounded-xl border border-border bg-card p-5 mt-5",
+            cls="py-6",
         ),
         cls="mt-6",
+    )
+
+
+def _elapsed(created_at: str | None) -> str:
+    if not created_at:
+        return "Elapsed time is not available yet."
+    try:
+        created = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        seconds = max(0, int((datetime.now(timezone.utc) - created).total_seconds()))
+    except (TypeError, ValueError):
+        return "Elapsed time is not available yet."
+    if seconds < 60:
+        return f"Waiting for {seconds} seconds."
+    return f"Waiting for {seconds // 60} min {seconds % 60:02d} sec."
+
+
+def monetization_pending(
+    channel: str,
+    *,
+    created_at: str | None = None,
+    started: bool = False,
+    metrics: StudioMetrics = StudioMetrics(),
+) -> Div:
+    return Form(
+        Input(type="hidden", name="channel", value=channel),
+        Input(
+            type="hidden",
+            name="watch_hours",
+            value=(
+                ""
+                if metrics.qualified_watch_hours_365d is None
+                else metrics.qualified_watch_hours_365d
+            ),
+        ),
+        Input(
+            type="hidden",
+            name="shorts_views",
+            value=(
+                ""
+                if metrics.qualified_shorts_views_90d is None
+                else metrics.qualified_shorts_views_90d
+            ),
+        ),
+        Div(
+            H2(
+                "Checking public channel data" if started else "Request queued",
+                cls="text-lg font-semibold",
+            ),
+            P(
+                (
+                    "The creator worker is syncing the public channel signals."
+                    if started
+                    else "The creator worker will resolve the channel and sync its public signals."
+                ),
+                cls="text-sm text-muted-foreground mt-2",
+            ),
+            Progress(max=100, aria_hidden="true", cls="w-full accent-red-600 mt-4"),
+            P(_elapsed(created_at), cls="text-sm font-medium mt-3", aria_live="polite"),
+            P(
+                "A reliable typical completion time is not available yet.",
+                cls="text-xs text-muted-foreground mt-1",
+            ),
+            P(
+                (
+                    "Your entered Studio metrics will be compared when public data is ready."
+                    if metrics.qualified_watch_hours_365d is not None
+                    or metrics.qualified_shorts_views_90d is not None
+                    else ""
+                ),
+                cls="text-xs text-muted-foreground mt-2",
+            ),
+            cls="border-y border-border py-5 mt-5",
+            role="status",
+        ),
+        method="post",
+        action="/tools/youtube-monetization-checker/status",
+        hx_post="/tools/youtube-monetization-checker/status",
+        hx_trigger="every 4s",
+        hx_target="this",
+        hx_swap="outerHTML",
+    )
+
+
+def monetization_failed() -> Div:
+    return Div(
+        H2("Could not retrieve public channel data", cls="text-lg font-semibold"),
+        P(
+            "The worker could not complete this check. Verify the channel URL and try again.",
+            cls="text-sm text-muted-foreground mt-2",
+        ),
+        cls="border-l-2 border-red-600 py-3 pl-4 mt-5",
+        role="alert",
     )
 
 
 def monetization_checker_page(
     input_value: str = "",
     error: str = "",
-    result: MonetizationResult | None = None,
+    result: CreatorSignals | None = None,
     pending: bool = False,
+    metrics: StudioMetrics = StudioMetrics(),
+    comparison: YPPTargetComparison | None = None,
+    pending_node: Div | None = None,
 ) -> Div:
     return Div(
         Div(
@@ -215,55 +406,29 @@ def monetization_checker_page(
                 cls="text-4xl sm:text-5xl font-bold tracking-tight mt-3",
             ),
             P(
-                "Check public subscriber, upload, and estimated watch-time signals against YouTube Partner Program thresholds.",
+                "Review public channel signals against YouTube Partner Program thresholds, with qualified metrics from your Studio dashboard.",
                 cls="text-lg text-muted-foreground max-w-3xl mt-4",
             ),
             cls="py-10 sm:py-14",
         ),
         monetization_checker_form(input_value, error),
+        pending_node if pending_node else (monetization_pending(input_value) if pending else ""),
         (
-            Div(
-                H2("Your check is queued", cls="text-lg font-semibold"),
-                P(
-                    "The creator worker is fetching public channel data. Refresh this page in a few minutes to see the estimate.",
-                    cls="text-sm text-muted-foreground mt-2",
-                ),
-                cls="rounded-lg border border-amber-300 bg-amber-50 p-5 mt-5",
-                role="status",
+            monetization_result(
+                result, input_value, metrics, comparison or YPPTargetComparison(None, None, None)
             )
-            if pending
+            if result
             else ""
         ),
-        monetization_result(result) if result else "",
         Div(
-            H2("What this checker can and cannot verify", cls="text-lg font-semibold"),
-            P(
-                "YouTube's public API exposes subscriber, lifetime view, video, and channel metadata. It does not expose rolling 365-day qualified watch hours, rolling 90-day qualified Shorts views, policy strikes, account features, or AdSense linkage.",
-                cls="text-sm text-muted-foreground mt-2",
+            A(
+                "YouTube public Channels API documentation",
+                href="https://developers.google.com/youtube/v3/docs/channels/list",
+                target="_blank",
+                rel="noopener noreferrer",
+                cls="text-sm font-semibold text-primary underline underline-offset-2",
             ),
-            P(
-                "The watch-hour figure is derived from lifetime views, which can include non-qualifying views and may overstate progress. Shorts eligibility and active monetization require checking YouTube Studio.",
-                cls="text-sm text-muted-foreground mt-2",
-            ),
-            Div(
-                A(
-                    "Official YPP eligibility",
-                    href="https://support.google.com/youtube/answer/72851",
-                    target="_blank",
-                    rel="noopener noreferrer",
-                    cls="text-sm font-semibold text-primary underline underline-offset-2",
-                ),
-                Span(" · ", cls="text-muted-foreground"),
-                A(
-                    "YouTube Channels API",
-                    href="https://developers.google.com/youtube/v3/docs/channels/list",
-                    target="_blank",
-                    rel="noopener noreferrer",
-                    cls="text-sm font-semibold text-primary underline underline-offset-2",
-                ),
-                cls="mt-3",
-            ),
-            cls="rounded-xl border border-border bg-muted/30 p-5 mt-5 mb-12",
+            cls="py-5 border-t border-border mt-6 mb-10",
         ),
         cls="max-w-5xl mx-auto px-4",
     )

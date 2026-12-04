@@ -4,7 +4,7 @@
 
 Route: `/tools/youtube-monetization-checker`
 
-The public page accepts a YouTube channel URL, handle, legacy username/custom URL, or `UC...` channel ID. It returns a public-data readiness estimate, not a confirmed YPP or active-monetization status.
+The public page accepts a YouTube channel URL, handle, legacy username/custom URL, or `UC...` channel ID. It reports public channel signals and optionally compares user-entered YouTube Studio metrics with published numeric thresholds. It does not determine YPP eligibility or active monetization.
 
 ## Official steering sources
 
@@ -20,68 +20,67 @@ The public page accepts a YouTube channel URL, handle, legacy username/custom UR
 ## Worker and database flow
 
 1. Normalize and validate the submitted handle or canonical `UC...` ID.
-2. Read the creator row. Return an estimate only when the normal creator sync is fresh and the worker's 90-day upload signal is no older than seven days.
+2. Read the creator row. Return public signals only when the normal creator sync is fresh and the worker's 90-day upload signal is no older than seven days.
 3. If the creator is known but either signal is stale or missing, enqueue a deduplicated `sync_stats` job with source `monetization_checker`.
 4. If the creator is unknown, enqueue the existing `resolve_and_add` job with `requested_by=NULL`. The creator worker resolves the handle, inserts the creator, and continues through its standard stats sync.
-5. Show a no-store pending response until a later page request reads the completed creator data.
+5. Poll the read-only `/tools/youtube-monetization-checker/status` endpoint while queued or processing. The poll completes only after fresh creator and 90-day upload signals are available, or stops on a terminal worker failure.
 
 All YouTube Data API calls remain in the creator worker. It resolves current handles with `channels.list(forHandle)`, legacy usernames with `forUsername`, and uses `search.list` only as a last resort for custom URLs. The resolver is shared with the existing creator-ingestion path.
 
 The worker derives `recent_uploads_90d_count` from the existing uploads-playlist request, without another API request. It stores a count capped at 3 (where 3 means 3 or more) and `recent_uploads_90d_checked_at`. A failed playlist fetch does not update either field. Migration `110_creator_recent_upload_signal.sql` must be applied before deploying the worker code.
 
-Anonymous checker requests share a global rolling limit of 30 jobs per 24 hours by default. Configure with `PUBLIC_CREATOR_ADD_REQUEST_LIMIT` and `PUBLIC_CREATOR_ADD_REQUEST_WINDOW_HOURS`. Pending duplicate resolve requests and active syncs are deduplicated by the existing queue mechanisms. Successful responses have a 60-second CDN max-age; pending and error responses are `no-store`.
+Anonymous checker requests share a global rolling limit of 30 jobs per 24 hours by default. Configure with `PUBLIC_CREATOR_ADD_REQUEST_LIMIT` and `PUBLIC_CREATOR_ADD_REQUEST_WINDOW_HOURS`. Pending duplicate resolve requests and active syncs are deduplicated by the existing queue mechanisms. Only an anonymous, ready, channel-only page response may use the 60-second CDN max-age. Authenticated responses, pending/error pages, Studio metric POST responses, and all status-poll responses (including ready results) are `no-store`. Studio metric POSTs render directly rather than redirecting, and their values are sent in the poll body if worker data is still pending. Pending UI reports elapsed time from the job's `created_at`; it does not promise a fixed wait or ETA.
 
 ## Public-data limitation
 
-The YouTube Data API exposes public lifetime view and subscriber totals. It does not expose:
+The YouTube Data API exposes public subscriber, lifetime view, video, upload, country metadata, and channel metadata. It does not expose:
 
 - rolling 365-day qualified public watch hours;
 - rolling 90-day qualified Shorts views;
 - actual monetization status;
-- policy strikes;
-- AdSense linkage; or
-- Advanced Features state.
+- whether a public upload meets YPP's valid-upload criteria;
+- policy compliance or active strikes;
+- the channel's YPP-eligible account country/region;
+- 2-Step Verification or Advanced Features state;
+- AdSense for YouTube linkage; or
+- application status or active YPP membership.
 
-The page therefore reports an estimated watch-hour proxy. It uses lifetime public views divided by bounded channel age, multiplied by a 5-minute average watch-time assumption. Lifetime views may include Shorts and other non-qualifying views, so this proxy can overstate YPP progress. Verdict copy describes public signals reaching numeric targets, not a readiness or eligibility determination.
+The checker does not derive qualified watch time from lifetime views. Those qualified metrics are shown as unavailable until the user optionally enters the figures from YouTube Studio. Studio values are used only for the current comparison and are not persisted.
 
 ## Threshold evaluation
 
-The public threshold checks are:
+The UI compares three threshold sets and never presents the arithmetic result as eligibility:
 
-- Sub-threshold: fewer than 500 subscribers.
-- Lower-tier public signals: at least 500 subscribers, at least 3 uploads in 90 days, and the watch-hour proxy is at least 3,000.
-- Full-tier public signals: at least 1,000 subscribers and the watch-hour proxy is at least 4,000.
+- Expanded YPP: 500 subscribers, 3 valid public uploads in 90 days, and 3,000 qualified public watch hours in 365 days or 3 million qualified public Shorts views in 90 days. Availability and features vary by region.
+- Full YPP through January 31, 2027: 1,000 subscribers and 4,000 qualified public watch hours in 365 days or 10 million qualified public Shorts views in 90 days.
+- Full YPP for new applicants from February 1, 2027: 1,000 subscribers and 8,000 qualified public watch hours in 365 days or 20 million qualified public Shorts views in 90 days. Existing YPP members are unaffected.
 
-Qualified Shorts thresholds cannot be verified through public API fields. When a channel may qualify through Shorts, the UI instructs the user to verify its 90-day count in YouTube Studio.
-
-Official full-tier thresholds remain 1,000 subscribers plus 4,000 qualified public long-form watch hours in 12 months or 10 million qualified public Shorts views in 90 days.
-
-Official lower-tier thresholds remain 500 subscribers plus 3 public uploads in 90 days and 3,000 public watch hours in 12 months or 3 million qualified public Shorts views in 90 days. Published policy details can change; the YPP help link is authoritative.
+Public subscribers and the worker's capped recent-upload signal are compared automatically. Qualified watch hours and Shorts views are entered by the user from Studio. Missing either Studio metric remains unknown; one entered path can meet the numeric alternative, while a below-target result is shown only when both paths are supplied. The official YPP help page is authoritative if details change.
 
 ## Earnings model
 
-Use `utils/revenue_model.py` as the single source of truth. The checker must not introduce a separate RPM table or earnings formula. It passes public subscribers, lifetime views, video count, channel age, and country into `RevenueProfile` and renders the model's low, central, and high scenario values.
-
-The result is an ad-revenue scenario range, not verified earnings or a payout forecast.
+The checker does not display earnings estimates. ViralVibes' revenue model remains a separate product surface and must not be presented as an official YPP signal or verified YouTube earnings.
 
 ## Caching
 
 - database creator rows are the persistent source of truth;
-- checker results use a 60-second CDN max-age;
-- pending and error responses are not stored;
+- only anonymous, ready, channel-only checker pages use a 60-second CDN max-age;
+- pending/error responses and authenticated responses are not stored;
+- Studio metric POST responses render directly and are `no-store`;
+- the read-only status-poll endpoint is always `no-store`, including ready results;
 - authenticated users: `private, no-store`;
-- POST submissions redirect to a canonical query-string GET page;
+- channel-only submissions redirect to a canonical channel-only GET page;
 
 ## UI
 
 - anonymous public page;
 - channel URL/handle/UC ID form;
 - channel identity and public metrics;
-- YPP progress bars;
-- visible readiness verdict;
-- estimated watch proxy and clear limitation copy;
-- earnings low/central/high range;
-- methodology link;
+- semantic progress for public subscriber/upload counts and user-entered Studio figures;
+- current and announced February 2027 threshold reference;
+- account/policy prerequisites marked “Not assessed from public data”;
+- queue/processing status with elapsed time and no unsupported fixed ETA;
+- no eligibility verdict, public watch-time proxy, or earnings estimate;
 - official YPP and API documentation links;
 - mobile-safe layout.
 
@@ -93,11 +92,11 @@ The static route is `/tools/youtube-monetization-checker`. Add it to sitemap wit
 
 At minimum:
 
-1. sub-500-subscriber channel renders Below 500-Subscriber Threshold;
-2. above-target synthetic channel renders a public-signal comparison, not a confirmed readiness verdict;
-3. missing or stale database signals enqueue work and render a no-store pending response;
-4. anonymous jobs omit `requested_by` and obey the global cap;
-5. worker signal counts the last 90 days and caps at 3;
-6. sitemap includes the checker URL;
-7. page loads anonymously and uses short caching only after results are available;
-8. earnings values come from the existing fixed revenue model.
+1. fresh public signals render without an eligibility verdict or watch-time proxy;
+2. Studio metrics compare correctly against expanded, current full, and February 2027 thresholds;
+3. missing Studio metrics remain unknown, and the OR paths are evaluated without inferring unavailable values;
+4. missing or stale database signals enqueue work and render a no-store pending response;
+5. the read-only poll remains active until fresh signals or terminal failure and never queues work;
+6. anonymous jobs omit `requested_by` and obey the global cap;
+7. worker signal counts the last 90 days and caps at 3;
+8. sitemap includes the checker URL and completed results use short caching.

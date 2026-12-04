@@ -1,4 +1,4 @@
-"""Build a monetization readiness estimate from creator-worker database signals."""
+"""Compare public creator signals and user-reported Studio metrics with YPP targets."""
 
 from __future__ import annotations
 
@@ -8,13 +8,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlparse
 
-from utils.revenue_model import RevenueProfile, estimate_monthly_ad_revenue
-
 _CHANNEL_ID_PATTERN = r"UC[A-Za-z0-9_-]{22}"
 
 
 @dataclass(frozen=True)
-class MonetizationResult:
+class CreatorSignals:
     channel_id: str
     title: str
     thumbnail_url: str
@@ -24,17 +22,20 @@ class MonetizationResult:
     country: str | None
     published_at: str | None
     recent_upload_count: int
-    estimated_watch_hours: float | None
-    estimated_shorts_views: int | None
-    status: str
-    status_label: str
-    lower_tier_ready: bool
-    full_tier_ready: bool
-    earnings_low: float | None
-    earnings_mid: float | None
-    earnings_high: float | None
-    model_version: str
     fetched_at: str
+
+
+@dataclass(frozen=True)
+class StudioMetrics:
+    qualified_watch_hours_365d: int | None = None
+    qualified_shorts_views_90d: int | None = None
+
+
+@dataclass(frozen=True)
+class YPPTargetComparison:
+    expanded_ypp: bool | None
+    full_ypp_current: bool | None
+    full_ypp_2027: bool | None
 
 
 class MonetizationLookupError(Exception):
@@ -88,32 +89,39 @@ def parse_channel_input(raw: str) -> _ChannelInput:
     raise MonetizationLookupError("Enter a valid YouTube channel URL, @handle, or UC channel ID.")
 
 
-def evaluate_monetization(
-    subscribers: int | None, recent_uploads: int, estimated_watch_hours: float | None
-) -> tuple[str, str, bool, bool]:
-    if subscribers is None:
-        return "incomplete", "Subscriber Count Unavailable", False, False
-    full_ready = (
-        subscribers >= 1000 and estimated_watch_hours is not None and estimated_watch_hours >= 4000
+def _either_studio_path_met(
+    metrics: StudioMetrics, watch_hours_target: int, shorts_views_target: int
+) -> bool | None:
+    watch_hours = metrics.qualified_watch_hours_365d
+    shorts_views = metrics.qualified_shorts_views_90d
+    if (watch_hours is not None and watch_hours >= watch_hours_target) or (
+        shorts_views is not None and shorts_views >= shorts_views_target
+    ):
+        return True
+    if watch_hours is not None and shorts_views is not None:
+        return False
+    return None
+
+
+def compare_ypp_targets(signals: CreatorSignals, metrics: StudioMetrics) -> YPPTargetComparison:
+    subscribers = signals.subscribers
+    expanded_base_met = (
+        subscribers is not None and subscribers >= 500 and signals.recent_upload_count >= 3
     )
-    lower_ready = (
-        subscribers >= 500
-        and recent_uploads >= 3
-        and estimated_watch_hours is not None
-        and estimated_watch_hours >= 3000
+    full_base_met = subscribers is not None and subscribers >= 1000
+
+    def compare(base_met: bool, path_met: bool | None) -> bool | None:
+        if subscribers is None:
+            return None
+        if not base_met:
+            return False
+        return path_met
+
+    return YPPTargetComparison(
+        expanded_ypp=compare(expanded_base_met, _either_studio_path_met(metrics, 3000, 3_000_000)),
+        full_ypp_current=compare(full_base_met, _either_studio_path_met(metrics, 4000, 10_000_000)),
+        full_ypp_2027=compare(full_base_met, _either_studio_path_met(metrics, 8000, 20_000_000)),
     )
-    if subscribers < 500:
-        return "sub_threshold", "Below 500-Subscriber Threshold", lower_ready, full_ready
-    if full_ready:
-        return "likely_full", "Public Signals Reach Full-Tier Targets", lower_ready, full_ready
-    if lower_ready:
-        return (
-            "lower_tier_ready",
-            "Public Signals Reach Lower-Tier Targets",
-            lower_ready,
-            full_ready,
-        )
-    return "approaching", "Below One or More Public Targets", lower_ready, full_ready
 
 
 def _parse_aware_datetime(value: Any) -> datetime | None:
@@ -126,11 +134,11 @@ def _parse_aware_datetime(value: Any) -> datetime | None:
     return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
 
 
-def check_monetization_from_creator(
+def build_creator_signals_from_creator(
     raw_input: str, creator: dict[str, Any]
-) -> MonetizationResult | None:
-    """Use a fresh synced DB row and recent-video snapshot without YouTube API calls."""
-    channel_input = parse_channel_input(raw_input)
+) -> CreatorSignals | None:
+    """Build public channel signals from a fresh worker-synced creator row."""
+    parse_channel_input(raw_input)
     if creator.get("sync_status") not in {"synced", "synced_partial"} or creator.get("archived_at"):
         return None
 
@@ -170,30 +178,10 @@ def check_monetization_from_creator(
         )
         video_count = int(creator.get("current_video_count") or 0)
         lifetime_view_count = int(creator.get("current_view_count") or 0)
-        age_days = float(creator.get("channel_age_days") or 0)
     except (TypeError, ValueError):
         return None
-    if age_days <= 0:
-        return None
 
-    age_years = max(age_days / 365.25, 0.25)
-    estimated_watch_hours = (
-        lifetime_view_count / age_years * (5 / 60) if lifetime_view_count > 0 else None
-    )
-    status, status_label, lower_ready, full_ready = evaluate_monetization(
-        subscribers, recent_upload_count, estimated_watch_hours
-    )
-    earnings = estimate_monthly_ad_revenue(
-        RevenueProfile(
-            subscribers=float(subscribers) if subscribers is not None and subscribers > 0 else None,
-            total_views=float(lifetime_view_count),
-            video_count=float(video_count),
-            channel_age_years=age_years,
-            country=creator.get("country_code") or None,
-        )
-    )
-
-    result = MonetizationResult(
+    return CreatorSignals(
         channel_id=channel_id,
         title=creator.get("channel_name") or "YouTube Channel",
         thumbnail_url=creator.get("channel_thumbnail_url") or "",
@@ -203,16 +191,5 @@ def check_monetization_from_creator(
         country=creator.get("country_code") or None,
         published_at=creator.get("published_at"),
         recent_upload_count=recent_upload_count,
-        estimated_watch_hours=estimated_watch_hours,
-        estimated_shorts_views=None,
-        status=status,
-        status_label=status_label,
-        lower_tier_ready=lower_ready,
-        full_tier_ready=full_ready,
-        earnings_low=earnings.low_usd,
-        earnings_mid=earnings.monthly_usd,
-        earnings_high=earnings.high_usd,
-        model_version=earnings.model_version,
         fetched_at=creator_fetched_at.isoformat(),
     )
-    return result

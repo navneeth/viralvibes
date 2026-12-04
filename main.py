@@ -92,7 +92,10 @@ from db import (
     add_favourite_list,
     find_creator_by_handle,
     find_creator_by_channel_id,
+    find_creator_by_id,
     get_cached_playlist_stats,
+    get_creator_add_request_status,
+    get_creator_sync_job_status,
     get_creator_stats,
     get_estimated_stats,
     get_favourite_creators_with_stats,
@@ -202,10 +205,17 @@ from views.dashboard import render_full_dashboard
 from views.favourites import render_favourites_page
 from views.lists import _list_heart_btn, _unslugify
 from views.methodology import methodology_page_content
-from views.monetization_checker import monetization_checker_page
+from views.monetization_checker import (
+    monetization_checker_page,
+    monetization_failed,
+    monetization_pending,
+    monetization_result,
+)
 from services.monetization_checker import (
     MonetizationLookupError,
-    check_monetization_from_creator,
+    StudioMetrics,
+    build_creator_signals_from_creator,
+    compare_ypp_targets,
     parse_channel_input,
 )
 from views.my_dashboards import (
@@ -2621,7 +2631,7 @@ def _lookup_monetization(channel: str):
         creator = find_creator_by_handle(channel_input.value)
 
     if creator:
-        result = check_monetization_from_creator(channel, creator)
+        result = build_creator_signals_from_creator(channel, creator)
         if result:
             return result, False, ""
         if not queue_creator_sync(str(creator["id"]), source="monetization_checker"):
@@ -2642,26 +2652,102 @@ def _lookup_monetization(channel: str):
     return None, False, message
 
 
+def _lookup_monetization_status(channel: str) -> dict:
+    """Read current checker state without enqueuing or mutating any jobs."""
+    channel_input = parse_channel_input(channel)
+    creator = (
+        find_creator_by_channel_id(channel_input.value)
+        if channel_input.kind == "id"
+        else find_creator_by_handle(channel_input.value)
+    )
+    request_status = None
+    if not creator:
+        request_status = get_creator_add_request_status(channel_input.value)
+        if request_status and request_status.get("creator_id"):
+            creator = find_creator_by_id(str(request_status["creator_id"]))
+
+    if creator:
+        signals = build_creator_signals_from_creator(channel, creator)
+        if signals:
+            return {"status": "ready", "signals": signals}
+        job = get_creator_sync_job_status(str(creator["id"]))
+        if job and job.get("status") in {"failed", "completed"}:
+            refreshed_creator = find_creator_by_id(str(creator["id"]))
+            if refreshed_creator:
+                signals = build_creator_signals_from_creator(channel, refreshed_creator)
+                if signals:
+                    return {"status": "ready", "signals": signals}
+            return {"status": "failed"}
+        return {
+            "status": "processing",
+            "created_at": (job or {}).get("created_at"),
+            "started": bool((job or {}).get("started_at")),
+        }
+
+    if request_status and request_status.get("status") == "failed":
+        return {"status": "failed"}
+    return {
+        "status": "processing",
+        "created_at": (request_status or {}).get("created_at"),
+        "started": bool((request_status or {}).get("started_at")),
+    }
+
+
+def _parse_studio_metric(params, key: str, maximum: int) -> int | None:
+    raw = str(params.get(key) or "").strip()
+    if not raw:
+        return None
+    if not re.fullmatch(r"[0-9]+", raw):
+        raise MonetizationLookupError(
+            "Enter whole-number Studio metrics within the displayed limits."
+        )
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise MonetizationLookupError(
+            "Enter whole-number Studio metrics within the displayed limits."
+        ) from exc
+    if value > maximum:
+        raise MonetizationLookupError(
+            "Enter whole-number Studio metrics within the displayed limits."
+        )
+    return value
+
+
 @rt("/tools/youtube-monetization-checker", methods=["GET", "POST"])
 async def youtube_monetization_checker(req, sess):
-    """Public YouTube Partner Program readiness checker."""
+    """Public YouTube Partner Program signal comparison."""
+    studio_submission = False
+    form = None
     if req.method == "POST":
         form = await req.form()
         channel = str(form.get("channel") or "").strip()
-        if not channel:
-            channel = ""
-        return RedirectResponse(
-            f"/tools/youtube-monetization-checker?channel={quote_plus(channel)}",
-            status_code=303,
-        )
+        studio_submission = "watch_hours" in form or "shorts_views" in form
+        if not studio_submission:
+            return RedirectResponse(
+                f"/tools/youtube-monetization-checker?channel={quote_plus(channel)}",
+                status_code=303,
+            )
+    else:
+        channel = str(req.query_params.get("channel") or "").strip()
 
-    channel = str(req.query_params.get("channel") or "").strip()
+    params = form if studio_submission else {}
     error = ""
     result = None
     pending = False
+    metrics = StudioMetrics()
+    comparison = None
     if channel:
         try:
+            metrics = StudioMetrics(
+                qualified_watch_hours_365d=_parse_studio_metric(params, "watch_hours", 100_000_000),
+                qualified_shorts_views_90d=_parse_studio_metric(
+                    params, "shorts_views", 1_000_000_000
+                ),
+            )
             result, pending, error = await asyncio.to_thread(_lookup_monetization, channel)
+            if result:
+                comparison = compare_ypp_targets(result, metrics)
         except MonetizationLookupError as exc:
             error = str(exc)
         except Exception:
@@ -2673,18 +2759,61 @@ async def youtube_monetization_checker(req, sess):
         title,
         *page_seo_tags(
             title,
-            "Check public YouTube subscriber, upload, and estimated watch-time signals against YPP thresholds.",
+            "Compare public YouTube signals and user-entered Studio metrics with published YPP thresholds.",
             "/tools/youtube-monetization-checker",
         ),
         Container(
             NavComponent(oauth, req, sess),
-            monetization_checker_page(channel, error, result, pending),
+            monetization_checker_page(
+                channel,
+                error,
+                result,
+                pending,
+                metrics,
+                comparison,
+                monetization_pending(channel, metrics=metrics) if pending else None,
+            ),
             cls=ContainerT.xl,
         ),
         footer(),
     )
-    cache_policy = "no-store" if pending or error else _CC_MONETIZATION
+    cache_policy = "no-store" if pending or error or studio_submission else _CC_MONETIZATION
     return _public_cached_response(sess, page, cache_policy)
+
+
+@rt("/tools/youtube-monetization-checker/status", methods=["GET", "POST"])
+async def youtube_monetization_checker_status(req):
+    """Read-only HTMX poll for worker-backed public channel signals."""
+    form = await req.form() if req.method == "POST" else None
+    params = form if form is not None else {}
+    channel = str(
+        (form.get("channel") if form is not None else req.query_params.get("channel")) or ""
+    ).strip()
+    try:
+        metrics = StudioMetrics(
+            qualified_watch_hours_365d=_parse_studio_metric(params, "watch_hours", 100_000_000),
+            qualified_shorts_views_90d=_parse_studio_metric(params, "shorts_views", 1_000_000_000),
+        )
+        state = await asyncio.to_thread(_lookup_monetization_status, channel)
+    except MonetizationLookupError:
+        return monetization_failed(), HttpHeader("Cache-Control", "no-store")
+    if state["status"] == "ready":
+        fragment = monetization_result(
+            state["signals"],
+            channel,
+            metrics,
+            compare_ypp_targets(state["signals"], metrics),
+        )
+    elif state["status"] == "failed":
+        fragment = monetization_failed()
+    else:
+        fragment = monetization_pending(
+            channel,
+            created_at=state.get("created_at"),
+            started=state.get("started", False),
+            metrics=metrics,
+        )
+    return fragment, HttpHeader("Cache-Control", "no-store")
 
 
 @rt("/methodology")
