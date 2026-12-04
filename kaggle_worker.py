@@ -76,19 +76,30 @@ def _display_final_report(
 
     try:
         duration_min = elapsed / 60
-        success_rate = metrics.success_rate()
         outcome_count = metrics.syncs_processed + metrics.syncs_failed
+        full_syncs = (
+            metrics.syncs_processed
+            - metrics.syncs_partial
+            - metrics.syncs_not_written
+            - metrics.resolves_processed
+        )
+        success_rate = metrics.success_rate()
 
         report = f"""
 ### 📊 Worker Execution Summary
 | Metric | Value |
 | :--- | :--- |
 | **Total Jobs Processed** | {jobs_processed} |
-| **Success Rate** | {success_rate:.1f}% ({metrics.syncs_processed} / {outcome_count} outcomes) |
+| **Recorded handler success rate** | {success_rate:.1f}% ({metrics.syncs_processed} / {outcome_count} recorded outcomes) |
+| **Full core syncs** | {full_syncs} |
+| **Partial syncs** | {metrics.syncs_partial} |
+| **Creator snapshots not written** | {metrics.syncs_not_written} |
+| **Resolved requests** | {metrics.resolves_processed} |
 | **Uptime** | {duration_min:.2f} minutes |
 | **Quota Used** | {metrics.youtube_credits_used} / {YOUTUBE_DAILY_QUOTA} ({metrics.quota_percentage():.2f}%) |
 | **API Errors** | {metrics.api_errors} |
 | **Failed Jobs** | {metrics.syncs_failed} |
+| **Recent-video fetch errors** | {metrics.video_intelligence_fetch_errors} |
 | **Video snapshots saved** | {metrics.video_snapshots_saved} |
 | **Video snapshot write errors** | {metrics.video_snapshot_write_errors} |
 | **Video snapshot schema skips** | {metrics.video_snapshot_schema_skips} |
@@ -484,35 +495,32 @@ async def run(
             logger.info("✅ Memory flushed and Resolver re-initialized")
 
         # ── Fetch next job ────────────────────────────────────────────────────
-        if not refresh_enabled:
-            jobs = _fetch_pending_jobs(batch_size=1)
-        else:
-            try:
-                if refresh_pilot_active:
-                    jobs = _fetch_pending_jobs(
-                        batch_size=1,
-                        creator_ids=refresh_pilot_job_ids,
-                        source="unknown_activity_refresh",
-                        raise_on_error=True,
-                    )
-                else:
-                    jobs = _fetch_pending_jobs(batch_size=1, raise_on_error=True)
-                fetch_failures = 0
-            except Exception as error:
-                empty_polls = 0
-                fetch_failures += 1
-                logger.warning(
-                    "Queue fetch failed (%d/%d): %s",
-                    fetch_failures,
-                    _MAX_FETCH_FAILURES,
-                    error,
+        try:
+            if refresh_pilot_active:
+                jobs = _fetch_pending_jobs(
+                    batch_size=1,
+                    creator_ids=refresh_pilot_job_ids,
+                    source="unknown_activity_refresh",
+                    raise_on_error=True,
                 )
-                if fetch_failures >= _MAX_FETCH_FAILURES:
-                    logger.error("Stopping worker because queue reads are unavailable, not empty")
-                    stop_reason = "Queue reads failed"
-                    break
-                await asyncio.sleep(min(30 * (2 ** (fetch_failures - 1)), 300))
-                continue
+            else:
+                jobs = _fetch_pending_jobs(batch_size=1, raise_on_error=True)
+            fetch_failures = 0
+        except Exception as error:
+            empty_polls = 0
+            fetch_failures += 1
+            logger.warning(
+                "Queue fetch failed (%d/%d): %s",
+                fetch_failures,
+                _MAX_FETCH_FAILURES,
+                error,
+            )
+            if fetch_failures >= _MAX_FETCH_FAILURES:
+                logger.error("Stopping worker because queue reads are unavailable, not empty")
+                stop_reason = "Queue reads failed"
+                break
+            await asyncio.sleep(min(30 * (2 ** (fetch_failures - 1)), 300))
+            continue
 
         if not jobs:
             empty_polls += 1
@@ -692,8 +700,6 @@ async def run(
                     if refresh_pilot_active
                     else "No currently eligible jobs returned; delayed retries or processing jobs may remain"
                 )
-                if not refresh_enabled:
-                    stop_reason += "; queue read errors may be logged above"
                 logger.info("%s (after %d polls)", stop_reason, empty_polls)
                 break
             backoff = min(30 * (2 ** (empty_polls - 1)), 300)
@@ -723,6 +729,7 @@ async def run(
                     creator_id=job["creator_id"],
                     job_number=jobs_processed + 1,
                     retry_count=job.get("retry_count", 0),
+                    source=job.get("source"),
                 )
             result = await asyncio.wait_for(
                 job_coro,
@@ -792,8 +799,12 @@ async def run(
     run_metrics = copy(metrics)
     for metric_name in (
         "syncs_processed",
+        "syncs_partial",
+        "syncs_not_written",
+        "resolves_processed",
         "syncs_failed",
         "api_errors",
+        "video_intelligence_fetch_errors",
         "video_snapshots_saved",
         "video_snapshot_write_errors",
         "video_snapshot_schema_skips",
@@ -867,9 +878,19 @@ async def run(
         logger.info("  Stop reason    : %s", stop_reason)
         logger.info("  Jobs processed : %d", jobs_processed)
         logger.info("  Uptime         : %.0fs (%.1f min)", elapsed, elapsed / 60)
-        logger.info("  Succeeded      : %d", run_metrics.syncs_processed)
+        logger.info(
+            "  Full core syncs : %d",
+            run_metrics.syncs_processed
+            - run_metrics.syncs_partial
+            - run_metrics.syncs_not_written
+            - run_metrics.resolves_processed,
+        )
+        logger.info("  Partial syncs  : %d", run_metrics.syncs_partial)
+        logger.info("  Creator snapshots not written : %d", run_metrics.syncs_not_written)
+        logger.info("  Resolved requests : %d", run_metrics.resolves_processed)
         logger.info("  Failed         : %d", run_metrics.syncs_failed)
         logger.info("  API errors     : %d", run_metrics.api_errors)
+        logger.info("  Recent-video fetch errors : %d", run_metrics.video_intelligence_fetch_errors)
         logger.info("  Video snapshots saved : %d", run_metrics.video_snapshots_saved)
         logger.info("  Video snapshot write errors : %d", run_metrics.video_snapshot_write_errors)
         logger.info("  Video snapshot schema skips : %d", run_metrics.video_snapshot_schema_skips)

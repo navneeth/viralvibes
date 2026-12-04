@@ -2,13 +2,13 @@
 
 ## Scope
 
-This is the first recovery release, not the complete operator-tooling project.
-It replaces scheduled legacy admission with a shared database scheduler for
-creators with at least 10,000 subscribers. It does not increase YouTube quota,
+The first recovery release replaced scheduled legacy admission with a shared
+database scheduler for creators with at least 10,000 subscribers. Later tiered
+cadence changes include eligible creators below 10,000 subscribers. This is not
+the complete operator-tooling project: it does not increase YouTube quota,
 override country data, ingest TadeVlogs, or automatically correct Linh Nhi.
-Low-subscriber recovery, country overrides, the operator repair UI, add-flow
-improvements, a guaranteed country top-100 SLA, and weekly country audits remain
-separate follow-up work.
+Country overrides, the operator repair UI, add-flow improvements, a guaranteed
+country top-100 SLA, and weekly country audits remain separate follow-up work.
 
 Recovery policy:
 
@@ -16,8 +16,9 @@ Recovery policy:
 - Never-synced records are eligible immediately, including Cadel and Mia.
 - Partial completion retries become eligible after 24 hours. Three partial
   snapshot writes stop automatic completion attempts without archiving the row.
-- Other non-invalid, non-archived records become eligible after 30 days;
-  failed records may retry after 24 hours unless their job exhausted retries.
+- Other non-invalid, non-archived records become eligible after 14 days for
+  10M+ subscribers, 30 days for 10K-10M, or 540 days below 10K. Failed records
+  may retry after 24 hours, subject to the exhausted-job cooldown.
 - Valid channel IDs and absence of an active job are checked before selection.
 - Each run admits at most 650 jobs, with at most 1,000 pending/processing jobs.
 - While overdue incomplete work exists, 80% of available slots prioritize
@@ -28,7 +29,7 @@ Recovery policy:
   approximation of the observed 14/30/540-day demand, not a proven SLA.
 - Seven-day incomplete age and exhausted partial attempts fail the bootstrap
   workflow only when no incomplete creators can be admitted; successful recovery
-  admission logs the remaining health warning without turning every hourly run
+  admission logs the remaining health warning without turning every run
   red. Enable Actions failure notifications for genuine scheduler stalls.
 - The incomplete age survives partial retries. A successful full sync clears it
   and resets the completion-attempt counter.
@@ -40,14 +41,41 @@ maintenance paths, but is disabled unless
 `CREATOR_WORKER_AUTO_ARCHIVE_TERMINAL_FAILURES=true` is explicitly configured.
 Quota exhaustion stops the worker and uses the existing quota retry path.
 
-The scheduled bootstrap runs hourly at minute 50 and admits up to 650 jobs. It
-skips category/hero stats maintenance; the weekly workflow remains responsible
-for those caches. The existing GitHub worker continues its six-hour schedule,
+The scheduled bootstrap runs at 23:50, 05:50, 11:50, and 17:50 UTC and admits
+up to 650 jobs per run. It refreshes category and hero stats; the weekly workflow
+also recounts categories. The existing GitHub worker runs on its six-hour schedule,
 processing up to 700 jobs/run with a fresh process per job and its configured
 single API key. Kaggle remains the bulk runner and rotates across its configured
 project keys. If both runners use keys from the same project, their usage shares
-that project's 10K daily quota. Actual usage must be monitored; hourly bootstrap
+that project's 10K daily quota. Actual usage must be monitored; scheduled bootstrap
 admission is not a guaranteed freshness SLA.
+
+A category-cache RPC failure does not undo admitted jobs or prevent the remaining
+maintenance passes. Bootstrap reports the failure and exits nonzero after those
+passes; the existing cache remains unchanged if the RPC does not complete. An
+empty, successful category response is reported separately from an RPC failure.
+
+Worker startup does not reset processing jobs: a different worker may still own
+them. A crashed job can remain processing and block the queue until an operator
+reviews it. Inspect the queue health RPC and the job's start time, stop all
+creator workers, and confirm the owning process has stopped before considering
+manual recovery. Restart workers only after reviewing the affected rows. This is
+an interim safeguard, not an ownership lease or automatic crash recovery. Deploy
+the change to every creator worker; older workers can still reset active jobs.
+Before a mixed-version rollout, pause all creator workers, including scheduled
+Actions, Render, and Kaggle runners. Review processing jobs and deploy the updated
+code to every runner before resuming. Keep at most one runner active until
+ownership-fenced recovery has been implemented and validated.
+
+Inspect processing jobs without changing them:
+
+```sql
+SELECT id, creator_id, source, started_at, retry_count
+FROM public.creator_sync_jobs
+WHERE status = 'processing'
+ORDER BY started_at NULLS FIRST
+LIMIT 100;
+```
 
 The legacy `creator_sync_candidates` API remains unchanged for the existing
 unknown-activity pilot. Scheduled admission and the coverage snapshot now use

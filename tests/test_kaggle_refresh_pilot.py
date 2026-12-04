@@ -193,6 +193,24 @@ def test_kaggle_dispatches_resolve_and_add_jobs_without_creator_id(monkeypatch, 
     pool.record_job.assert_called_once_with()
 
 
+def test_kaggle_passes_snapshot_job_source_to_handler(monkeypatch, pilot_client):
+    _fake_pool(monkeypatch)
+    monkeypatch.setattr(
+        kaggle_worker,
+        "_fetch_pending_jobs",
+        MagicMock(
+            return_value=[{"id": 17, "creator_id": CREATOR_ID, "source": "video_snapshot_refresh"}]
+        ),
+    )
+    sync = AsyncMock(return_value=True)
+    monkeypatch.setattr(kaggle_worker, "handle_sync_job", sync)
+    monkeypatch.setattr("db.refresh_creator_sync_coverage", MagicMock())
+
+    asyncio.run(kaggle_worker.run(max_jobs=1, max_empty_polls=1))
+
+    assert sync.await_args.kwargs["source"] == "video_snapshot_refresh"
+
+
 def test_availability_doctor_is_opt_in_after_empty_polls(monkeypatch, pilot_client):
     import worker.creator_availability as doctor
 
@@ -417,6 +435,7 @@ def test_auto_pilot_retries_when_guard_detects_new_queue_work(monkeypatch, pilot
         creator_id=CREATOR_ID,
         job_number=1,
         retry_count=0,
+        source=None,
     )
     assert pilot_client.rpc.call_count == 2
     assert [call.args[0] for call in pilot_client.rpc.call_args_list] == [
@@ -728,10 +747,12 @@ def test_normal_run_preserves_fifo_and_maintenance(monkeypatch, pilot_client):
     coverage.assert_called_once()
     pilot_client.rpc.assert_not_called()
     assert fetch.call_count == 2
-    assert all(call.kwargs == {"batch_size": 1} for call in fetch.call_args_list)
+    assert all(
+        call.kwargs == {"batch_size": 1, "raise_on_error": True} for call in fetch.call_args_list
+    )
 
 
-def test_normal_run_retains_existing_fetch_error_behavior(monkeypatch, pilot_client):
+def test_normal_run_reports_fetch_errors_instead_of_empty_queue(monkeypatch, pilot_client):
     _fake_pool(monkeypatch)
     sleep = AsyncMock()
     monkeypatch.setattr(kaggle_worker.asyncio, "sleep", sleep)
@@ -740,12 +761,15 @@ def test_normal_run_retains_existing_fetch_error_behavior(monkeypatch, pilot_cli
         getattr(query, method).return_value = query
     query.execute.side_effect = RuntimeError("database unavailable")
     pilot_client.table.return_value = query
+    report = MagicMock()
+    monkeypatch.setattr(kaggle_worker, "_display_final_report", report)
 
     asyncio.run(kaggle_worker.run(max_empty_polls=1))
 
-    query.execute.assert_called_once()
+    assert query.execute.call_count == kaggle_worker._MAX_FETCH_FAILURES
     pilot_client.rpc.assert_not_called()
-    sleep.assert_not_awaited()
+    assert sleep.await_count == kaggle_worker._MAX_FETCH_FAILURES - 1
+    assert report.call_args.args[4] == "Queue reads failed"
 
 
 def test_normal_run_does_not_enqueue_pilot(monkeypatch, pilot_client):
@@ -763,9 +787,13 @@ def test_repeated_runs_report_only_current_outcomes_without_resetting_quota(
     _fake_pool(monkeypatch)
     for metric_name, value in {
         "syncs_processed": 100,
+        "syncs_partial": 10,
+        "syncs_not_written": 3,
+        "resolves_processed": 4,
         "syncs_failed": 20,
         "api_errors": 5,
         "youtube_credits_used": 300,
+        "video_intelligence_fetch_errors": 4,
         "video_snapshots_saved": 10,
         "video_snapshot_write_errors": 3,
         "video_snapshot_schema_skips": 2,
@@ -782,7 +810,9 @@ def test_repeated_runs_report_only_current_outcomes_without_resetting_quota(
 
     async def handle(**kwargs):
         kaggle_worker.metrics.syncs_processed += 1
+        kaggle_worker.metrics.syncs_partial += 1
         kaggle_worker.metrics.youtube_credits_used += 1
+        kaggle_worker.metrics.video_intelligence_fetch_errors += 1
         kaggle_worker.metrics.video_snapshots_saved += 1
         return True
 
@@ -792,7 +822,11 @@ def test_repeated_runs_report_only_current_outcomes_without_resetting_quota(
         asyncio.run(kaggle_worker.run(max_jobs=1))
         run_metrics = report.call_args.args[3]
         assert run_metrics.syncs_processed == 1
+        assert run_metrics.syncs_partial == 1
+        assert run_metrics.syncs_not_written == 0
+        assert run_metrics.resolves_processed == 0
         assert run_metrics.syncs_failed == run_metrics.api_errors == 0
+        assert run_metrics.video_intelligence_fetch_errors == 1
         assert run_metrics.video_snapshots_saved == 1
         assert (
             run_metrics.video_snapshot_write_errors == run_metrics.video_snapshot_schema_skips == 0
@@ -801,10 +835,35 @@ def test_repeated_runs_report_only_current_outcomes_without_resetting_quota(
         assert report.call_args.args[4] == "Job limit reached"
 
     assert kaggle_worker.metrics.syncs_processed == 102
+    assert kaggle_worker.metrics.syncs_partial == 12
+    assert kaggle_worker.metrics.resolves_processed == 4
     assert kaggle_worker.metrics.syncs_failed == 20
     assert kaggle_worker.metrics.api_errors == 5
     assert kaggle_worker.metrics.youtube_credits_used == 302
+    assert kaggle_worker.metrics.video_intelligence_fetch_errors == 6
     assert kaggle_worker.metrics.video_snapshots_saved == 12
+
+
+def test_kaggle_report_keeps_handler_rate_separate_from_full_core_syncs(monkeypatch):
+    captured = []
+    table = MagicMock()
+    table.set_index.return_value = table
+    monkeypatch.setattr(kaggle_worker, "_KAGGLE_MODE", True)
+    monkeypatch.setattr(kaggle_worker, "Markdown", lambda text: text, raising=False)
+    monkeypatch.setattr(kaggle_worker, "display", captured.append, raising=False)
+    monkeypatch.setattr(
+        kaggle_worker, "pd", SimpleNamespace(DataFrame=lambda _rows: table), raising=False
+    )
+    metrics = creator_worker.WorkerMetrics(
+        syncs_processed=2, syncs_partial=1, resolves_processed=1, syncs_failed=1
+    )
+    pool = SimpleNamespace(slots=[SimpleNamespace(status="active", jobs_processed=3)], _index=0)
+
+    kaggle_worker._display_final_report(4, 60, pool, metrics, "Job limit reached")
+
+    assert "Recorded handler success rate** | 66.7% (2 / 3 recorded outcomes)" in captured[0]
+    assert "Full core syncs** | 0" in captured[0]
+    assert "Total Jobs Processed** | 4" in captured[0]
 
 
 @pytest.mark.parametrize("enabled", [False, True])
@@ -915,7 +974,7 @@ def test_worker_initialization_gates_startup_admission(monkeypatch, external_sch
     reset = MagicMock()
     diagnose = MagicMock()
     enqueue = MagicMock(return_value=0)
-    monkeypatch.setattr(creator_worker, "_reset_stuck_processing_jobs", reset)
+    monkeypatch.setattr(creator_worker, "_warn_processing_jobs", reset)
     monkeypatch.setattr(creator_worker, "_diagnose_creator_db_state", diagnose)
     monkeypatch.setattr(creator_worker, "_queue_unsynced_creators", enqueue)
 

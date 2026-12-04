@@ -7,16 +7,22 @@ from types import SimpleNamespace
 
 import pytest
 
-googleapiclient_stub = types.ModuleType("googleapiclient")
-googleapiclient_discovery_stub = types.ModuleType("googleapiclient.discovery")
-googleapiclient_errors_stub = types.ModuleType("googleapiclient.errors")
-googleapiclient_discovery_stub.build = lambda *args, **kwargs: None
-googleapiclient_errors_stub.HttpError = type("HttpError", (Exception,), {})
-googleapiclient_stub.discovery = googleapiclient_discovery_stub
-googleapiclient_stub.errors = googleapiclient_errors_stub
-sys.modules.setdefault("googleapiclient", googleapiclient_stub)
-sys.modules.setdefault("googleapiclient.discovery", googleapiclient_discovery_stub)
-sys.modules.setdefault("googleapiclient.errors", googleapiclient_errors_stub)
+try:
+    import googleapiclient.discovery
+    import googleapiclient.errors
+except ModuleNotFoundError as error:
+    if error.name != "googleapiclient":
+        raise
+    googleapiclient_stub = types.ModuleType("googleapiclient")
+    googleapiclient_discovery_stub = types.ModuleType("googleapiclient.discovery")
+    googleapiclient_errors_stub = types.ModuleType("googleapiclient.errors")
+    googleapiclient_discovery_stub.build = lambda *args, **kwargs: None
+    googleapiclient_errors_stub.HttpError = type("HttpError", (Exception,), {})
+    googleapiclient_stub.discovery = googleapiclient_discovery_stub
+    googleapiclient_stub.errors = googleapiclient_errors_stub
+    sys.modules.setdefault("googleapiclient", googleapiclient_stub)
+    sys.modules.setdefault("googleapiclient.discovery", googleapiclient_discovery_stub)
+    sys.modules.setdefault("googleapiclient.errors", googleapiclient_errors_stub)
 
 from worker.creator_worker import (
     _build_recent_video_intelligence,
@@ -386,13 +392,57 @@ def test_snapshot_fetch_reuses_existing_requests(monkeypatch, include_snapshot, 
         assert "recent_videos" not in result
     if include_snapshot and scenario in (
         "invalid_metadata",
-        "missing_video_items",
         "normalization_error",
     ):
         assert result["recent_video_snapshot_failed"] is True
+    if scenario == "missing_video_items":
+        assert result["recent_video_fetch_succeeded"] is False
     if scenario == "normalization_error":
         assert result["recent_video_fetch_succeeded"] is True
         assert result["recent_video_sample_size"] == 1
+
+
+def test_missing_playlist_items_is_not_a_successful_empty_sample(monkeypatch):
+    import worker.creator_worker as creator_worker
+
+    resolver = MagicMock()
+    resolver._get_youtube_client.return_value = MagicMock()
+    resolver._execute_async = AsyncMock(return_value={})
+    monkeypatch.setattr(creator_worker, "youtube_resolver", resolver)
+
+    result = asyncio.run(
+        creator_worker._fetch_recent_video_intelligence(
+            "UCexample", uploads_playlist_id="UUexample"
+        )
+    )
+
+    assert result["recent_video_fetch_succeeded"] is False
+    assert creator_worker._recent_video_outlier_fields(result) == {}
+
+
+@pytest.mark.parametrize(
+    "responses",
+    [
+        [{"items": [{"contentDetails": {}}]}],
+        [{"items": [{"contentDetails": {"videoId": "abcdefghijk"}}]}, {"items": [{}]}],
+    ],
+)
+def test_nonempty_malformed_video_responses_do_not_clear_stored_data(monkeypatch, responses):
+    import worker.creator_worker as creator_worker
+
+    resolver = MagicMock()
+    resolver._get_youtube_client.return_value = MagicMock()
+    resolver._execute_async = AsyncMock(side_effect=responses)
+    monkeypatch.setattr(creator_worker, "youtube_resolver", resolver)
+
+    result = asyncio.run(
+        creator_worker._fetch_recent_video_intelligence(
+            "UCexample", uploads_playlist_id="UUexample"
+        )
+    )
+
+    assert result["recent_video_fetch_succeeded"] is False
+    assert creator_worker._recent_video_outlier_fields(result) == {}
 
 
 def test_recent_video_snapshot_is_bounded_newest_first_and_metadata_only():
@@ -491,6 +541,46 @@ def test_empty_recent_video_sample_preserves_cached_cadence_and_latest_upload():
     assert result["recent_upload"] == cached_upload
     assert result["avg_days_between_uploads"] == 4.25
     assert result["recent_video_sample_size"] == 0
+
+
+def test_failed_recent_video_fetch_does_not_replace_stored_outlier_fields():
+    import worker.creator_worker as creator_worker
+
+    result = creator_worker._recent_video_outlier_fields(_empty_recent_video_intelligence())
+
+    assert result == {}
+
+
+@pytest.mark.parametrize("fetch_succeeded", [False, True])
+def test_failed_recent_video_fetch_does_not_replace_dependent_fields(fetch_succeeded):
+    import worker.creator_worker as creator_worker
+
+    payload = {
+        "quality_grade": "D",
+        "engagement_score": 0,
+        "recent_upload": None,
+        "avg_views_10": None,
+        "avg_likes_10": None,
+        "avg_comments_10": None,
+        "avg_days_between_uploads": None,
+        "current_subscribers": 100,
+    }
+    original = payload.copy()
+    creator_worker._discard_failed_recent_video_fields(
+        payload, {"recent_video_fetch_succeeded": fetch_succeeded}
+    )
+
+    assert payload == (original if fetch_succeeded else {"current_subscribers": 100})
+
+
+def test_successful_empty_recent_video_fetch_clears_stored_outlier_fields():
+    import worker.creator_worker as creator_worker
+
+    result = creator_worker._recent_video_outlier_fields(_empty_recent_video_intelligence_success())
+
+    assert result["recent_video_sample_size"] == 0
+    assert result["outlier_count"] == 0
+    assert result["outlier_videos"] == []
 
 
 def test_recent_video_sample_replaces_cached_cadence_and_latest_upload():

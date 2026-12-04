@@ -28,6 +28,7 @@ Final contract pinned here
 
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -282,3 +283,14 @@ def test_rpc_exception_logs_and_returns_zero(monkeypatch):
     monkeypatch.setattr(db, "supabase_client", _RaisingClient())
 
     assert db.refresh_category_stats_cache() == 0
+
+
+def test_rpc_exception_can_be_reported_to_maintenance_caller(monkeypatch):
+    import db
+
+    client = MagicMock()
+    client.rpc.side_effect = RuntimeError("RPC failed")
+    monkeypatch.setattr(db, "supabase_client", client)
+
+    with pytest.raises(RuntimeError, match="RPC failed"):
+        db.refresh_category_stats_cache(raise_on_error=True)

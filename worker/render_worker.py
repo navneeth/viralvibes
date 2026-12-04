@@ -120,7 +120,13 @@ def _start_health_server(port: int) -> None:
 
 
 async def _run_job_subprocess(
-    job_id: int, creator_id: str, job_number: int, retry_count: int = 0
+    job_id: int,
+    creator_id: str | None,
+    job_number: int,
+    retry_count: int = 0,
+    source: str | None = None,
+    job_type: str = "sync_stats",
+    input_query: str = "",
 ) -> bool:
     """
     Spawn worker/run_one_job.py in a fresh subprocess for full httplib2 isolation.
@@ -134,12 +140,16 @@ async def _run_job_subprocess(
         "--job-id",
         str(job_id),
         "--creator-id",
-        str(creator_id),
+        creator_id or "",
         "--job-number",
         str(job_number),
         "--retry-count",
         str(retry_count),
+        f"--job-type={job_type}",
+        f"--input-query={input_query}",
     ]
+    if source:
+        cmd.append(f"--source={source}")
 
     # Build subprocess env: inherit everything from the supervisor, then
     # explicitly override CREATOR_WORKER_SKIP_DIAGNOSIS so the subprocess
@@ -244,7 +254,13 @@ async def _supervisor_loop() -> None:
             last_periodic_check = time.time()
 
         # ── 2. Fetch next job ─────────────────────────────────────────────────
-        jobs = _cw._fetch_pending_jobs(batch_size=1)
+        try:
+            jobs = _cw._fetch_pending_jobs(batch_size=1, raise_on_error=True)
+        except Exception:
+            empty_polls = 0
+            logger.exception("Queue read failed; retrying without reporting an empty queue")
+            await asyncio.sleep(IDLE_POLL_INTERVAL)
+            continue
 
         if not jobs:
             empty_polls += 1
@@ -278,6 +294,9 @@ async def _supervisor_loop() -> None:
             creator_id=job["creator_id"],
             job_number=jobs_processed,
             retry_count=int(job.get("retry_count") or 0),
+            source=job.get("source"),
+            job_type=job.get("job_type") or "sync_stats",
+            input_query=job.get("input_query") or "",
         )
 
     # ── Shutdown summary ──────────────────────────────────────────────────────
