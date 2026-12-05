@@ -8,6 +8,8 @@ name: Creator Stats Worker
 #
 # Worker features:
 #   - Processes up to 700 jobs per run (within 84% of daily quota)
+#   - After each run, triages up to 490 channel-availability candidates, even
+#     while unrelated jobs remain queued; database checks and control channel guard writes
 #   - Fresh Python process per job (prevents httplib2 memory corruption)
 #   - Early exit when queue exhausted (saves Actions minutes)
 #   - Consumes jobs admitted by the shared bootstrap scheduler
@@ -86,6 +88,7 @@ jobs:
           CRASHED_JOBS=0
           FAILED_JOBS=0
           PURGED_CHANNELS=0
+          QUOTA_EXHAUSTED=false
 
           while [ $JOBS_PROCESSED -lt $MAX_JOBS ]; do
             # First iteration: run diagnosis; bootstrap owns queue admission.
@@ -119,6 +122,7 @@ jobs:
             elif [ "$EXIT_CODE" -eq 3 ]; then
               # YouTube quota exhausted — no point running more jobs this UTC day.
               # Jobs were already scheduled for retry; quota resets at midnight Pacific.
+              QUOTA_EXHAUSTED=true
               echo "⏸️  YouTube quota exhausted after $JOBS_PROCESSED jobs - stopping loop early"
               echo "    Pending jobs will retry automatically once quota resets (~midnight Pacific / 08:00 UTC)"
               break
@@ -157,3 +161,13 @@ jobs:
           echo "  - Crashed/purged: $CRASHED_JOBS"
           echo "  - Empty queue runs: $EMPTY_RUNS"
           echo "═══════════════════════════════════════════════════════════"
+
+          if [ "$QUOTA_EXHAUSTED" = true ]; then
+            echo "Skipping availability triage because the YouTube quota is exhausted"
+          else
+            echo "Running bounded creator availability triage"
+            python -m worker.creator_availability \
+              --max-batches 10 \
+              --apply \
+              --include-active-queue
+          fi
