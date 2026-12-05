@@ -558,6 +558,65 @@ def render_favourite_button(creator_id: str, is_favourited: bool = False) -> Div
 # ============================================================================
 
 
+def render_creator_search_suggestions(suggestions: list[dict]) -> Div:
+    """Render the bounded creator-search response as a lightweight HTML fragment."""
+    if not suggestions:
+        return Div(
+            id="creator-search-suggestions",
+            role="listbox",
+            aria_label="Creator search suggestions",
+        )
+
+    items = []
+    for creator in suggestions:
+        channel_name = (creator.get("channel_name") or "Creator").strip()
+        handle = (creator.get("custom_url") or "").strip().lstrip("@")
+        subscribers = format_number(creator.get("current_subscribers") or 0)
+        thumbnail_url = creator.get("channel_thumbnail_url")
+        items.append(
+            A(
+                (
+                    Img(
+                        src=thumbnail_url,
+                        alt="",
+                        cls="size-9 rounded-full object-cover shrink-0",
+                    )
+                    if thumbnail_url
+                    else None
+                ),
+                Div(
+                    Span(channel_name, cls="block truncate font-medium text-foreground"),
+                    Span(
+                        f"@{handle}" if handle else "YouTube creator",
+                        cls="block truncate text-xs text-muted-foreground",
+                    ),
+                    cls="min-w-0 flex-1",
+                ),
+                Span(
+                    f"{subscribers} subscribers",
+                    cls="shrink-0 text-xs tabular-nums text-muted-foreground",
+                ),
+                href=creator_profile_url(creator),
+                aria_label=(
+                    f"{channel_name}, @{handle}, {subscribers} subscribers"
+                    if handle
+                    else f"{channel_name}, {subscribers} subscribers"
+                ),
+                role="option",
+                cls="flex items-center gap-3 px-3 py-2 no-underline hover:bg-accent "
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+            )
+        )
+
+    return Div(
+        *items,
+        id="creator-search-suggestions",
+        role="listbox",
+        aria_label="Creator search suggestions",
+        cls="overflow-hidden rounded-lg border border-border bg-background shadow-sm",
+    )
+
+
 def render_filter_suggestions(
     dim: str,
     suggestions: list[tuple[str, str, int]],  # (value, display_label, count)
@@ -1239,10 +1298,17 @@ def _render_filter_bar(
                 ),
                 Input(
                     type="search",
+                    id="creator-search-input",
                     name="search",
                     placeholder="Search creators, niches, countries, categories…",
                     value=search,
+                    autocomplete="off",
                     aria_label="Search creators",
+                    hx_get="/creators/search-suggest",
+                    hx_target="#creator-search-suggestions",
+                    hx_swap="outerHTML",
+                    hx_trigger="input changed delay:300ms",
+                    hx_sync="this:replace",
                     cls="w-full h-11 pl-10 pr-9 rounded-full border border-border bg-background "
                     "text-foreground text-sm placeholder:text-muted-foreground/70 "
                     "focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary "
@@ -1274,6 +1340,11 @@ def _render_filter_bar(
                 "disabled:opacity-60 disabled:cursor-wait",
             ),
             cls="flex items-center gap-2",
+        ),
+        Div(
+            id="creator-search-suggestions",
+            role="listbox",
+            aria_label="Creator search suggestions",
         ),
         Div(
             Loading(cls=(LoadingT.ring, LoadingT.sm, "text-primary"), aria_hidden="true"),

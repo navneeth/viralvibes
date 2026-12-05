@@ -4212,6 +4212,47 @@ def _get_ranked_creator_search(
     return True, creators
 
 
+def get_creator_search_suggestions(search: str, limit: int = 8) -> list[dict[str, Any]]:
+    """Return a small, ranked set of name/handle matches for search typeahead.
+
+    This deliberately uses a separate RPC from ``get_creators``: suggestions
+    need neither the broad profile-text search nor its full-match count.
+    """
+    query = str(search or "").strip()
+    if not query or len(query) > 100 or not supabase_client or not hasattr(supabase_client, "rpc"):
+        return []
+
+    try:
+        bounded_limit = max(0, min(int(limit), 8))
+    except (TypeError, ValueError):
+        return []
+    if bounded_limit == 0:
+        return []
+
+    try:
+        response = _db_execute_readonly_without_read_timeout(
+            lambda: supabase_client.rpc(
+                "suggest_creators",
+                {"p_search": query, "p_limit": bounded_limit},
+            ).execute()
+        )
+    except Exception:
+        logger.warning("suggest_creators RPC failed", exc_info=True)
+        return []
+
+    suggestions: list[dict[str, Any]] = []
+    for row in response.data or []:
+        creator = row.get("creator") if isinstance(row, dict) else None
+        if not isinstance(creator, dict):
+            continue
+        suggestion = dict(creator)
+        suggestion["match_type"] = row.get("match_type")
+        suggestions.append(suggestion)
+        if len(suggestions) >= bounded_limit:
+            break
+    return suggestions
+
+
 def get_creators(
     search: str = "",
     sort: str = "subscribers",

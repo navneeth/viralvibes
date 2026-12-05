@@ -135,6 +135,7 @@ from routes.blog import (
 )
 from routes.contact import contact_page_content, post_contact
 from routes.creators import (
+    creators_search_suggest_route,
     CreatorProfileResult,
     CreatorsLikeResult,
     CreatorsTopResult,
@@ -1614,6 +1615,12 @@ async def creators_add_status(req, sess):
 def creators_suggest(req):
     """GET /creators/suggest — HTMX typeahead for country/language/category filters."""
     return creators_suggest_route(req)
+
+
+@rt("/creators/search-suggest")
+def creators_search_suggest(req):
+    """GET /creators/search-suggest — bounded HTMX creator typeahead."""
+    return creators_search_suggest_route(req)
 
 
 # ---------------------------------------------------------------------------

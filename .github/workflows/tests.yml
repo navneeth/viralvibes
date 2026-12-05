@@ -48,6 +48,10 @@ jobs:
       - uses: actions/checkout@v6
       - name: Test creator recovery and country eligibility migrations
         run: psql -v ON_ERROR_STOP=1 -f db/tests/creator_recovery_scheduler.sql
+      - name: Test creator search suggestions RPC
+        run: |
+          createdb creator_search_suggestions
+          psql --dbname=creator_search_suggestions -v ON_ERROR_STOP=1 -f db/tests/creator_search_suggestions.sql
 
   run-tests:
     runs-on: ubuntu-latest
