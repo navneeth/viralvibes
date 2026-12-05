@@ -52,24 +52,29 @@ def test_suggestion_helper_calls_bounded_rpc_and_returns_compact_creator_rows(mo
 def test_suggestion_helper_skips_blank_and_zero_limit_requests(monkeypatch):
     import db
 
+    rpc_calls = []
+
     class Client:
-        def rpc(self, *_args, **_kwargs):
-            raise AssertionError("RPC should not run")
+        def rpc(self, name, params):
+            rpc_calls.append((name, params))
+            raise RuntimeError("unexpected RPC call")
 
     monkeypatch.setattr(db, "supabase_client", Client())
 
     assert db.get_creator_search_suggestions("   ") == []
     assert db.get_creator_search_suggestions("creator", limit=0) == []
+    assert rpc_calls == []
 
 
 def test_search_suggestion_endpoint_returns_canonical_profile_links(monkeypatch):
     import routes.creators as creator_routes
     import main
 
-    monkeypatch.setattr(
-        creator_routes,
-        "get_creator_search_suggestions",
-        lambda search, limit: [
+    suggestion_calls = []
+
+    def fake_suggestions(search, limit):
+        suggestion_calls.append((search, limit))
+        return [
             {
                 "id": "creator-1",
                 "channel_name": "MrBeast",
@@ -78,16 +83,60 @@ def test_search_suggestion_endpoint_returns_canonical_profile_links(monkeypatch)
                 "current_subscribers": 529000000,
                 "match_type": "exact_handle",
             }
-        ],
-    )
+        ]
+
+    monkeypatch.setattr(creator_routes, "get_creator_search_suggestions", fake_suggestions)
 
     response = TestClient(main.app).get(
-        "/creators/search-suggest?q=MrBeast",
+        "/creators/search-suggest?search=MrBeast",
         headers={"HX-Request": "true"},
     )
 
     assert response.status_code == 200
     assert 'id="creator-search-suggestions"' in response.text
+    assert 'role="listbox"' in response.text
+    assert 'aria-label="Creator search suggestions"' in response.text
     assert 'href="/creators/@mrbeast"' in response.text
     assert "MrBeast" in response.text
     assert "529.0M subscribers" in response.text
+    assert suggestion_calls == [("MrBeast", 8)]
+
+
+def test_search_form_input_triggers_bounded_suggestions():
+    from html.parser import HTMLParser
+
+    from fasthtml.common import to_xml
+    from views.creators import _render_filter_bar
+
+    class SearchMarkupParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.input_attributes = None
+            self.has_suggestion_target = False
+
+        def handle_starttag(self, tag, attrs):
+            values = dict(attrs)
+            if tag == "input" and values.get("id") == "creator-search-input":
+                self.input_attributes = values
+            if values.get("id") == "creator-search-suggestions":
+                self.has_suggestion_target = True
+
+    html = to_xml(
+        _render_filter_bar(
+            search="",
+            sort="subscribers",
+            grade_filter="all",
+            grade_counts={},
+        )
+    )
+    parser = SearchMarkupParser()
+    parser.feed(html)
+
+    assert parser.input_attributes is not None
+    assert parser.input_attributes.get("name") == "search"
+    assert parser.input_attributes.get("hx-get") == "/creators/search-suggest"
+    assert parser.input_attributes.get("hx-target") == "#creator-search-suggestions"
+    assert parser.input_attributes.get("hx-trigger") == "input changed delay:300ms"
+    assert parser.input_attributes.get("hx-swap") == "outerHTML"
+    assert parser.input_attributes.get("hx-sync") == "this:replace"
+    assert parser.has_suggestion_target

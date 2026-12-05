@@ -278,7 +278,7 @@ def creators_suggest_route(request):
 
 def creators_search_suggest_route(request):
     """Return a bounded name/handle suggestion fragment for the search input."""
-    search = request.query_params.get("q", "").strip()
+    search = request.query_params.get("q", request.query_params.get("search", "")).strip()
     if not search or len(search) > 100:
         return render_creator_search_suggestions([])
     suggestions = get_creator_search_suggestions(search, limit=8)

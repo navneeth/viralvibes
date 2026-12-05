@@ -23,6 +23,10 @@ CREATE INDEX idx_creators_custom_url_browseable_trgm
     WHERE sync_status IN ('synced', 'synced_partial')
       AND channel_name IS NOT NULL
       AND current_subscribers > 0;
+CREATE INDEX idx_creators_custom_url_normalized_expr
+        ON public.creators (LOWER(LTRIM(custom_url, '@')))
+        WHERE custom_url IS NOT NULL
+            AND custom_url <> '';
 
 \ir ../migrations/111_creator_search_suggestions.sql
 
@@ -36,7 +40,8 @@ VALUES
     ('00000000-0000-0000-0000-000000000005', 'UC0000000000000000000005', 'Best Target', '@another', 50000, 'synced'),
     ('00000000-0000-0000-0000-000000000006', 'UC0000000000000000000006', 'Hidden Target', '@hiddentarget', 999999, 'pending'),
     ('00000000-0000-0000-0000-000000000007', 'UC0000000000000000000007', 'Zero Target', '@zerotarget', 0, 'synced'),
-    ('00000000-0000-0000-0000-000000000008', 'UC0000000000000000000008', 'Xylophone', '@xy', 500, 'synced');
+    ('00000000-0000-0000-0000-000000000008', 'UC0000000000000000000008', 'Xylophone', '@xylophone', 500, 'synced'),
+    ('00000000-0000-0000-0000-000000000009', 'UC0000000000000000000009', 'Short Match Channel', '@xy', 600, 'synced');
 
 INSERT INTO public.creators
     (id, channel_id, channel_name, custom_url, current_subscribers, sync_status)
@@ -53,7 +58,9 @@ DO $$
 DECLARE
     target_types text[];
     short_result text;
+    short_match_type text;
     bounded_count integer;
+    punctuation_count integer;
 BEGIN
     SELECT ARRAY_AGG(match_type)
     INTO target_types
@@ -65,12 +72,22 @@ BEGIN
         RAISE EXCEPTION 'Unexpected match ordering or browseability: %', target_types;
     END IF;
 
-    SELECT creator->>'channel_name'
-    INTO short_result
+    SELECT creator->>'channel_name', match_type
+    INTO short_result, short_match_type
     FROM public.suggest_creators('xy', 8);
 
-    IF short_result IS DISTINCT FROM 'Xylophone' THEN
-        RAISE EXCEPTION 'Short searches should return exact handles only, got %', short_result;
+    IF short_result IS DISTINCT FROM 'Short Match Channel'
+       OR short_match_type IS DISTINCT FROM 'exact_handle' THEN
+        RAISE EXCEPTION 'Short searches should return exact handles only, got % / %',
+            short_result, short_match_type;
+    END IF;
+
+    SELECT COUNT(*)
+    INTO punctuation_count
+    FROM public.suggest_creators('!!!', 8);
+
+    IF punctuation_count <> 0 THEN
+        RAISE EXCEPTION 'Punctuation-only queries should return no suggestions: %', punctuation_count;
     END IF;
 
     SELECT COUNT(*)
