@@ -592,6 +592,63 @@ class TestCreatorsPage:
         assert "broad searches can take a few seconds" in r.text
         assert 'aria-label="Search creators"' in r.text
 
+    def test_search_form_preserves_search_and_filter_state(self):
+        """The GET search form must submit its current query and every facet."""
+        from fasthtml.common import to_xml
+        from views.creators import _render_filter_bar
+
+        class SearchFormParser(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.form_attributes = None
+                self.input_values = {}
+                self.in_search_form = False
+
+            def handle_starttag(self, tag, attrs):
+                attributes = dict(attrs)
+                if tag == "form" and attributes.get("id") == "creator-search-form":
+                    self.form_attributes = attributes
+                    self.in_search_form = True
+                elif self.in_search_form and tag == "input":
+                    self.input_values[attributes.get("name")] = attributes.get("value")
+
+            def handle_endtag(self, tag):
+                if tag == "form" and self.in_search_form:
+                    self.in_search_form = False
+
+        html = to_xml(
+            _render_filter_bar(
+                search="Mr Beast",
+                sort="views",
+                grade_filter="A+",
+                grade_counts={},
+                language_filter="es",
+                activity_filter="active",
+                age_filter="veteran",
+                country_filter="US",
+                category_filter="Gaming",
+                top_countries=[],
+                top_categories=[],
+                top_languages=[],
+            )
+        )
+        parser = SearchFormParser()
+        parser.feed(html)
+
+        assert parser.form_attributes is not None
+        assert parser.form_attributes.get("action") == "/creators"
+        assert parser.form_attributes.get("method", "").upper() == "GET"
+        assert parser.input_values == {
+            "search": "Mr Beast",
+            "sort": "views",
+            "grade": "A+",
+            "language": "es",
+            "activity": "active",
+            "age": "veteran",
+            "country": "US",
+            "category": "Gaming",
+        }
+
     def test_search_form_browser_interactions(self, client, monkeypatch):
         playwright = pytest.importorskip("playwright.sync_api")
         self._patch_creators_db(monkeypatch, expected_return_count=False)

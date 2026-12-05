@@ -558,6 +558,58 @@ def render_favourite_button(creator_id: str, is_favourited: bool = False) -> Div
 # ============================================================================
 
 
+def render_creator_search_suggestions(suggestions: list[dict]) -> Div:
+    """Render the bounded creator-search response as a lightweight HTML fragment."""
+    if not suggestions:
+        return Div(id="creator-search-suggestions")
+
+    items = []
+    for creator in suggestions:
+        channel_name = (creator.get("channel_name") or "Creator").strip()
+        handle = (creator.get("custom_url") or "").strip().lstrip("@")
+        subscribers = format_number(creator.get("current_subscribers") or 0)
+        thumbnail_url = creator.get("channel_thumbnail_url")
+        items.append(
+            A(
+                (
+                    Img(
+                        src=thumbnail_url,
+                        alt="",
+                        cls="size-9 rounded-full object-cover shrink-0",
+                    )
+                    if thumbnail_url
+                    else None
+                ),
+                Div(
+                    Span(channel_name, cls="block truncate font-medium text-foreground"),
+                    Span(
+                        f"@{handle}" if handle else "YouTube creator",
+                        cls="block truncate text-xs text-muted-foreground",
+                    ),
+                    cls="min-w-0 flex-1",
+                ),
+                Span(
+                    f"{subscribers} subscribers",
+                    cls="shrink-0 text-xs tabular-nums text-muted-foreground",
+                ),
+                href=creator_profile_url(creator),
+                aria_label=(
+                    f"{channel_name}, @{handle}, {subscribers} subscribers"
+                    if handle
+                    else f"{channel_name}, {subscribers} subscribers"
+                ),
+                cls="flex items-center gap-3 px-3 py-2 no-underline hover:bg-accent "
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+            )
+        )
+
+    return Div(
+        *items,
+        id="creator-search-suggestions",
+        cls="overflow-hidden rounded-lg border border-border bg-background shadow-sm",
+    )
+
+
 def render_filter_suggestions(
     dim: str,
     suggestions: list[tuple[str, str, int]],  # (value, display_label, count)

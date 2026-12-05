@@ -33,6 +33,7 @@ from db import (
     get_creator_add_request_status,
     get_creator_hero_stats,
     get_creator_rank,
+    get_creator_search_suggestions,
     get_creator_stats,
     get_creators,
     get_embedding_peers,
@@ -62,6 +63,7 @@ from views.creators import (
     render_add_creator_status_result,
     render_creator_preview,
     render_creator_profile_page,
+    render_creator_search_suggestions,
     render_creators_page,
     render_filter_suggestions,
 )
@@ -272,6 +274,15 @@ def creators_suggest_route(request):
             suggestions.append((cat_name, f"{emoji} {short}", count))
 
     return render_filter_suggestions(dim=dim, suggestions=suggestions, current=current)
+
+
+def creators_search_suggest_route(request):
+    """Return a bounded name/handle suggestion fragment for the search input."""
+    search = request.query_params.get("q", "").strip()
+    if not search or len(search) > 100:
+        return render_creator_search_suggestions([])
+    suggestions = get_creator_search_suggestions(search, limit=8)
+    return render_creator_search_suggestions(suggestions)
 
 
 def creators_route(request, is_authenticated: bool = False, user_id: str | None = None):
