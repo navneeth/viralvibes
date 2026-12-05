@@ -31,7 +31,9 @@ def test_suggestion_helper_calls_bounded_rpc_and_returns_compact_creator_rows(mo
             return RpcCall()
 
     monkeypatch.setattr(db, "supabase_client", Client())
-    monkeypatch.setattr(db, "_db_execute_readonly_without_read_timeout", lambda operation: operation())
+    monkeypatch.setattr(
+        db, "_db_execute_readonly_without_read_timeout", lambda operation: operation()
+    )
 
     suggestions = db.get_creator_search_suggestions("  MrBeast  ", limit=50)
 
