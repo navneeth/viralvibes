@@ -249,7 +249,12 @@ _APP_META = (
     Meta(name="viewport", content="width=device-width, initial-scale=1.0"),
 )
 _APP_HEAD_LINKS = (
-    Script(src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.7/dist/htmx.js"),
+    Script(
+        src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.7/dist/htmx.js",
+        integrity="sha384-yWakaGAFicqusuwOYEmoRjLNOC+6OFsdmwC2lbGQaRELtuVEqNzt11c2J711DeCZ",
+        crossorigin="anonymous",
+        defer=True,
+    ),
     Link(
         rel="stylesheet",
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@600;700&display=swap",
