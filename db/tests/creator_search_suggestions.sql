@@ -41,7 +41,8 @@ VALUES
     ('00000000-0000-0000-0000-000000000006', 'UC0000000000000000000006', 'Hidden Target', '@hiddentarget', 999999, 'pending'),
     ('00000000-0000-0000-0000-000000000007', 'UC0000000000000000000007', 'Zero Target', '@zerotarget', 0, 'synced'),
     ('00000000-0000-0000-0000-000000000008', 'UC0000000000000000000008', 'Xylophone', '@xylophone', 500, 'synced'),
-    ('00000000-0000-0000-0000-000000000009', 'UC0000000000000000000009', 'Short Match Channel', '@xy', 600, 'synced');
+    ('00000000-0000-0000-0000-000000000009', 'UC0000000000000000000009', 'Short Match Channel', '@xy', 600, 'synced'),
+    ('00000000-0000-0000-0000-000000000010', 'UC0000000000000000000010', 'Canonical Target', 'target', 20000, 'synced');
 
 INSERT INTO public.creators
     (id, channel_id, channel_name, custom_url, current_subscribers, sync_status)
@@ -54,11 +55,25 @@ SELECT
     'synced'
 FROM GENERATE_SERIES(1, 12) AS number;
 
+INSERT INTO public.creators
+    (id, channel_id, channel_name, custom_url, current_subscribers, sync_status)
+SELECT
+    ('20000000-0000-0000-0000-' || LPAD(number::text, 12, '0'))::uuid,
+    'UC' || LPAD((number + 100)::text, 22, '0'),
+    'Candidate needle creator ' || number,
+    '@candidate' || number,
+    CASE WHEN number = 33 THEN 1000000 ELSE number END,
+    'synced'
+FROM GENERATE_SERIES(1, 33) AS number;
+
 DO $$
 DECLARE
     target_types text[];
     short_result text;
     short_match_type text;
+    exact_handle_count integer;
+    canonical_handle_name text;
+    top_substring_name text;
     bounded_count integer;
     punctuation_count integer;
 BEGIN
@@ -70,6 +85,28 @@ BEGIN
         'exact_handle', 'exact_name', 'handle_prefix', 'name_prefix', 'name_substring'
     ]::text[] THEN
         RAISE EXCEPTION 'Unexpected match ordering or browseability: %', target_types;
+    END IF;
+
+    SELECT COUNT(*), MAX(creator->>'channel_name')
+    INTO exact_handle_count, canonical_handle_name
+    FROM public.suggest_creators('target', 8)
+    WHERE match_type = 'exact_handle';
+
+    IF exact_handle_count <> 1 OR canonical_handle_name <> 'Canonical Target' THEN
+        RAISE EXCEPTION 'Duplicate handles should resolve to the canonical row, got % / %',
+            exact_handle_count, canonical_handle_name;
+    END IF;
+
+    SELECT creator->>'channel_name'
+    INTO top_substring_name
+    FROM public.suggest_creators('needle', 8)
+    WHERE match_type = 'name_substring'
+    ORDER BY (creator->>'current_subscribers')::bigint DESC
+    LIMIT 1;
+
+    IF top_substring_name <> 'Candidate needle creator 33' THEN
+        RAISE EXCEPTION 'Substring suggestions should retain the highest-ranked match, got %',
+            top_substring_name;
     END IF;
 
     SELECT creator->>'channel_name', match_type

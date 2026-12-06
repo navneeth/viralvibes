@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlencode
 from fasthtml.common import *
 from monsterui.all import *
 
+from components.creator_search import CreatorSearchField
 from routes.admin import _is_admin  # ✅ Import admin check
 
 from .auth_dropdown import AuthDropdown
@@ -189,10 +190,123 @@ def NavComponent(oauth, req=None, sess=None, *, return_url: str | None = None):
             cls="flex items-center gap-2",
         )
 
+    desktop_search = Form(
+        Div(
+            CreatorSearchField(
+                input_id="global-creator-search-input",
+                suggestion_id="global-creator-search-suggestions",
+                placeholder="Find a creator…",
+                aria_label="Search creators by name or handle",
+                input_cls="w-full h-10 pl-10 pr-20 rounded-xl border border-border bg-background/80 "
+                "text-foreground text-sm placeholder:text-muted-foreground "
+                "focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary transition-shadow",
+                root_cls="relative w-full",
+            ),
+            Kbd(
+                "Ctrl / ⌘ K",
+                cls="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 border "
+                "border-border bg-muted/70 px-1.5 py-0.5 text-[10px] text-muted-foreground",
+            ),
+            cls="relative w-full",
+        ),
+        action="/creators",
+        method="get",
+        role="search",
+        cls="hidden xl:flex w-64 shrink-0",
+    )
+
+    mobile_search_dialog = Dialog(
+        Div(
+            Div(
+                Div(
+                    H2(
+                        "Search creators",
+                        id="global-creator-search-title",
+                        cls="text-lg font-semibold text-foreground",
+                    ),
+                    P(
+                        "Find a channel by name or handle.",
+                        cls="mt-1 text-sm text-muted-foreground",
+                    ),
+                    cls="min-w-0",
+                ),
+                Button(
+                    UkIcon("x", cls="size-5"),
+                    type="button",
+                    aria_label="Close creator search",
+                    onclick="document.getElementById('global-creator-search-sheet').close()",
+                    cls="inline-flex size-10 shrink-0 items-center justify-center rounded-full "
+                    "text-muted-foreground hover:bg-muted hover:text-foreground "
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                ),
+                cls="flex items-start justify-between gap-4",
+            ),
+            Form(
+                Div(
+                    CreatorSearchField(
+                        input_id="mobile-creator-search-input",
+                        suggestion_id="mobile-creator-search-suggestions",
+                        placeholder="Creator name or @handle",
+                        aria_label="Search creators by name or handle",
+                        include_behavior=False,
+                        root_cls="relative min-w-0 flex-1",
+                        input_cls="w-full h-12 pl-11 pr-3 rounded-xl border border-border "
+                        "bg-background text-foreground text-base placeholder:text-muted-foreground "
+                        "focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary",
+                    ),
+                    Button(
+                        UkIcon("search", cls="size-4"),
+                        "Search",
+                        type="submit",
+                        cls="inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-xl "
+                        "bg-primary px-4 text-sm font-semibold text-primary-foreground "
+                        "hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 "
+                        "focus-visible:ring-primary focus-visible:ring-offset-2",
+                    ),
+                    cls="flex items-start gap-2",
+                ),
+                action="/creators",
+                method="get",
+                role="search",
+                cls="mt-6",
+            ),
+        ),
+        id="global-creator-search-sheet",
+        aria_labelledby="global-creator-search-title",
+        cls="creator-search-sheet xl:hidden",
+    )
+
+    search_shortcut = Script(
+        """
+        const desktopInput = document.getElementById("global-creator-search-input");
+        const dialog = document.getElementById("global-creator-search-sheet");
+        const desktopBreakpoint = window.matchMedia("(min-width: 1280px)");
+        const closeDialogAtDesktop = () => {
+            if (!desktopBreakpoint.matches || !dialog.open) return;
+            dialog.close();
+        };
+        window.addEventListener("resize", closeDialogAtDesktop);
+        closeDialogAtDesktop();
+
+        document.addEventListener("keydown", (event) => {
+            if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== "k") return;
+            if (event.target.closest("input, textarea, select, [contenteditable='true']")) return;
+            event.preventDefault();
+            if (desktopInput && desktopInput.getClientRects().length) {
+                desktopInput.focus();
+                return;
+            }
+            dialog.showModal();
+            document.getElementById("mobile-creator-search-input").focus();
+        });
+        """
+    )
+
     # ============================================================================
     # Combine all nav items and build navbar
     # ============================================================================
     return NavBar(
+        desktop_search,
         *base_links,
         auth_section,
         brand=DivLAligned(
@@ -202,6 +316,21 @@ def NavComponent(oauth, req=None, sess=None, *, return_url: str | None = None):
                 "1M+ creators",
                 cls="hidden lg:inline-flex ml-2 px-2 py-0.5 text-xs font-medium bg-red-50 text-red-600 border border-red-100 rounded-full",
             ),
+            Button(
+                UkIcon("search", cls="size-5"),
+                type="button",
+                aria_label="Search creators",
+                aria_controls="global-creator-search-sheet",
+                aria_haspopup="dialog",
+                aria_keyshortcuts="Control+K Meta+K",
+                title="Search creators (Ctrl+K or Cmd+K)",
+                onclick="document.getElementById('global-creator-search-sheet').showModal(); document.getElementById('mobile-creator-search-input').focus()",
+                cls="xl:hidden inline-flex size-10 shrink-0 items-center justify-center rounded-full "
+                "text-gray-700 hover:bg-red-50 hover:text-red-600 focus-visible:outline-none "
+                "focus-visible:ring-2 focus-visible:ring-red-500",
+            ),
+            mobile_search_dialog,
+            search_shortcut,
         ),
         sticky=True,
         uk_scrollspy_nav=True,

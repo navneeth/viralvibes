@@ -96,6 +96,7 @@ def test_search_suggestion_endpoint_returns_canonical_profile_links(monkeypatch)
     assert 'id="creator-search-suggestions"' in response.text
     assert 'role="listbox"' in response.text
     assert 'aria-label="Creator search suggestions"' in response.text
+    assert "creator-search-option" in response.text
     assert 'href="/creators/@mrbeast"' in response.text
     assert "MrBeast" in response.text
     assert "529.0M subscribers" in response.text
@@ -134,9 +135,71 @@ def test_search_form_input_triggers_bounded_suggestions():
 
     assert parser.input_attributes is not None
     assert parser.input_attributes.get("name") == "search"
-    assert parser.input_attributes.get("hx-get") == "/creators/search-suggest"
+    assert parser.input_attributes.get("hx-get") == (
+        "/creators/search-suggest?target=creator-search-suggestions"
+    )
     assert parser.input_attributes.get("hx-target") == "#creator-search-suggestions"
     assert parser.input_attributes.get("hx-trigger") == "input changed delay:300ms"
     assert parser.input_attributes.get("hx-swap") == "outerHTML"
     assert parser.input_attributes.get("hx-sync") == "this:replace"
+    assert parser.input_attributes.get("role") == "combobox"
+    assert parser.input_attributes.get("aria-autocomplete") == "list"
+    assert parser.input_attributes.get("aria-controls") == "creator-search-suggestions"
     assert parser.has_suggestion_target
+    assert 'id="creator-search-suggestions"' in html
+    assert 'role="listbox"' in html
+
+
+def test_search_suggestion_endpoint_echoes_registered_target_only(monkeypatch):
+    import routes.creators as creator_routes
+    import main
+
+    monkeypatch.setattr(creator_routes, "get_creator_search_suggestions", lambda search, limit: [])
+
+    response = TestClient(main.app).get(
+        "/creators/search-suggest?search=MrBeast&target=global-creator-search-suggestions",
+        headers={"HX-Request": "true"},
+    )
+
+    assert response.status_code == 200
+    assert 'id="global-creator-search-suggestions"' in response.text
+
+    response = TestClient(main.app).get(
+        "/creators/search-suggest?search=MrBeast&target=%3Cscript%3E",
+        headers={"HX-Request": "true"},
+    )
+    assert 'id="creator-search-suggestions"' in response.text
+
+
+def test_global_search_nav_exposes_dialog_and_shortcut_accessibly():
+    from fasthtml.common import to_xml
+
+    from components.navigation import NavComponent
+
+    html = to_xml(NavComponent(None, None, {}))
+
+    assert 'id="global-creator-search-input"' in html
+    assert 'id="mobile-creator-search-input"' in html
+    assert 'id="global-creator-search-sheet"' in html
+    assert 'aria-labelledby="global-creator-search-title"' in html
+    assert 'id="global-creator-search-title"' in html
+    assert 'aria-keyshortcuts="Control+K Meta+K"' in html
+    assert "Ctrl / ⌘ K" in html
+    assert 'document.addEventListener("DOMContentLoaded", initialize, { once: true })' in html
+    assert 'new Event("htmx:abort")' in html
+    assert "event.detail.shouldSwap = false" in html
+    assert 'input.addEventListener("blur"' in html
+    assert '"htmx:responseError", "htmx:sendError", "htmx:timeout"' in html
+    assert 'window.addEventListener("resize", closeDialogAtDesktop)' in html
+
+
+def test_homepage_hero_uses_shared_creator_suggestions():
+    from fasthtml.common import to_xml
+
+    from components.cards import HeaderCard
+
+    html = to_xml(HeaderCard())
+
+    assert 'id="home-creator-search"' in html
+    assert 'aria-controls="home-creator-search-suggestions"' in html
+    assert 'hx-get="/creators/search-suggest?target=home-creator-search-suggestions"' in html

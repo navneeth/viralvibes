@@ -17,6 +17,10 @@ from fasthtml.common import *
 from fasthtml.common import RedirectResponse
 from monsterui.all import *
 
+from components.creator_search import (
+    CREATOR_SEARCH_SUGGESTION_TARGETS,
+    DEFAULT_CREATOR_SEARCH_TARGET,
+)
 from constants import BROWSEABLE_SYNC_STATUSES
 from controllers.auth_routes import require_auth, safe_local_return_url
 from db import (
@@ -279,10 +283,13 @@ def creators_suggest_route(request):
 def creators_search_suggest_route(request):
     """Return a bounded name/handle suggestion fragment for the search input."""
     search = request.query_params.get("q", request.query_params.get("search", "")).strip()
+    target_id = request.query_params.get("target", DEFAULT_CREATOR_SEARCH_TARGET)
+    if target_id not in CREATOR_SEARCH_SUGGESTION_TARGETS:
+        target_id = DEFAULT_CREATOR_SEARCH_TARGET
     if not search or len(search) > 100:
-        return render_creator_search_suggestions([])
+        return render_creator_search_suggestions([], target_id=target_id)
     suggestions = get_creator_search_suggestions(search, limit=8)
-    return render_creator_search_suggestions(suggestions)
+    return render_creator_search_suggestions(suggestions, target_id=target_id)
 
 
 def creators_route(request, is_authenticated: bool = False, user_id: str | None = None):

@@ -56,6 +56,7 @@ from db import calculate_creator_stats, get_creator_hero_stats
 from services.contact_extractor import extract_social_links
 from services.creator_topics import parse_creator_topics
 from components.add_creator import AddCreatorForm
+from components.creator_search import CreatorSearchField, DEFAULT_CREATOR_SEARCH_TARGET
 from components.video_deep_dive import render_video_deep_dive
 from components.buttons import (
     EstimatedBadge,
@@ -558,13 +559,16 @@ def render_favourite_button(creator_id: str, is_favourited: bool = False) -> Div
 # ============================================================================
 
 
-def render_creator_search_suggestions(suggestions: list[dict]) -> Div:
+def render_creator_search_suggestions(
+    suggestions: list[dict], target_id: str = DEFAULT_CREATOR_SEARCH_TARGET
+) -> Div:
     """Render the bounded creator-search response as a lightweight HTML fragment."""
     if not suggestions:
         return Div(
-            id="creator-search-suggestions",
+            id=target_id,
             role="listbox",
             aria_label="Creator search suggestions",
+            hidden=True,
         )
 
     items = []
@@ -602,18 +606,23 @@ def render_creator_search_suggestions(suggestions: list[dict]) -> Div:
                     if handle
                     else f"{channel_name}, {subscribers} subscribers"
                 ),
+                id=f"{target_id}-option-{len(items)}",
                 role="option",
-                cls="flex items-center gap-3 px-3 py-2 no-underline hover:bg-accent "
+                aria_selected="false",
+                tabindex="-1",
+                cls="creator-search-option flex items-center gap-3 px-3 py-2 no-underline hover:bg-accent "
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
             )
         )
 
     return Div(
         *items,
-        id="creator-search-suggestions",
+        id=target_id,
         role="listbox",
         aria_label="Creator search suggestions",
-        cls="overflow-hidden rounded-lg border border-border bg-background shadow-sm",
+        hidden=False,
+        cls="absolute left-0 right-0 top-full z-[70] mt-2 overflow-hidden rounded-xl "
+        "border border-border bg-background shadow-xl",
     )
 
 
@@ -1291,45 +1300,19 @@ def _render_filter_bar(
     )
     search_bar = Form(
         Div(
-            Div(
-                Div(
-                    UkIcon("search", cls="size-4 text-muted-foreground"),
-                    cls="absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none",
-                ),
-                Input(
-                    type="search",
-                    id="creator-search-input",
-                    name="search",
-                    placeholder="Search creators, niches, countries, categories…",
-                    value=search,
-                    autocomplete="off",
-                    aria_label="Search creators",
-                    hx_get="/creators/search-suggest",
-                    hx_target="#creator-search-suggestions",
-                    hx_swap="outerHTML",
-                    hx_trigger="input changed delay:300ms",
-                    hx_sync="this:replace",
-                    cls="w-full h-11 pl-10 pr-9 rounded-full border border-border bg-background "
-                    "text-foreground text-sm placeholder:text-muted-foreground/70 "
-                    "focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary "
-                    "transition-shadow",
-                    autofocus=bool(search),
-                ),
-                (
-                    A(
-                        "×",
-                        href=_clear_url,
-                        aria_label="Clear search",
-                        title="Clear search",
-                        cls="absolute right-3 top-1/2 -translate-y-1/2 size-5 flex items-center "
-                        "justify-center rounded-full bg-muted-foreground/20 "
-                        "hover:bg-muted-foreground/35 text-foreground text-sm font-bold "
-                        "leading-none no-underline transition-colors",
-                    )
-                    if search
-                    else None
-                ),
-                cls="relative flex-1 min-w-0",
+            CreatorSearchField(
+                input_id="creator-search-input",
+                suggestion_id=DEFAULT_CREATOR_SEARCH_TARGET,
+                placeholder="Search creators, niches, countries, categories…",
+                aria_label="Search creators",
+                value=search,
+                input_cls="w-full h-11 pl-10 pr-9 rounded-full border border-border bg-background "
+                "text-foreground text-sm placeholder:text-muted-foreground/70 "
+                "focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary "
+                "transition-shadow",
+                root_cls="relative flex-1 min-w-0",
+                clear_href=_clear_url if search else None,
+                autofocus=bool(search),
             ),
             Button(
                 "Search",
@@ -1340,11 +1323,6 @@ def _render_filter_bar(
                 "disabled:opacity-60 disabled:cursor-wait",
             ),
             cls="flex items-center gap-2",
-        ),
-        Div(
-            id="creator-search-suggestions",
-            role="listbox",
-            aria_label="Creator search suggestions",
         ),
         Div(
             Loading(cls=(LoadingT.ring, LoadingT.sm, "text-primary"), aria_hidden="true"),
