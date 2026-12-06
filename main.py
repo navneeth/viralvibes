@@ -249,6 +249,7 @@ _APP_META = (
     Meta(name="viewport", content="width=device-width, initial-scale=1.0"),
 )
 _APP_HEAD_LINKS = (
+    Script(src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.7/dist/htmx.js"),
     Link(
         rel="stylesheet",
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@600;700&display=swap",
@@ -452,6 +453,7 @@ hdrs += (
     Link(rel="stylesheet", href="/css/main.css?v=5"),
     Script(src="/js/index.js", defer=True),
     Script(src="/js/reveal.js", defer=True),
+    Script(src="/js/creator_search.js?v=1", defer=True),
 )
 
 if os.getenv("VERCEL") == "1" or os.getenv("ENABLE_VERCEL_INSIGHTS") == "1":

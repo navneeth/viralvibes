@@ -185,12 +185,34 @@ def test_global_search_nav_exposes_dialog_and_shortcut_accessibly():
     assert 'id="global-creator-search-title"' in html
     assert 'aria-keyshortcuts="Control+K Meta+K"' in html
     assert "Ctrl / ⌘ K" in html
-    assert 'document.addEventListener("DOMContentLoaded", initialize, { once: true })' in html
-    assert 'new Event("htmx:abort")' in html
-    assert "event.detail.shouldSwap = false" in html
-    assert 'input.addEventListener("blur"' in html
-    assert '"htmx:responseError", "htmx:sendError", "htmx:timeout"' in html
-    assert 'window.addEventListener("resize", closeDialogAtDesktop)' in html
+    assert html.count('data-creator-search="true"') == 2
+
+
+def test_creator_search_behavior_is_loaded_as_a_deferred_asset():
+    import main
+
+    search_scripts = [
+        header
+        for header in main.app.hdrs
+        if getattr(header, "attrs", {}).get("src") == "/js/creator_search.js?v=1"
+    ]
+
+    assert len(search_scripts) == 1
+    assert search_scripts[0].attrs.get("defer") is True
+
+    response = TestClient(main.app).get("/js/creator_search.js?v=1")
+    assert response.status_code == 200
+    assert "requestGenerations" in response.text
+
+
+def test_homepage_loads_htmx_and_creator_search_behavior():
+    import main
+
+    response = TestClient(main.app).get("/")
+
+    assert response.status_code == 200
+    assert "htmx.org@2.0.7/dist/htmx.js" in response.text
+    assert "/js/creator_search.js?v=1" in response.text
 
 
 def test_homepage_hero_uses_shared_creator_suggestions():
