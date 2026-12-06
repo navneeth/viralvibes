@@ -838,6 +838,60 @@
 
 .vv-search-hint strong { color: rgba(255, 255, 255, 0.76); font-weight: 600; }
 
+.creator-search-sheet {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: max(1rem, env(safe-area-inset-top)) 1rem max(1rem, env(safe-area-inset-bottom));
+  border: 0;
+  background: #fff;
+  color: #171717;
+}
+
+.creator-search-sheet::backdrop {
+  background: rgb(17 24 39 / 48%);
+  backdrop-filter: blur(4px);
+}
+
+html:has(dialog.creator-search-sheet[open]),
+body:has(dialog.creator-search-sheet[open]) {
+  overflow: hidden;
+}
+
+dialog.creator-search-sheet[open] {
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  margin: 0 !important;
+}
+
+@media (min-width: 768px) {
+  .creator-search-sheet {
+    inset: 12vh auto auto 50%;
+    width: min(40rem, calc(100vw - 2rem));
+    height: auto;
+    max-height: 76vh;
+    margin: 0 !important;
+    padding: 1.5rem;
+    border: 1px solid #e5e7eb;
+    border-radius: 0.875rem;
+    box-shadow: 0 24px 70px rgb(17 24 39 / 24%);
+    transform: translateX(-50%);
+  }
+
+  dialog.creator-search-sheet[open] {
+    inset: 12vh auto auto 50%;
+    width: min(40rem, calc(100vw - 2rem));
+    height: auto;
+    max-height: 76vh;
+    margin: 0;
+  }
+}
+
 /* ── CTA row ── */
 .vv-cta-row {
   display: flex;

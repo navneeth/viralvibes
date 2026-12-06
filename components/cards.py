@@ -10,6 +10,7 @@ from monsterui.all import *
 
 from components.base import STEPS_CLS, DivCentered, styled_div
 from components.buttons import FeaturePill, YouTubeBrandIcon, cta, paste_button, progress_meter
+from components.creator_search import CreatorSearchField
 from constants import (
     BENEFITS,
     CARD_BASE,
@@ -431,16 +432,15 @@ def HeaderCard() -> Div:
                             cls="vv-search-label",
                         ),
                         Div(
-                            UkIcon("search", cls="vv-search-icon", aria_hidden="true"),
-                            Input(
-                                id="home-creator-search",
-                                name="search",
-                                type="search",
+                            CreatorSearchField(
+                                input_id="home-creator-search",
+                                suggestion_id="home-creator-search-suggestions",
                                 placeholder="Creator name or @handle",
                                 aria_label="Search creators by name or handle",
-                                enterkeyhint="search",
+                                input_cls="vv-search-input",
+                                icon_cls="vv-search-icon",
+                                root_cls="relative flex-1 min-w-0",
                                 required=True,
-                                cls="vv-search-input",
                             ),
                             Button(
                                 "Search",

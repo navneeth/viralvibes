@@ -230,20 +230,11 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# Page rendering helper — used when a route must return an HTMLResponse
-# (e.g. to attach Cache-Control headers) while still producing a complete page
-# that includes the app-level CSS/JS from hdrs.
-#
-# Root-cause: Titled() returns a *tuple* of FT nodes. FastHTML's internal
-# _resp() assembles Html(Head(*hdrs, *head_nodes), Body(*body_nodes)) before
-# serialising. Calling to_xml() directly on the raw tuple skips that step,
-# so the output is a bare fragment with no CSS or JS.
-#
-# fast_app(meta=[...], head=Head(...)) items are injected by FastHTML's _resp()
-# pipeline — they are NOT part of hdrs. _render_page() bypasses _resp(), so
-# it must include them explicitly to produce structurally identical output.
-# The critical missing element is the viewport meta tag; without it mobile
-# browsers render the page at ~980px desktop width and scale it down.
+# Page rendering helper for routes that return HTMLResponse, such as cached
+# pages. It assembles the full document because this path bypasses FastHTML's
+# normal response pipeline. app.hdrs contains configured headers and framework
+# defaults; page-specific head nodes and fast_app(head=...) links are added
+# separately below.
 #
 # FastHTML elements are factory functions, NOT classes — use .tag string,
 # never isinstance(x, Title).
@@ -457,8 +448,8 @@ hdrs = Theme.red.headers(apex_charts=True)
 
 # Add custom CSS and JS to headers
 hdrs += (
-    # v=2 invalidates the old URL, which Vercel previously cached as immutable.
-    Link(rel="stylesheet", href="/css/main.css?v=3"),
+    # Bump this value when main.css changes; Vercel previously cached older URLs as immutable.
+    Link(rel="stylesheet", href="/css/main.css?v=4"),
     Script(src="/js/index.js", defer=True),
     Script(src="/js/reveal.js", defer=True),
 )
