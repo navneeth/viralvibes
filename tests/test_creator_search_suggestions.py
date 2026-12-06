@@ -1,5 +1,8 @@
+from html.parser import HTMLParser
+from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from starlette.testclient import TestClient
 
 
@@ -185,12 +188,97 @@ def test_global_search_nav_exposes_dialog_and_shortcut_accessibly():
     assert 'id="global-creator-search-title"' in html
     assert 'aria-keyshortcuts="Control+K Meta+K"' in html
     assert "Ctrl / ⌘ K" in html
-    assert 'document.addEventListener("DOMContentLoaded", initialize, { once: true })' in html
-    assert 'new Event("htmx:abort")' in html
-    assert "event.detail.shouldSwap = false" in html
-    assert 'input.addEventListener("blur"' in html
-    assert '"htmx:responseError", "htmx:sendError", "htmx:timeout"' in html
-    assert 'window.addEventListener("resize", closeDialogAtDesktop)' in html
+    assert html.count('data-creator-search="true"') == 2
+
+
+def test_creator_search_behavior_is_loaded_as_a_deferred_asset():
+    import main
+
+    search_scripts = [
+        header
+        for header in main.app.hdrs
+        if getattr(header, "attrs", {}).get("src") == "/js/creator_search.js?v=1"
+    ]
+
+    assert len(search_scripts) == 1
+    assert search_scripts[0].attrs.get("defer") is True
+
+    response = TestClient(main.app).get("/js/creator_search.js?v=1")
+    assert response.status_code == 200
+
+
+def test_homepage_loads_htmx_and_creator_search_behavior():
+    import main
+
+    response = TestClient(main.app).get("/")
+
+    assert response.status_code == 200
+
+    class ScriptParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.scripts = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "script":
+                self.scripts.append(dict(attrs))
+
+    parser = ScriptParser()
+    parser.feed(response.text)
+    htmx_scripts = [
+        script
+        for script in parser.scripts
+        if script.get("src") == "https://cdn.jsdelivr.net/npm/htmx.org@2.0.7/dist/htmx.js"
+    ]
+
+    assert len(htmx_scripts) == 1
+    assert htmx_scripts[0].get("integrity") == (
+        "sha384-yWakaGAFicqusuwOYEmoRjLNOC+6OFsdmwC2lbGQaRELtuVEqNzt11c2J711DeCZ"
+    )
+    assert htmx_scripts[0].get("crossorigin") == "anonymous"
+    assert "defer" in htmx_scripts[0]
+    assert "/js/creator_search.js?v=1" in response.text
+
+
+def test_creator_search_rejects_stale_suggestion_swaps():
+    playwright = pytest.importorskip("playwright.sync_api")
+    script_path = Path(__file__).resolve().parents[1] / "js" / "creator_search.js"
+
+    with playwright.sync_playwright() as browser_driver:
+        browser = browser_driver.chromium.launch()
+        try:
+            page = browser.new_page()
+            page.set_content(
+                '<input id="creator-search" data-creator-search="true" '
+                'aria-controls="suggestions" aria-expanded="false">'
+                '<div id="creator-search-status"></div>'
+                '<div id="suggestions" role="listbox" hidden></div>'
+            )
+            page.add_script_tag(path=str(script_path))
+
+            stale_swap_allowed = page.evaluate(
+                """() => {
+                    const input = document.getElementById("creator-search");
+                    const xhr = {};
+                    input.value = "old query";
+                    document.body.dispatchEvent(new CustomEvent("htmx:beforeRequest", {
+                        detail: { elt: input, xhr },
+                    }));
+                    input.value = "new query";
+                    input.dispatchEvent(new Event("input"));
+                    const detail = {
+                        target: document.getElementById("suggestions"),
+                        xhr,
+                        shouldSwap: true,
+                    };
+                    document.body.dispatchEvent(new CustomEvent("htmx:beforeSwap", { detail }));
+                    return detail.shouldSwap;
+                }"""
+            )
+
+            assert stale_swap_allowed is False
+        finally:
+            browser.close()
 
 
 def test_homepage_hero_uses_shared_creator_suggestions():

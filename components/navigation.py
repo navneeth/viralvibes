@@ -248,7 +248,6 @@ def NavComponent(oauth, req=None, sess=None, *, return_url: str | None = None):
                         suggestion_id="mobile-creator-search-suggestions",
                         placeholder="Creator name or @handle",
                         aria_label="Search creators by name or handle",
-                        include_behavior=False,
                         root_cls="relative min-w-0 flex-1",
                         input_cls="w-full h-12 pl-11 pr-3 rounded-xl border border-border "
                         "bg-background text-foreground text-base placeholder:text-muted-foreground "
