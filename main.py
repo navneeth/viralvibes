@@ -449,7 +449,7 @@ hdrs = Theme.red.headers(apex_charts=True)
 # Add custom CSS and JS to headers
 hdrs += (
     # Bump this value when main.css changes; Vercel previously cached older URLs as immutable.
-    Link(rel="stylesheet", href="/css/main.css?v=4"),
+    Link(rel="stylesheet", href="/css/main.css?v=5"),
     Script(src="/js/index.js", defer=True),
     Script(src="/js/reveal.js", defer=True),
 )

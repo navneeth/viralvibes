@@ -610,7 +610,7 @@ def render_creator_search_suggestions(
                 role="option",
                 aria_selected="false",
                 tabindex="-1",
-                cls="flex items-center gap-3 px-3 py-2 no-underline hover:bg-accent "
+                cls="creator-search-option flex items-center gap-3 px-3 py-2 no-underline hover:bg-accent "
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
             )
         )

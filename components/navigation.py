@@ -278,16 +278,24 @@ def NavComponent(oauth, req=None, sess=None, *, return_url: str | None = None):
 
     search_shortcut = Script(
         """
+        const desktopInput = document.getElementById("global-creator-search-input");
+        const dialog = document.getElementById("global-creator-search-sheet");
+        const desktopBreakpoint = window.matchMedia("(min-width: 1280px)");
+        const closeDialogAtDesktop = () => {
+            if (!desktopBreakpoint.matches || !dialog.open) return;
+            dialog.close();
+        };
+        window.addEventListener("resize", closeDialogAtDesktop);
+        closeDialogAtDesktop();
+
         document.addEventListener("keydown", (event) => {
             if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== "k") return;
             if (event.target.closest("input, textarea, select, [contenteditable='true']")) return;
             event.preventDefault();
-            const desktopInput = document.getElementById("global-creator-search-input");
             if (desktopInput && desktopInput.getClientRects().length) {
                 desktopInput.focus();
                 return;
             }
-            const dialog = document.getElementById("global-creator-search-sheet");
             dialog.showModal();
             document.getElementById("mobile-creator-search-input").focus();
         });

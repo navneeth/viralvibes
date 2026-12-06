@@ -857,6 +857,11 @@
   backdrop-filter: blur(4px);
 }
 
+.creator-search-option[aria-selected="true"] {
+  background-color: #fee2e2;
+  color: #991b1b;
+}
+
 html:has(dialog.creator-search-sheet[open]),
 body:has(dialog.creator-search-sheet[open]) {
   overflow: hidden;
@@ -870,6 +875,12 @@ dialog.creator-search-sheet[open] {
 }
 
 @media (min-width: 768px) {
+  dialog.creator-search-sheet #mobile-creator-search-suggestions {
+    position: static;
+    width: auto;
+    margin: 0.5rem 0 0;
+  }
+
   .creator-search-sheet {
     inset: 12vh auto auto 50%;
     width: min(40rem, calc(100vw - 2rem));

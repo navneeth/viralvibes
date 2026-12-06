@@ -96,6 +96,7 @@ def test_search_suggestion_endpoint_returns_canonical_profile_links(monkeypatch)
     assert 'id="creator-search-suggestions"' in response.text
     assert 'role="listbox"' in response.text
     assert 'aria-label="Creator search suggestions"' in response.text
+    assert "creator-search-option" in response.text
     assert 'href="/creators/@mrbeast"' in response.text
     assert "MrBeast" in response.text
     assert "529.0M subscribers" in response.text
@@ -184,6 +185,12 @@ def test_global_search_nav_exposes_dialog_and_shortcut_accessibly():
     assert 'id="global-creator-search-title"' in html
     assert 'aria-keyshortcuts="Control+K Meta+K"' in html
     assert "Ctrl / ⌘ K" in html
+    assert 'document.addEventListener("DOMContentLoaded", initialize, { once: true })' in html
+    assert 'new Event("htmx:abort")' in html
+    assert "event.detail.shouldSwap = false" in html
+    assert 'input.addEventListener("blur"' in html
+    assert '"htmx:responseError", "htmx:sendError", "htmx:timeout"' in html
+    assert 'window.addEventListener("resize", closeDialogAtDesktop)' in html
 
 
 def test_homepage_hero_uses_shared_creator_suggestions():

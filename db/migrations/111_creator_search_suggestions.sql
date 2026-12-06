@@ -5,8 +5,8 @@
 -- characters are restricted to exact handle matches, served by the normalized
 -- expression index from migration 036, so they cannot trigger a low-selectivity
 -- trigram scan. Longer queries use independently capped indexed match tiers;
--- substring tiers overfetch a bounded sample without sorting all matching rows,
--- and the final rank sort only sees a small candidate pool.
+-- substring tiers select their highest-subscriber bounded candidates, and the
+-- final rank sort only sees a small candidate pool.
 
 CREATE OR REPLACE FUNCTION public.suggest_creators(
     p_search text,
@@ -118,6 +118,7 @@ AS $$
           AND c.current_subscribers > 0
           AND c.sync_status IN ('synced', 'synced_partial')
           AND c.channel_name ILIKE '%' || p.escaped_q || '%' ESCAPE '\'
+            ORDER BY c.current_subscribers DESC NULLS LAST, c.id
         LIMIT 32
     ),
     handle_substring_candidates AS MATERIALIZED (
@@ -135,6 +136,7 @@ AS $$
           AND c.custom_url IS NOT NULL
           AND c.custom_url <> ''
           AND c.custom_url ILIKE '%' || p.escaped_q || '%' ESCAPE '\'
+            ORDER BY c.current_subscribers DESC NULLS LAST, c.id
         LIMIT 32
     ),
     candidate_pool AS (
@@ -146,9 +148,25 @@ AS $$
         UNION ALL SELECT * FROM handle_substring_candidates
     ),
     deduplicated AS (
-        SELECT DISTINCT ON (candidate_pool.id) candidate_pool.*
+        SELECT DISTINCT ON (
+            candidate_pool.custom_url IS NOT NULL AND candidate_pool.custom_url <> '',
+            CASE
+                WHEN candidate_pool.custom_url IS NOT NULL AND candidate_pool.custom_url <> ''
+                    THEN LOWER(LTRIM(candidate_pool.custom_url, '@'))
+                ELSE candidate_pool.id::text
+            END
+        ) candidate_pool.*
         FROM candidate_pool
-        ORDER BY candidate_pool.id, candidate_pool.match_rank
+        ORDER BY
+            candidate_pool.custom_url IS NOT NULL AND candidate_pool.custom_url <> '',
+            CASE
+                WHEN candidate_pool.custom_url IS NOT NULL AND candidate_pool.custom_url <> ''
+                    THEN LOWER(LTRIM(candidate_pool.custom_url, '@'))
+                ELSE candidate_pool.id::text
+            END,
+            candidate_pool.current_subscribers DESC NULLS LAST,
+            candidate_pool.id,
+            candidate_pool.match_rank
     )
     SELECT
         JSONB_BUILD_OBJECT(
