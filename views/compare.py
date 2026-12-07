@@ -19,6 +19,7 @@ from utils.creator_metrics import (
     get_language_name,
 )
 from views.creators import get_topic_category_emoji
+from components.creator_search import CreatorSearchField, COMPARE_CREATOR_SEARCH_TARGET
 from components.add_creator import AddCreatorForm
 from components.buttons import FxBadge, YtSourceBadge, EstimatedBadge, YoutubeChannelButton
 from utils.metric_provenance import CreatorProvenanceFooter, provenance_badge_for_label
@@ -270,8 +271,7 @@ def render_compare_pick_page(
     )
 
     # ── Search + add fallback ────────────────────────────────────────────
-    # Inline search navigates to /creators?a=<id> (compare-mode) so the
-    # selected creator's ID is threaded through to the profile link.
+    # Enter submits to /creators?a=<id>; autocomplete selections open the compare directly.
     # AddCreatorForm lets the user queue a missing creator without leaving.
     search_fallback = Div(
         Div(
@@ -281,20 +281,18 @@ def render_compare_pick_page(
             ),
             Form(
                 Div(
-                    UkIcon(
-                        "search",
-                        cls="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground pointer-events-none",
-                    ),
-                    Input(
-                        type="search",
-                        name="search",
+                    CreatorSearchField(
+                        input_id="compare-creator-search-input",
+                        suggestion_id=COMPARE_CREATOR_SEARCH_TARGET,
+                        suggestion_params={"a": str(id_a)},
                         placeholder="Search creators…",
-                        autocomplete="off",
-                        cls="w-full pl-8 pr-3 py-1.5 text-sm rounded-lg border border-border "
+                        aria_label="Search for a second creator by name or handle",
+                        input_cls="w-full pl-9 pr-3 py-1.5 text-sm rounded-lg border border-border "
                         "bg-background focus:outline-none focus:ring-2 focus:ring-primary/25",
+                        icon_cls="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground pointer-events-none",
+                        root_cls="relative min-w-0",
                     ),
                     Input(type="hidden", name="a", value=id_a),
-                    cls="relative",
                 ),
                 method="GET",
                 action="/creators",

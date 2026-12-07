@@ -18,6 +18,7 @@ from fasthtml.common import RedirectResponse
 from monsterui.all import *
 
 from components.creator_search import (
+    COMPARE_CREATOR_SEARCH_TARGET,
     CREATOR_SEARCH_SUGGESTION_TARGETS,
     DEFAULT_CREATOR_SEARCH_TARGET,
 )
@@ -290,10 +291,17 @@ def creators_search_suggest_route(request):
     target_id = request.query_params.get("target", DEFAULT_CREATOR_SEARCH_TARGET)
     if target_id not in CREATOR_SEARCH_SUGGESTION_TARGETS:
         target_id = DEFAULT_CREATOR_SEARCH_TARGET
+    compare_id = (
+        request.query_params.get("a", "").strip()
+        if target_id == COMPARE_CREATOR_SEARCH_TARGET
+        else ""
+    )
     if not search or len(search) > 100:
-        return render_creator_search_suggestions([], target_id=target_id)
+        return render_creator_search_suggestions([], target_id=target_id, compare_id=compare_id)
     suggestions = get_creator_search_suggestions(search, limit=8)
-    return render_creator_search_suggestions(suggestions, target_id=target_id)
+    return render_creator_search_suggestions(
+        suggestions, target_id=target_id, compare_id=compare_id
+    )
 
 
 def creators_route(request, is_authenticated: bool = False, user_id: str | None = None):
