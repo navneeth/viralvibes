@@ -118,7 +118,9 @@ def test_revenue_card_and_profile_use_same_ad_only_estimate():
 
     assert expected in card
     assert f"Confidence: {estimate.confidence.replace('_', ' ').capitalize()}" in card
+    assert f"Model: {estimate.model_version}" in card
     assert expected in profile
+    assert f"Model: {estimate.model_version}" in profile
     assert 'href="/methodology"' in card
     assert 'href="/methodology"' in profile
     assert "EST. AD REVENUE" in card
