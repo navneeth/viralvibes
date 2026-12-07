@@ -580,7 +580,11 @@ def render_creator_search_suggestions(
         channel_name = (creator.get("channel_name") or "Creator").strip()
         handle = (creator.get("custom_url") or "").strip().lstrip("@")
         if target_id == MONETIZATION_CREATOR_SEARCH_TARGET:
-            channel = str(creator.get("channel_id") or creator.get("custom_url") or "").strip()
+            channel = str(creator.get("channel_id") or "").strip()
+            if not channel:
+                channel = str(creator.get("custom_url") or "").strip()
+            if not channel:
+                continue
             href = f"/tools/youtube-monetization-checker?{urlencode({'channel': channel})}"
         else:
             href = creator_profile_url(creator)
@@ -622,6 +626,14 @@ def render_creator_search_suggestions(
                 cls="creator-search-option flex items-center gap-3 px-3 py-2 no-underline hover:bg-accent "
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
             )
+        )
+
+    if not items:
+        return Div(
+            id=target_id,
+            role="listbox",
+            aria_label="Creator search suggestions",
+            hidden=True,
         )
 
     return Div(

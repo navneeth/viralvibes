@@ -35,6 +35,7 @@ def test_parse_channel_input_supports_handle_url_and_uc_id():
     assert parse_channel_input("@MKBHD").kind == "handle"
     assert parse_channel_input("https://www.youtube.com/@MKBHD").kind == "handle"
     assert parse_channel_input("youtube.com/channel/UCaaaaaaaaaaaaaaaaaaaaaa").kind == "id"
+    assert parse_channel_input("Marques Brownlee").kind == "name"
 
 
 def test_monetization_checker_form_uses_shared_creator_search():
@@ -51,11 +52,13 @@ def test_monetization_checker_form_uses_shared_creator_search():
         'hx-get="/creators/search-suggest?target=monetization-creator-search-suggestions"' in html
     )
     assert 'id="monetization-creator-search-suggestions"' in html
+    assert "pl-10" in html
 
 
 def test_parse_channel_input_does_not_extract_bare_id_from_text():
-    with pytest.raises(MonetizationLookupError):
-        parse_channel_input("Compare UCaaaaaaaaaaaaaaaaaaaaaa now")
+    channel_input = parse_channel_input("Compare UCaaaaaaaaaaaaaaaaaaaaaa now")
+    assert channel_input.kind == "name"
+    assert channel_input.value == "Compare UCaaaaaaaaaaaaaaaaaaaaaa now"
 
 
 def test_parse_channel_input_rejects_video_url():
@@ -186,6 +189,7 @@ def test_route_uses_fresh_database_creator_without_api(monkeypatch):
 
 def test_route_queues_unknown_channel_for_worker(monkeypatch):
     monkeypatch.setattr(main, "find_creator_by_handle", lambda _handle: None)
+    monkeypatch.setattr(main, "get_creator_search_suggestions", lambda *_args, **_kwargs: [])
     queue = MagicMock(return_value=(True, "queued", None))
     monkeypatch.setattr(main, "queue_creator_add_request", queue)
 
@@ -195,6 +199,64 @@ def test_route_queues_unknown_channel_for_worker(monkeypatch):
     assert pending is True
     assert error == ""
     queue.assert_called_once_with("@NewChannel", None, source="monetization_checker")
+
+
+@pytest.mark.parametrize("channel_name", ["Marques Brownlee", "MKBHD"])
+def test_route_resolves_exact_channel_name_before_lookup(monkeypatch, channel_name):
+    now = datetime.now(timezone.utc).isoformat()
+    creator = {
+        "id": "creator-1",
+        "channel_id": "UCaaaaaaaaaaaaaaaaaaaaaa",
+        "channel_name": channel_name,
+        "current_subscribers": 700,
+        "current_view_count": 500000,
+        "current_video_count": 40,
+        "sync_status": "synced",
+        "archived_at": None,
+        "last_synced_at": now,
+        "recent_uploads_90d_checked_at": now,
+        "recent_uploads_90d_count": 3,
+    }
+    suggestions = MagicMock(return_value=[creator])
+    handle_lookup = MagicMock(return_value=None)
+    monkeypatch.setattr(main, "get_creator_search_suggestions", suggestions)
+    monkeypatch.setattr(main, "find_creator_by_handle", handle_lookup)
+    queue = MagicMock()
+    monkeypatch.setattr(main, "queue_creator_sync", queue)
+
+    response = TestClient(main.app).post(
+        "/tools/youtube-monetization-checker",
+        data={"channel": channel_name},
+    )
+
+    assert response.status_code == 200
+    assert "Public signals" in response.text
+    assert channel_name in response.text
+    suggestions.assert_called_once_with(channel_name, limit=8)
+    if channel_name == "MKBHD":
+        handle_lookup.assert_called_once_with(channel_name)
+    else:
+        handle_lookup.assert_not_called()
+    queue.assert_not_called()
+
+
+def test_route_does_not_queue_unmatched_channel_name(monkeypatch):
+    suggestions = MagicMock(return_value=[])
+    monkeypatch.setattr(main, "get_creator_search_suggestions", suggestions)
+    monkeypatch.setattr(main, "find_creator_by_handle", lambda _handle: None)
+    queue = MagicMock()
+    monkeypatch.setattr(main, "queue_creator_add_request", queue)
+
+    result, pending, error = main._lookup_monetization("Channel With No Match")
+
+    assert result is None
+    assert pending is False
+    assert (
+        error
+        == "No exact channel name match. Select a suggestion or enter a channel URL or @handle."
+    )
+    suggestions.assert_called_once_with("Channel With No Match", limit=8)
+    queue.assert_not_called()
 
 
 def test_stale_known_creator_queues_deduplicated_sync(monkeypatch):

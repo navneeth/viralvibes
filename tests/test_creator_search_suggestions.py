@@ -208,6 +208,25 @@ def test_monetization_suggestion_target_uses_channel_query_and_checker_link(monk
     assert suggestion_calls == [("Marques", 8)]
 
 
+def test_monetization_suggestion_omits_rows_without_channel_identifiers():
+    from fasthtml.common import to_xml
+
+    from components.creator_search import MONETIZATION_CREATOR_SEARCH_TARGET
+    from views.creators import render_creator_search_suggestions
+
+    html = to_xml(
+        render_creator_search_suggestions(
+            [{"id": "creator-1", "channel_name": "Missing identifiers"}],
+            target_id=MONETIZATION_CREATOR_SEARCH_TARGET,
+        )
+    )
+
+    assert f'id="{MONETIZATION_CREATOR_SEARCH_TARGET}"' in html
+    assert "hidden" in html
+    assert 'role="option"' not in html
+    assert "/tools/youtube-monetization-checker" not in html
+
+
 def test_global_search_nav_exposes_dialog_and_shortcut_accessibly():
     from fasthtml.common import to_xml
 

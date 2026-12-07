@@ -50,7 +50,7 @@ def monetization_checker_form(value: str = "", error: str = "") -> Div:
                     placeholder="Search by channel name, @handle, URL, or UC ID",
                     aria_label="Search YouTube channels by name or identifier",
                     root_cls="relative min-w-0 flex-1",
-                    input_cls="w-full rounded-lg border border-border bg-background px-4 py-3 text-base",
+                    input_cls="w-full rounded-lg border border-border bg-background pl-10 pr-4 py-3 text-base",
                     required=True,
                 ),
                 Button(
