@@ -120,7 +120,7 @@ from db import (
     supabase_client,
     upsert_playlist_stats,
 )
-from db_lists import resolve_category_slug, topic_category_slug
+from db_lists import CategorySlugLookupUnavailable, resolve_category_slug, topic_category_slug
 from routes.about import about_page_content
 from routes.admin import (
     admin_get,
@@ -206,7 +206,7 @@ from views.creators import (
 )
 from views.dashboard import render_full_dashboard
 from views.favourites import render_favourites_page
-from views.lists import _list_heart_btn, _unslugify
+from views.lists import _list_heart_btn
 from views.methodology import methodology_page_content
 from views.monetization_checker import (
     monetization_checker_page,
@@ -460,6 +460,21 @@ def _branded_not_found_response(req, sess) -> HTMLResponse:
         status_code=404,
         headers={"Cache-Control": "no-store"},
     )
+
+
+def _category_lookup_unavailable_response() -> HTMLResponse:
+    return HTMLResponse(
+        "Category data is temporarily unavailable.",
+        status_code=503,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _resolve_strict_category_slug(category_slug: str) -> tuple[str | None, bool]:
+    try:
+        return resolve_category_slug(category_slug, allow_fallback=False), False
+    except CategorySlugLookupUnavailable:
+        return None, True
 
 
 async def _not_found_exception_handler(req, exc: StarletteHTTPException) -> HTMLResponse:
@@ -1905,8 +1920,10 @@ def lists_country_detail(req, sess, country_code: str):
 @rt("/lists/country/{country_code}/more")
 def lists_country_more(req, sess, country_code: str):
     """HTMX partial — load more creators for a specific country."""
-    # Pass country_code from path parameter to ensure correct data
-    req.country_code = country_code.upper()
+    resolved_code = resolve_country_slug(country_code)
+    if not resolved_code:
+        return _branded_not_found_response(req, sess)
+    req.country_code = resolved_code
     return country_detail_more_route(req)
 
 
@@ -1973,7 +1990,9 @@ def lists_languages_explorer(req, sess):
 @rt("/lists/category/{category_slug}")
 def lists_category_detail(req, sess, category_slug: str):
     """Detailed creator rankings for a specific topic category."""
-    display_name = resolve_category_slug(category_slug, allow_fallback=False)
+    display_name, lookup_failed = _resolve_strict_category_slug(category_slug)
+    if lookup_failed:
+        return _category_lookup_unavailable_response()
     if not display_name:
         return _branded_not_found_response(req, sess)
 
@@ -2004,6 +2023,11 @@ def lists_category_detail(req, sess, category_slug: str):
 @rt("/lists/category/{category_slug}/more")
 def lists_category_more(req, sess, category_slug: str):
     """HTMX partial — load more creators for a specific category."""
+    display_name, lookup_failed = _resolve_strict_category_slug(category_slug)
+    if lookup_failed:
+        return _category_lookup_unavailable_response()
+    if not display_name:
+        return _branded_not_found_response(req, sess)
     req.category_slug = category_slug.lower()
     return category_detail_more_route(req)
 
@@ -2011,9 +2035,9 @@ def lists_category_more(req, sess, category_slug: str):
 @rt("/rankings/{category_slug}/{country_slug}")
 def rankings_category_country(req, sess, category_slug: str, country_slug: str):
     """Public SEO landing page for a category/country creator ranking."""
-    display_name = resolve_ranking_category_slug(category_slug) or resolve_category_slug(
-        category_slug, allow_fallback=False
-    )
+    display_name, lookup_failed = _resolve_strict_category_slug(category_slug)
+    if lookup_failed:
+        return _category_lookup_unavailable_response()
     country_code = resolve_country_slug(country_slug)
     if not display_name or not country_code:
         return _branded_not_found_response(req, sess)
@@ -2040,6 +2064,11 @@ def rankings_category_country(req, sess, category_slug: str, country_slug: str):
 @rt("/rankings/{category_slug}/{country_slug}/more")
 def rankings_category_country_more(req, sess, category_slug: str, country_slug: str):
     """HTMX partial — load more creators for a category/country ranking."""
+    display_name, lookup_failed = _resolve_strict_category_slug(category_slug)
+    if lookup_failed:
+        return _category_lookup_unavailable_response()
+    if not display_name or not resolve_country_slug(country_slug):
+        return _branded_not_found_response(req, sess)
     req.category_slug = category_slug.lower()
     req.country_slug = country_slug.lower()
     return ranking_detail_more_route(req)

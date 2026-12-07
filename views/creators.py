@@ -82,6 +82,7 @@ from components.seo import (
     MetaDescription,
     OgTags,
 )
+from db_lists import CategorySlugLookupUnavailable, resolve_category_slug
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +130,19 @@ def creator_profile_url(creator: dict) -> str:
         return f"/creators/@{handle}"
     creator_id = creator.get("id") or ""
     return f"/creator/{creator_id}" if creator_id else "/creators"
+
+
+def _category_list_href(category: str | None) -> str:
+    if not category or not category.strip():
+        return "/creators"
+
+    slug = slugify(category)
+    try:
+        if resolve_category_slug(slug, allow_fallback=False):
+            return f"/lists/category/{slug}"
+    except CategorySlugLookupUnavailable:
+        pass
+    return "/creators"
 
 
 # Brand-accurate colours keyed by Lucide icon name
@@ -3535,7 +3549,7 @@ def _render_similar_creators(
 
     # Determine the "See all" link — prefer category, fall back to country
     if category:
-        see_all_href = f"/lists/category/{slugify(category)}"
+        see_all_href = _category_list_href(category)
         see_all_label = f"{get_topic_category_emoji(category)} {category}"
     elif country_code:
         see_all_href = f"/lists/country/{country_code.lower()}"
@@ -3974,7 +3988,7 @@ def render_creator_profile_page(
                         (
                             _rank_chip(
                                 f"#{category_rank} {get_topic_category_emoji(primary_category)} {primary_category[:20]}",
-                                href=f"/lists/category/{slugify(primary_category)}",
+                                href=_category_list_href(primary_category),
                                 title=f"#{category_rank} by subscribers in {primary_category}",
                             )
                             if category_rank is not None and primary_category
@@ -4826,7 +4840,7 @@ def render_creator_profile_page(
                 Div(
                     A(
                         f"#{category_rank}",
-                        href=f"/lists/category/{slugify(primary_category)}",
+                        href=_category_list_href(primary_category),
                         cls="text-sm font-bold text-primary hover:underline no-underline",
                         title=f"Ranked #{category_rank} in {primary_category} by subscribers",
                     ),
@@ -4885,7 +4899,7 @@ def render_creator_profile_page(
             pills = [
                 A(
                     f"{get_topic_category_emoji(cat)} {cat}",
-                    href=f"/lists/category/{slugify(cat)}",
+                    href=_category_list_href(cat),
                     cls=f"text-xs font-medium no-underline hover:underline inline-flex items-center px-3 py-1 rounded-full {pill_palette[i % len(pill_palette)]}",
                 )
                 for i, cat in enumerate(parsed_cats)
@@ -5010,7 +5024,7 @@ def render_creator_profile_page(
             Div(*lb_rows, cls="space-y-0.5"),
             A(
                 f"See all {primary_category} creators →",
-                href=f"/lists/category/{slugify(primary_category)}",
+                href=_category_list_href(primary_category),
                 cls="mt-3 block text-xs text-primary hover:underline text-right",
             ),
             body_cls="p-5",

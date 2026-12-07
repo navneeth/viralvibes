@@ -277,7 +277,8 @@ class TestListPageTitleCounts:
         assert "(0 channels)" not in r.text
 
     @pytest.mark.parametrize("slug", ["comedy", "beauty", "education", "personal-finance"])
-    def test_unknown_category_slugs_return_branded_404(self, client, slug):
+    def test_unknown_category_slugs_return_branded_404(self, client, monkeypatch, slug):
+        monkeypatch.setattr(main, "_resolve_strict_category_slug", lambda _: (None, False))
         response = client.get(f"/lists/category/{slug}")
 
         assert response.status_code == 404
@@ -290,10 +291,20 @@ class TestListPageTitleCounts:
         assert "This page isn't here." in response.text
 
     @pytest.mark.parametrize(
-        "path",
-        ["/rankings/comedy/us", "/rankings/gaming/not-a-country"],
+        ("path", "resolved_category"),
+        [
+            ("/rankings/comedy/us", None),
+            ("/rankings/gaming/not-a-country", "Video game culture"),
+        ],
     )
-    def test_invalid_ranking_slugs_return_branded_404(self, client, path):
+    def test_invalid_ranking_slugs_return_branded_404(
+        self, client, monkeypatch, path, resolved_category
+    ):
+        monkeypatch.setattr(
+            main,
+            "_resolve_strict_category_slug",
+            lambda _: (resolved_category, False),
+        )
         response = client.get(path)
 
         assert response.status_code == 404
@@ -304,6 +315,49 @@ class TestListPageTitleCounts:
 
         assert response.status_code == 301
         assert response.headers["location"] == "/lists/country/us"
+
+    @pytest.mark.parametrize(
+        ("path", "resolved_category"),
+        [
+            ("/lists/country/zz/more", None),
+            ("/lists/category/comedy/more", None),
+            ("/rankings/comedy/us/more", None),
+            ("/rankings/gaming/not-a-country/more", "Video game culture"),
+        ],
+    )
+    def test_invalid_more_slugs_return_branded_404(
+        self, client, monkeypatch, path, resolved_category
+    ):
+        monkeypatch.setattr(
+            main,
+            "_resolve_strict_category_slug",
+            lambda _: (resolved_category, False),
+        )
+        response = client.get(path)
+
+        assert response.status_code == 404
+        assert "This page isn't here." in response.text
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/lists/category/unknown-niche",
+            "/rankings/unknown-niche/us",
+            "/lists/category/unknown-niche/more",
+            "/rankings/unknown-niche/us/more",
+        ],
+    )
+    def test_category_lookup_failure_returns_non_cacheable_503(self, client, monkeypatch, path):
+        from db_lists import CategorySlugLookupUnavailable
+
+        def unavailable(*_args, **_kwargs):
+            raise CategorySlugLookupUnavailable("unknown-niche")
+
+        monkeypatch.setattr(main, "resolve_category_slug", unavailable)
+        response = client.get(path)
+
+        assert response.status_code == 503
+        assert response.headers["cache-control"] == "no-store"
 
     def test_category_alias_redirects_to_canonical_url_preserving_query(self, client, monkeypatch):
         category_route = MagicMock(return_value=("", 10))
