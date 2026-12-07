@@ -3802,7 +3802,6 @@ def render_creator_profile_page(
         delta_pct=None,
         rank_line=None,
         label_badge=None,
-        detail_text=None,
     ):
         return Card(
             Div(
@@ -3827,11 +3826,6 @@ def render_creator_profile_page(
                     cls="flex items-baseline flex-wrap mt-1",
                 ),
                 rank_line,
-                (
-                    P(detail_text, cls="text-xs text-muted-foreground mt-1 break-words")
-                    if detail_text
-                    else None
-                ),
             ),
             cls=f"{bg_cls} border-0",
             body_cls="p-4",
@@ -4074,10 +4068,6 @@ def render_creator_profile_page(
             "text-emerald-600 dark:text-emerald-400",
             "bg-emerald-50 dark:bg-emerald-950/40",
             label_badge=EstimatedBadge(),
-            detail_text=(
-                f"Confidence: {revenue_estimate.confidence.replace('_', ' ').capitalize()}. "
-                f"Model: {revenue_estimate.model_version}."
-            ),
         ),
         cols_sm=2,
         cols_lg=4,
