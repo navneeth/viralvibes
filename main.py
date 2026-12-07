@@ -29,6 +29,7 @@ from fasthtml.common import *
 from fasthtml.common import RedirectResponse, Response
 from fasthtml.core import HtmxHeaders
 from monsterui.all import *
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import HTMLResponse, StreamingResponse
 from starlette.responses import Response as StarletteResponse
 
@@ -119,7 +120,7 @@ from db import (
     supabase_client,
     upsert_playlist_stats,
 )
-from db_lists import resolve_category_slug, topic_category_slug
+from db_lists import CategorySlugLookupUnavailable, resolve_category_slug, topic_category_slug
 from routes.about import about_page_content
 from routes.admin import (
     admin_get,
@@ -205,7 +206,7 @@ from views.creators import (
 )
 from views.dashboard import render_full_dashboard
 from views.favourites import render_favourites_page
-from views.lists import _list_heart_btn, _unslugify
+from views.lists import _list_heart_btn
 from views.methodology import methodology_page_content
 from views.monetization_checker import (
     monetization_checker_page,
@@ -378,6 +379,108 @@ def _creator_not_found_response(req, sess, message: str) -> HTMLResponse:
     return HTMLResponse(_render_page(page), status_code=404)
 
 
+def _branded_not_found_response(req, sess) -> HTMLResponse:
+    page = (
+        Title("Page Not Found - ViralVibes"),
+        Container(
+            NavComponent(oauth, req, sess),
+            Main(
+                Div(
+                    Div(
+                        Div(
+                            Img(
+                                src="/static/ViralVibes_Logo.png",
+                                alt="ViralVibes",
+                                cls="size-14 rounded-lg object-cover ring-1 ring-border",
+                            ),
+                            Div(
+                                P("ViralVibes", cls="font-semibold text-foreground"),
+                                P("Creator discovery", cls="text-xs text-muted-foreground"),
+                                cls="min-w-0",
+                            ),
+                            cls="flex items-center gap-3 mb-10",
+                        ),
+                        P(
+                            "404 / NOT FOUND",
+                            cls="font-mono text-sm font-semibold tracking-widest text-primary mb-3",
+                        ),
+                        H1(
+                            "This page isn't here.",
+                            cls="text-4xl sm:text-5xl font-bold text-foreground leading-tight mb-4",
+                        ),
+                        P(
+                            "The address may be off, or this page may have moved. Let's get you back to creators.",
+                            cls="max-w-lg text-base leading-relaxed text-muted-foreground mb-7",
+                        ),
+                        Div(
+                            A(
+                                UkIcon("users", cls="size-4"),
+                                "Explore creators",
+                                href="/creators",
+                                cls="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 "
+                                "text-sm font-semibold text-primary-foreground no-underline hover:opacity-90",
+                            ),
+                            A(
+                                UkIcon("house", cls="size-4"),
+                                "Go home",
+                                href="/",
+                                cls="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2.5 "
+                                "text-sm font-semibold text-foreground no-underline hover:bg-accent",
+                            ),
+                            cls="flex flex-wrap gap-3",
+                        ),
+                        cls="min-w-0",
+                    ),
+                    Div(
+                        Img(
+                            src="/assets/waves.svg",
+                            alt="",
+                            aria_hidden="true",
+                            cls="block h-auto w-full max-w-xl",
+                        ),
+                        Div(
+                            UkIcon("compass", cls="size-4 shrink-0 text-primary"),
+                            P(
+                                "No signal at this address",
+                                cls="text-sm font-medium text-foreground",
+                            ),
+                            cls="flex items-center justify-center gap-2 text-center",
+                        ),
+                        cls="flex flex-col items-center gap-2",
+                    ),
+                    cls="grid min-h-[65vh] grid-cols-1 items-center gap-10 py-12 md:grid-cols-2 md:gap-14",
+                ),
+                cls=ContainerT.xl,
+            ),
+            footer(responsive=True),
+        ),
+    )
+    return HTMLResponse(
+        _render_page(page),
+        status_code=404,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _category_lookup_unavailable_response() -> HTMLResponse:
+    return HTMLResponse(
+        "Category data is temporarily unavailable.",
+        status_code=503,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _resolve_strict_category_slug(category_slug: str) -> tuple[str | None, bool]:
+    try:
+        return resolve_category_slug(category_slug, allow_fallback=False), False
+    except CategorySlugLookupUnavailable:
+        return None, True
+
+
+async def _not_found_exception_handler(req, exc: StarletteHTTPException) -> HTMLResponse:
+    return _branded_not_found_response(req, req.scope.get("session", {}))
+
+
 # ============================================================================
 # Safety Constants
 # ============================================================================
@@ -537,6 +640,7 @@ app.favicon = "/static/favicon.ico"
 services = init_app_services(app)
 supabase_client = services["supabase_client"]
 oauth = services["oauth"]
+app.add_exception_handler(404, _not_found_exception_handler)
 
 # =============================================================================
 # Routes
@@ -1777,8 +1881,13 @@ def lists_more_languages(req, sess):
 @rt("/lists/country/{country_code}")
 def lists_country_detail(req, sess, country_code: str):
     """Detailed creator rankings for a specific country."""
-    canonical_code = country_code.lower()
-    if country_code != canonical_code:
+    requested_code = country_code
+    resolved_code = resolve_country_slug(country_code)
+    if not resolved_code:
+        return _branded_not_found_response(req, sess)
+
+    canonical_code = resolved_code.lower()
+    if requested_code != canonical_code:
         query = getattr(getattr(req, "url", None), "query", "")
         suffix = f"?{query}" if query else ""
         return RedirectResponse(
@@ -1786,6 +1895,7 @@ def lists_country_detail(req, sess, country_code: str):
             status_code=301,
         )
 
+    country_code = canonical_code
     country_name = get_country_name(country_code)
     page_content, total_count, degraded = country_detail_route(req, country_code)
     _count_suffix = f" (about {total_count:,} channels)" if total_count and not degraded else ""
@@ -1810,8 +1920,10 @@ def lists_country_detail(req, sess, country_code: str):
 @rt("/lists/country/{country_code}/more")
 def lists_country_more(req, sess, country_code: str):
     """HTMX partial — load more creators for a specific country."""
-    # Pass country_code from path parameter to ensure correct data
-    req.country_code = country_code.upper()
+    resolved_code = resolve_country_slug(country_code)
+    if not resolved_code:
+        return _branded_not_found_response(req, sess)
+    req.country_code = resolved_code
     return country_detail_more_route(req)
 
 
@@ -1878,13 +1990,18 @@ def lists_languages_explorer(req, sess):
 @rt("/lists/category/{category_slug}")
 def lists_category_detail(req, sess, category_slug: str):
     """Detailed creator rankings for a specific topic category."""
+    display_name, lookup_failed = _resolve_strict_category_slug(category_slug)
+    if lookup_failed:
+        return _category_lookup_unavailable_response()
+    if not display_name:
+        return _branded_not_found_response(req, sess)
+
     alias_category = resolve_ranking_category_slug(category_slug)
     if alias_category:
         canonical_slug = topic_category_slug(alias_category)
         if category_slug.lower() != canonical_slug:
             return _qs_redirect(f"/lists/category/{canonical_slug}", req)
 
-    display_name = resolve_category_slug(category_slug) or _unslugify(category_slug).title()
     page_content, total_count = category_detail_route(req, category_slug)
     _count_suffix = f" ({total_count:,} channels)" if total_count else ""
     _title = f"Top {display_name} YouTube Channels{_count_suffix} | ViralVibes"
@@ -1906,6 +2023,11 @@ def lists_category_detail(req, sess, category_slug: str):
 @rt("/lists/category/{category_slug}/more")
 def lists_category_more(req, sess, category_slug: str):
     """HTMX partial — load more creators for a specific category."""
+    display_name, lookup_failed = _resolve_strict_category_slug(category_slug)
+    if lookup_failed:
+        return _category_lookup_unavailable_response()
+    if not display_name:
+        return _branded_not_found_response(req, sess)
     req.category_slug = category_slug.lower()
     return category_detail_more_route(req)
 
@@ -1913,20 +2035,15 @@ def lists_category_more(req, sess, category_slug: str):
 @rt("/rankings/{category_slug}/{country_slug}")
 def rankings_category_country(req, sess, category_slug: str, country_slug: str):
     """Public SEO landing page for a category/country creator ranking."""
-    display_name = (
-        resolve_ranking_category_slug(category_slug)
-        or resolve_category_slug(category_slug)
-        or _unslugify(category_slug).title()
-    )
+    display_name, lookup_failed = _resolve_strict_category_slug(category_slug)
+    if lookup_failed:
+        return _category_lookup_unavailable_response()
     country_code = resolve_country_slug(country_slug)
-    country_name = (
-        get_country_name(country_code) if country_code else _unslugify(country_slug).title()
-    )
-    canonical_path = (
-        ranking_path(display_name, country_code)
-        if country_code
-        else f"/rankings/{category_slug.lower()}/{country_slug.lower()}"
-    )
+    if not display_name or not country_code:
+        return _branded_not_found_response(req, sess)
+
+    country_name = get_country_name(country_code)
+    canonical_path = ranking_path(display_name, country_code)
     _title = f"Top {display_name} YouTube Creators in {country_name} | ViralVibes"
     _desc = (
         f"Find top {display_name} YouTube creators in {country_name}, ranked by subscriber count. "
@@ -1947,6 +2064,11 @@ def rankings_category_country(req, sess, category_slug: str, country_slug: str):
 @rt("/rankings/{category_slug}/{country_slug}/more")
 def rankings_category_country_more(req, sess, category_slug: str, country_slug: str):
     """HTMX partial — load more creators for a category/country ranking."""
+    display_name, lookup_failed = _resolve_strict_category_slug(category_slug)
+    if lookup_failed:
+        return _category_lookup_unavailable_response()
+    if not display_name or not resolve_country_slug(country_slug):
+        return _branded_not_found_response(req, sess)
     req.category_slug = category_slug.lower()
     req.country_slug = country_slug.lower()
     return ranking_detail_more_route(req)
@@ -2880,12 +3002,10 @@ def about(req, sess):
     return _public_cached_response(sess, page, _CC_BLOG)
 
 
-def _comparison_page(slug: str, canonical_path: str):
+def _comparison_page(slug: str, canonical_path: str, req, sess):
     post = get_comparison_page(slug)
     if post is None:
-        return HTMLResponse(
-            "Page not found", status_code=404, headers={"Cache-Control": "no-store"}
-        )
+        return _branded_not_found_response(req, sess)
     title = f"{post.title} | ViralVibes"
     page = (
         Title(title),
@@ -2923,17 +3043,15 @@ def _comparison_page(slug: str, canonical_path: str):
 
 
 @rt("/alternatives")
-def alternatives():
-    return _comparison_page("alternatives", "/alternatives")
+def alternatives(req, sess):
+    return _comparison_page("alternatives", "/alternatives", req, sess)
 
 
 @rt("/vs/{slug}")
-def comparison_page(slug: str):
+def comparison_page(req, sess, slug: str):
     if slug not in COMPARISON_SLUGS:
-        return HTMLResponse(
-            "Page not found", status_code=404, headers={"Cache-Control": "no-store"}
-        )
-    return _comparison_page(slug, f"/vs/{slug}")
+        return _branded_not_found_response(req, sess)
+    return _comparison_page(slug, f"/vs/{slug}", req, sess)
 
 
 @rt("/blog")

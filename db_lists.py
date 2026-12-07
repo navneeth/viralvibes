@@ -269,9 +269,10 @@ _country_creators_cache_generation = 0
 
 
 def clear_category_creators_cache() -> None:
-    """Invalidate both category-creators caches (called after mv_category_counts refresh)."""
+    """Invalidate category data and slug caches after the category-count refresh."""
     _category_creators_cache.clear()
     _category_country_creators_cache.clear()
+    _category_slug_cache.update({"expires_at": 0.0, "map": {}})
 
 
 def clear_country_creators_cache() -> None:
@@ -286,14 +287,14 @@ _CATEGORY_SLUG_CACHE_TTL_S = 60 * 60
 _category_slug_cache: dict[str, object] = {"expires_at": 0.0, "map": {}}
 
 
-def _get_observed_topic_category_labels(limit: int = 2000) -> list[str]:
+def _get_observed_topic_category_labels(limit: int = 2000) -> tuple[list[str], bool]:
     """Return normalized topic labels currently observed in the DB.
 
     Unlike ``get_top_categories_with_counts()``, this helper intentionally
     returns raw observed labels so slug resolution can continue to learn
     non-fixed topics seen in legacy or long-tail data.
     """
-    observed = _fetch_top_counts(
+    observed, lookup_succeeded = _fetch_top_counts(
         "get_top_categories_with_counts",
         "category",
         _scan_categories_fallback,
@@ -306,27 +307,82 @@ def _get_observed_topic_category_labels(limit: int = 2000) -> list[str]:
         if label and label not in seen:
             seen.add(label)
             labels.append(label)
-    return labels
+    return labels, lookup_succeeded
 
 
-def _get_category_slug_map() -> dict[str, str]:
-    """Return ``{slug: canonical_name}`` for fixed and currently observed topics."""
+def _load_category_slug_map() -> tuple[dict[str, str], bool]:
+    """Load the topic slug map and report whether the observed lookup succeeded."""
     now = time.monotonic()
     expires_at = float(_category_slug_cache.get("expires_at") or 0.0)
     cached_map = _category_slug_cache.get("map")
     if isinstance(cached_map, dict) and now < expires_at:
-        return cached_map
+        return cached_map, True
+
+    observed_labels, lookup_succeeded = _get_observed_topic_category_labels(limit=2000)
+    if not lookup_succeeded:
+        if isinstance(cached_map, dict) and cached_map:
+            return cached_map, False
+        return dict(_FIXED_TOPIC_CATEGORY_SLUG_MAP), False
 
     slug_map: dict[str, str] = dict(_FIXED_TOPIC_CATEGORY_SLUG_MAP)
-    for label in _get_observed_topic_category_labels(limit=2000):
+    for label in observed_labels:
         slug_map.setdefault(topic_category_slug(label), label)
 
     _category_slug_cache["expires_at"] = now + _CATEGORY_SLUG_CACHE_TTL_S
     _category_slug_cache["map"] = slug_map
-    return slug_map
+    return slug_map, True
 
 
-def resolve_category_slug(slug: str) -> str | None:
+def _get_category_slug_map() -> dict[str, str]:
+    """Return ``{slug: canonical_name}`` for fixed and currently observed topics."""
+    return _load_category_slug_map()[0]
+
+
+class CategorySlugLookupUnavailable(RuntimeError):
+    """Raised when strict category validation cannot confirm a slug."""
+
+
+def _lookup_topic_category_label(category: str) -> tuple[bool, bool]:
+    """Check exact stored text-backed topic categories beyond the bounded map."""
+    supabase_client = _get_supabase_client()
+    if not supabase_client:
+        return False, False
+
+    label = _topic_category_label(category)
+    wiki_slug = _topic_category_wiki_slug(label)
+    patterns = [f'%"{_escape_ilike(label)}"%']
+    if wiki_slug:
+        patterns.append(f'%/wiki/{_escape_ilike(wiki_slug)}"%')
+    failed = False
+    for pattern in dict.fromkeys(patterns):
+        try:
+            response = (
+                supabase_client.table("creators")
+                .select("topic_categories")
+                .in_("sync_status", list(BROWSEABLE_SYNC_STATUSES))
+                .not_.is_("channel_name", "null")
+                .gt("current_subscribers", 0)
+                .ilike("topic_categories", pattern)
+                .limit(50)
+                .execute()
+            )
+        except Exception:
+            failed = True
+            logger.warning(
+                "Exact topic-category lookup failed for %r",
+                label,
+                exc_info=True,
+            )
+            continue
+
+        for row in response.data or []:
+            if label in _iter_normalized_topic_categories(row.get("topic_categories")):
+                return True, True
+
+    return False, not failed
+
+
+def resolve_category_slug(slug: str, *, allow_fallback: bool = True) -> str | None:
     """Map a URL slug, encoded label, or Wikipedia URL to a canonical label."""
     if not slug or not str(slug).strip():
         return None
@@ -345,7 +401,8 @@ def resolve_category_slug(slug: str) -> str | None:
     if fixed:
         return fixed
 
-    resolved = _get_category_slug_map().get(slug_key)
+    slug_map, _ = _load_category_slug_map()
+    resolved = slug_map.get(slug_key)
     if resolved:
         return resolved
 
@@ -354,7 +411,20 @@ def resolve_category_slug(slug: str) -> str | None:
     fallback_label = _topic_category_label(raw.replace("-", " "))
     if not fallback_label:
         return None
-    return fallback_label[0].upper() + fallback_label[1:]
+    fallback_label = fallback_label[0].upper() + fallback_label[1:]
+
+    if allow_fallback:
+        return fallback_label
+
+    exists, exact_lookup_succeeded = _lookup_topic_category_label(fallback_label)
+    if not exact_lookup_succeeded:
+        raise CategorySlugLookupUnavailable(slug_key)
+    if not exists:
+        return None
+
+    if isinstance(slug_map, dict):
+        slug_map[slug_key] = fallback_label
+    return fallback_label
 
 
 def _apply_browseable_constraints(query):
@@ -1691,9 +1761,9 @@ def get_new_channels(limit: int = 20) -> list[dict]:
 def _fetch_top_counts(
     rpc_name: str,
     key_name: str,
-    fallback: Callable[[int], list[tuple[str, int]]],
+    fallback: Callable[[int], tuple[list[tuple[str, int]], bool]],
     limit: int,
-) -> list[tuple[str, int]]:
+) -> tuple[list[tuple[str, int]], bool]:
     """
     Dispatch a count-aggregation RPC, falling back to *fallback* on failure.
 
@@ -1709,14 +1779,14 @@ def _fetch_top_counts(
     supabase_client = _get_supabase_client()
     if not supabase_client:
         logger.warning("[Lists] No Supabase client - returning empty list")
-        return []
+        return [], False
 
     try:
         resp = _rpc_with_retry(supabase_client, rpc_name, {"p_limit": limit})
         if resp.data:
-            return [(row[key_name], row["creator_count"]) for row in resp.data]
+            return [(row[key_name], row["creator_count"]) for row in resp.data], True
         logger.warning("[Lists] %s RPC returned no data", rpc_name)
-        return []
+        return [], True
 
     except Exception as e:
         # Log at ERROR so fallback activation is visible in monitoring dashboards.
@@ -2143,7 +2213,7 @@ def suggest_primary_categories(q: str, limit: int = 8) -> list[tuple[str, int]]:
         return []
 
 
-def _scan_categories_fallback(limit: int) -> list[tuple[str, int]]:
+def _scan_categories_fallback(limit: int) -> tuple[list[tuple[str, int]], bool]:
     """
     Client-side fallback for get_top_categories_with_counts (RPC unavailable).
 
@@ -2154,7 +2224,7 @@ def _scan_categories_fallback(limit: int) -> list[tuple[str, int]]:
     supabase_client = _get_supabase_client()
     if not supabase_client:
         logger.warning("[Lists] No Supabase client - returning empty list")
-        return []
+        return [], False
 
     try:
         response = (
@@ -2171,10 +2241,10 @@ def _scan_categories_fallback(limit: int) -> list[tuple[str, int]]:
         for row in response.data or []:
             for clean in _iter_normalized_topic_categories(row.get("topic_categories")):
                 category_counts[clean] = category_counts.get(clean, 0) + 1
-        return sorted(category_counts.items(), key=lambda x: x[1], reverse=True)[:limit]
+        return sorted(category_counts.items(), key=lambda x: x[1], reverse=True)[:limit], True
     except Exception as e:
         logger.exception("Error in categories scan fallback: %s", e)
-        return []
+        return [], False
 
 
 def get_country_groups(offset: int = 0, limit: int = 8, creators_per_group: int = 5) -> list[dict]:

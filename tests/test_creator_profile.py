@@ -19,6 +19,30 @@ from starlette.testclient import TestClient
 import main
 
 
+def test_profile_category_link_uses_supported_list_or_creator_discovery(monkeypatch):
+    from views import creators as creator_views
+
+    monkeypatch.setattr(
+        creator_views,
+        "resolve_category_slug",
+        lambda slug, *, allow_fallback: "Music" if slug == "music" else None,
+    )
+
+    assert creator_views._category_list_href("Music") == "/lists/category/music"
+    assert creator_views._category_list_href("People & Blogs") == "/creators"
+
+
+def test_profile_category_link_falls_back_when_category_lookup_is_unavailable(monkeypatch):
+    from views import creators as creator_views
+
+    def unavailable(*_args, **_kwargs):
+        raise creator_views.CategorySlugLookupUnavailable("unknown")
+
+    monkeypatch.setattr(creator_views, "resolve_category_slug", unavailable)
+
+    assert creator_views._category_list_href("Music") == "/creators"
+
+
 @pytest.mark.parametrize(
     "status,archived,channel_name,expected",
     [

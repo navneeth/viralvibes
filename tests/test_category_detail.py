@@ -172,15 +172,20 @@ def test_topic_category_jsonb_value_non_catalog_label_returns_empty():
 def test_resolve_category_slug_matches_slugify_catalogue(monkeypatch):
     monkeypatch.setattr(
         db_lists,
-        "_get_category_slug_map",
-        lambda: {
-            "lifestyle-sociology": "Lifestyle (sociology)",
-            "music": "Music",
-        },
+        "_load_category_slug_map",
+        lambda: (
+            {
+                "lifestyle-sociology": "Lifestyle (sociology)",
+                "music": "Music",
+            },
+            True,
+        ),
     )
+    monkeypatch.setattr(db_lists, "_lookup_topic_category_label", lambda _: (False, True))
     assert db_lists.resolve_category_slug("lifestyle-sociology") == "Lifestyle (sociology)"
     assert db_lists.resolve_category_slug("music") == "Music"
     assert db_lists.resolve_category_slug("unknown-niche") == "Unknown niche"
+    assert db_lists.resolve_category_slug("unknown-niche", allow_fallback=False) is None
 
 
 @pytest.mark.parametrize(
@@ -197,6 +202,7 @@ def test_resolve_category_slug_matches_slugify_catalogue(monkeypatch):
 )
 def test_resolve_category_slug_supports_approved_ranking_aliases(slug, canonical_label):
     assert db_lists.resolve_category_slug(slug) == canonical_label
+    assert db_lists.resolve_category_slug(slug, allow_fallback=False) == canonical_label
 
 
 @pytest.mark.parametrize(
@@ -206,7 +212,7 @@ def test_resolve_category_slug_supports_approved_ranking_aliases(slug, canonical
 def test_resolve_category_slug_uses_fallback_for_unmapped_aliases(
     monkeypatch, slug, fallback_label
 ):
-    monkeypatch.setattr(db_lists, "_get_category_slug_map", lambda: {})
+    monkeypatch.setattr(db_lists, "_load_category_slug_map", lambda: ({}, True))
 
     assert db_lists.resolve_category_slug(slug) == fallback_label
 
@@ -222,13 +228,90 @@ def test_get_category_slug_map_learns_observed_non_fixed_labels(monkeypatch):
     monkeypatch.setattr(
         db_lists,
         "_fetch_top_counts",
-        lambda *args, **kwargs: [("Unexpected category", 7)],
+        lambda *args, **kwargs: ([("Unexpected category", 7)], True),
     )
-    monkeypatch.setattr(db_lists, "_category_slug_cache", {"expires_at": 0.0, "map": {}})
+    monkeypatch.setattr(
+        db_lists,
+        "_category_slug_cache",
+        {"expires_at": 0.0, "map": {}, "negative": set()},
+    )
 
     slug_map = db_lists._get_category_slug_map()
 
     assert slug_map["unexpected-category"] == "Unexpected category"
+
+
+def test_category_slug_map_preserves_stale_labels_without_caching_failure(monkeypatch):
+    cached_map = {"legacy-category": "Legacy Category"}
+    cache = {"expires_at": 0.0, "map": cached_map}
+    monkeypatch.setattr(db_lists, "_category_slug_cache", cache)
+    monkeypatch.setattr(db_lists, "_get_observed_topic_category_labels", lambda **_: ([], False))
+
+    slug_map, lookup_succeeded = db_lists._load_category_slug_map()
+
+    assert slug_map == cached_map
+    assert lookup_succeeded is False
+    assert cache["expires_at"] == 0.0
+
+
+def test_strict_category_slug_resolves_long_tail_label_by_exact_lookup(monkeypatch):
+    monkeypatch.setattr(db_lists, "_load_category_slug_map", lambda: ({}, True))
+    monkeypatch.setattr(db_lists, "_lookup_topic_category_label", lambda _: (True, True))
+    monkeypatch.setattr(
+        db_lists,
+        "_category_slug_cache",
+        {"expires_at": 0.0, "map": {}, "negative": set()},
+    )
+
+    assert db_lists.resolve_category_slug("long-tail-category", allow_fallback=False) == (
+        "Long tail category"
+    )
+
+
+def test_strict_category_slug_rejects_only_confirmed_absence(monkeypatch):
+    monkeypatch.setattr(db_lists, "_load_category_slug_map", lambda: ({}, True))
+    monkeypatch.setattr(db_lists, "_lookup_topic_category_label", lambda _: (False, True))
+    monkeypatch.setattr(
+        db_lists,
+        "_category_slug_cache",
+        {"expires_at": 0.0, "map": {}, "negative": set()},
+    )
+
+    assert db_lists.resolve_category_slug("unknown-niche", allow_fallback=False) is None
+
+
+def test_strict_category_slug_raises_when_cold_lookup_fails(monkeypatch):
+    monkeypatch.setattr(db_lists, "_load_category_slug_map", lambda: ({}, False))
+    monkeypatch.setattr(db_lists, "_lookup_topic_category_label", lambda _: (False, False))
+
+    with pytest.raises(db_lists.CategorySlugLookupUnavailable):
+        db_lists.resolve_category_slug("possibly-valid", allow_fallback=False)
+
+
+def test_exact_category_lookup_uses_text_search_and_normalized_equality(monkeypatch):
+    from types import SimpleNamespace
+
+    client = MagicMock()
+    table = MagicMock()
+    query = MagicMock()
+    client.table.return_value = table
+    table.select.return_value = query
+    query.in_.return_value = query
+    query.not_.is_.return_value = query
+    query.gt.return_value = query
+    query.ilike.return_value = query
+    query.limit.return_value = query
+    query.execute.return_value = SimpleNamespace(
+        data=[{"topic_categories": '["https://en.wikipedia.org/wiki/Long_tail_category"]'}]
+    )
+    monkeypatch.setattr(db_lists, "_get_supabase_client", lambda: client)
+
+    exists, lookup_succeeded = db_lists._lookup_topic_category_label("Long tail category")
+
+    assert exists is True
+    assert lookup_succeeded is True
+    query.ilike.assert_called_once()
+    query.contains.assert_not_called()
 
 
 def test_get_topic_category_creators_empty_category_returns_empty(monkeypatch):
@@ -531,11 +614,14 @@ def test_clear_category_creators_cache_clears_both_dicts(monkeypatch):
     """clear_category_creators_cache() empties both category cache dicts."""
     monkeypatch.setattr(db_lists, "_category_creators_cache", {"key1": (0.0, [])})
     monkeypatch.setattr(db_lists, "_category_country_creators_cache", {"key2": (0.0, [])})
+    slug_cache = {"expires_at": 123.0, "map": {"music": "Music"}}
+    monkeypatch.setattr(db_lists, "_category_slug_cache", slug_cache)
 
     db_lists.clear_category_creators_cache()
 
     assert db_lists._category_creators_cache == {}
     assert db_lists._category_country_creators_cache == {}
+    assert slug_cache == {"expires_at": 0.0, "map": {}}
 
 
 def test_clear_top_countries_cache_clears_country_detail_cache(monkeypatch):
