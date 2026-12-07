@@ -95,6 +95,7 @@ from db import (
     find_creator_by_id,
     get_cached_playlist_stats,
     get_creator_add_request_status,
+    get_creator_search_suggestions,
     get_creator_sync_job_status,
     get_creator_stats,
     get_estimated_stats,
@@ -2627,13 +2628,30 @@ def privacy(req, sess):
     return _public_cached_response(sess, page, _CC_BLOG)
 
 
+def _find_monetization_creator(channel_input):
+    if channel_input.kind == "id":
+        return find_creator_by_channel_id(channel_input.value)
+
+    if channel_input.kind == "handle":
+        creator = find_creator_by_handle(channel_input.value)
+        if creator:
+            return creator
+    elif channel_input.kind != "name":
+        return None
+
+    normalized_name = channel_input.value.strip().casefold()
+    exact_matches = [
+        candidate
+        for candidate in get_creator_search_suggestions(channel_input.value, limit=8)
+        if str(candidate.get("channel_name") or "").strip().casefold() == normalized_name
+    ]
+    return exact_matches[0] if len(exact_matches) == 1 else None
+
+
 def _lookup_monetization(channel: str):
     """Read worker results or queue a bounded worker job for missing/stale data."""
     channel_input = parse_channel_input(channel)
-    if channel_input.kind == "id":
-        creator = find_creator_by_channel_id(channel_input.value)
-    else:
-        creator = find_creator_by_handle(channel_input.value)
+    creator = _find_monetization_creator(channel_input)
 
     if creator:
         result = build_creator_signals_from_creator(channel, creator)
@@ -2642,6 +2660,13 @@ def _lookup_monetization(channel: str):
         if not queue_creator_sync(str(creator["id"]), source="monetization_checker"):
             return None, False, "The checker is busy right now. Please try again later."
         return None, True, ""
+
+    if channel_input.kind == "name":
+        return (
+            None,
+            False,
+            "No exact channel name match. Select a suggestion or enter a channel URL or @handle.",
+        )
 
     queue_input = channel_input.value
     queued, message, creator_id = queue_creator_add_request(
@@ -2660,13 +2685,11 @@ def _lookup_monetization(channel: str):
 def _lookup_monetization_status(channel: str) -> dict:
     """Read current checker state without enqueuing or mutating any jobs."""
     channel_input = parse_channel_input(channel)
-    creator = (
-        find_creator_by_channel_id(channel_input.value)
-        if channel_input.kind == "id"
-        else find_creator_by_handle(channel_input.value)
-    )
+    creator = _find_monetization_creator(channel_input)
     request_status = None
     if not creator:
+        if channel_input.kind == "name":
+            return {"status": "failed"}
         request_status = get_creator_add_request_status(channel_input.value)
         if request_status and request_status.get("creator_id"):
             creator = find_creator_by_id(str(request_status["creator_id"]))

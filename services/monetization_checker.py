@@ -86,6 +86,15 @@ def parse_channel_input(raw: str) -> _ChannelInput:
     if re.fullmatch(r"[A-Za-z0-9._-]{3,100}", value):
         return _ChannelInput("handle", value)
 
+    if (
+        len(value) <= 100
+        and not value.startswith("@")
+        and "://" not in value
+        and "\n" not in value
+        and "\r" not in value
+    ):
+        return _ChannelInput("name", value)
+
     raise MonetizationLookupError("Enter a valid YouTube channel URL, @handle, or UC channel ID.")
 
 

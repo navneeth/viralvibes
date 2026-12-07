@@ -56,7 +56,11 @@ from db import calculate_creator_stats, get_creator_hero_stats
 from services.contact_extractor import extract_social_links
 from services.creator_topics import parse_creator_topics
 from components.add_creator import AddCreatorForm
-from components.creator_search import CreatorSearchField, DEFAULT_CREATOR_SEARCH_TARGET
+from components.creator_search import (
+    CreatorSearchField,
+    DEFAULT_CREATOR_SEARCH_TARGET,
+    MONETIZATION_CREATOR_SEARCH_TARGET,
+)
 from components.video_deep_dive import render_video_deep_dive
 from components.buttons import (
     EstimatedBadge,
@@ -575,6 +579,15 @@ def render_creator_search_suggestions(
     for creator in suggestions:
         channel_name = (creator.get("channel_name") or "Creator").strip()
         handle = (creator.get("custom_url") or "").strip().lstrip("@")
+        if target_id == MONETIZATION_CREATOR_SEARCH_TARGET:
+            channel = str(creator.get("channel_id") or "").strip()
+            if not channel:
+                channel = str(creator.get("custom_url") or "").strip()
+            if not channel:
+                continue
+            href = f"/tools/youtube-monetization-checker?{urlencode({'channel': channel})}"
+        else:
+            href = creator_profile_url(creator)
         subscribers = format_number(creator.get("current_subscribers") or 0)
         thumbnail_url = creator.get("channel_thumbnail_url")
         items.append(
@@ -600,7 +613,7 @@ def render_creator_search_suggestions(
                     f"{subscribers} subscribers",
                     cls="shrink-0 text-xs tabular-nums text-muted-foreground",
                 ),
-                href=creator_profile_url(creator),
+                href=href,
                 aria_label=(
                     f"{channel_name}, @{handle}, {subscribers} subscribers"
                     if handle
@@ -613,6 +626,14 @@ def render_creator_search_suggestions(
                 cls="creator-search-option flex items-center gap-3 px-3 py-2 no-underline hover:bg-accent "
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
             )
+        )
+
+    if not items:
+        return Div(
+            id=target_id,
+            role="listbox",
+            aria_label="Creator search suggestions",
+            hidden=True,
         )
 
     return Div(

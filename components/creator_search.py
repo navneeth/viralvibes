@@ -6,12 +6,14 @@ from fasthtml.common import A, Div, Input
 from monsterui.all import UkIcon
 
 DEFAULT_CREATOR_SEARCH_TARGET = "creator-search-suggestions"
+MONETIZATION_CREATOR_SEARCH_TARGET = "monetization-creator-search-suggestions"
 CREATOR_SEARCH_SUGGESTION_TARGETS = frozenset(
     {
         DEFAULT_CREATOR_SEARCH_TARGET,
         "global-creator-search-suggestions",
         "mobile-creator-search-suggestions",
         "home-creator-search-suggestions",
+        MONETIZATION_CREATOR_SEARCH_TARGET,
     }
 )
 
@@ -19,6 +21,7 @@ CREATOR_SEARCH_SUGGESTION_TARGETS = frozenset(
 def CreatorSearchField(
     *,
     input_id: str,
+    input_name: str = "search",
     suggestion_id: str,
     placeholder: str,
     aria_label: str,
@@ -42,7 +45,7 @@ def CreatorSearchField(
             Input(
                 type="search",
                 id=input_id,
-                name="search",
+                name=input_name,
                 value=value,
                 placeholder=placeholder,
                 aria_label=aria_label,
