@@ -78,6 +78,20 @@ def test_comparison_content_can_be_replaced_and_unknown_slugs_are_not_published(
     assert client.get("/vs/social-blade").status_code == 404
 
 
+@pytest.mark.parametrize("path", ["/vs/not-a-comparison", "/route-that-does-not-exist"])
+def test_not_found_responses_use_branded_page_and_no_store(path):
+    response = TestClient(main.app).get(path)
+
+    assert response.status_code == 404
+    assert response.headers["cache-control"] == "no-store"
+    assert "This page isn't here." in response.text
+    assert "Explore creators" in response.text
+    assert 'href="/"' in response.text
+    assert 'src="/static/ViralVibes_Logo.png"' in response.text
+    assert 'src="/assets/waves.svg"' in response.text
+    assert response.headers["content-type"].startswith("text/html")
+
+
 @pytest.mark.parametrize(
     "publication_date,is_published",
     [

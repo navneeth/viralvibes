@@ -326,7 +326,7 @@ def _get_category_slug_map() -> dict[str, str]:
     return slug_map
 
 
-def resolve_category_slug(slug: str) -> str | None:
+def resolve_category_slug(slug: str, *, allow_fallback: bool = True) -> str | None:
     """Map a URL slug, encoded label, or Wikipedia URL to a canonical label."""
     if not slug or not str(slug).strip():
         return None
@@ -348,6 +348,9 @@ def resolve_category_slug(slug: str) -> str | None:
     resolved = _get_category_slug_map().get(slug_key)
     if resolved:
         return resolved
+
+    if not allow_fallback:
+        return None
 
     # Backward compatibility for unknown-but-valid labels: degrade to the
     # best normalized label rather than generating a mangled display title.

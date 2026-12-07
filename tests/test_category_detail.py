@@ -181,6 +181,7 @@ def test_resolve_category_slug_matches_slugify_catalogue(monkeypatch):
     assert db_lists.resolve_category_slug("lifestyle-sociology") == "Lifestyle (sociology)"
     assert db_lists.resolve_category_slug("music") == "Music"
     assert db_lists.resolve_category_slug("unknown-niche") == "Unknown niche"
+    assert db_lists.resolve_category_slug("unknown-niche", allow_fallback=False) is None
 
 
 @pytest.mark.parametrize(
@@ -197,6 +198,7 @@ def test_resolve_category_slug_matches_slugify_catalogue(monkeypatch):
 )
 def test_resolve_category_slug_supports_approved_ranking_aliases(slug, canonical_label):
     assert db_lists.resolve_category_slug(slug) == canonical_label
+    assert db_lists.resolve_category_slug(slug, allow_fallback=False) == canonical_label
 
 
 @pytest.mark.parametrize(

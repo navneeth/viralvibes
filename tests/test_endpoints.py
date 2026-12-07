@@ -276,6 +276,35 @@ class TestListPageTitleCounts:
         assert r.status_code == 200
         assert "(0 channels)" not in r.text
 
+    @pytest.mark.parametrize("slug", ["comedy", "beauty", "education", "personal-finance"])
+    def test_unknown_category_slugs_return_branded_404(self, client, slug):
+        response = client.get(f"/lists/category/{slug}")
+
+        assert response.status_code == 404
+        assert "This page isn't here." in response.text
+
+    def test_invalid_country_slug_returns_branded_404(self, client):
+        response = client.get("/lists/country/zz")
+
+        assert response.status_code == 404
+        assert "This page isn't here." in response.text
+
+    @pytest.mark.parametrize(
+        "path",
+        ["/rankings/comedy/us", "/rankings/gaming/not-a-country"],
+    )
+    def test_invalid_ranking_slugs_return_branded_404(self, client, path):
+        response = client.get(path)
+
+        assert response.status_code == 404
+        assert "This page isn't here." in response.text
+
+    def test_country_name_slug_redirects_to_canonical_country_code(self, client):
+        response = client.get("/lists/country/united-states", follow_redirects=False)
+
+        assert response.status_code == 301
+        assert response.headers["location"] == "/lists/country/us"
+
     def test_category_alias_redirects_to_canonical_url_preserving_query(self, client, monkeypatch):
         category_route = MagicMock(return_value=("", 10))
         monkeypatch.setattr(main, "category_detail_route", category_route)
