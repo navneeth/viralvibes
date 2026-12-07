@@ -51,6 +51,7 @@ AUTH_SKIP_ROUTE_PATTERNS: list[str] = [
     # Browse routes — guests can explore without signing in.
     # Persistence (save/export) is soft-gated per-action, not at route level.
     "/creators",
+    "/creators/search-suggest",
     r"/creators/top(?:/[^/]+)?/?",
     r"/rankings/[^/]+/[^/]+(?:/more)?/?",
     r"/blog(?:/[^/]+)?/?",
