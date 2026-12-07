@@ -37,6 +37,22 @@ def test_parse_channel_input_supports_handle_url_and_uc_id():
     assert parse_channel_input("youtube.com/channel/UCaaaaaaaaaaaaaaaaaaaaaa").kind == "id"
 
 
+def test_monetization_checker_form_uses_shared_creator_search():
+    from fasthtml.common import to_xml
+
+    from views.monetization_checker import monetization_checker_form
+
+    html = to_xml(monetization_checker_form(value="@MKBHD"))
+
+    assert 'id="channel"' in html
+    assert 'name="channel"' in html
+    assert 'value="@MKBHD"' in html
+    assert (
+        'hx-get="/creators/search-suggest?target=monetization-creator-search-suggestions"' in html
+    )
+    assert 'id="monetization-creator-search-suggestions"' in html
+
+
 def test_parse_channel_input_does_not_extract_bare_id_from_text():
     with pytest.raises(MonetizationLookupError):
         parse_channel_input("Compare UCaaaaaaaaaaaaaaaaaaaaaa now")

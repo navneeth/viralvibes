@@ -282,7 +282,11 @@ def creators_suggest_route(request):
 
 def creators_search_suggest_route(request):
     """Return a bounded name/handle suggestion fragment for the search input."""
-    search = request.query_params.get("q", request.query_params.get("search", "")).strip()
+    search = (
+        request.query_params.get("q")
+        or request.query_params.get("search")
+        or request.query_params.get("channel", "")
+    ).strip()
     target_id = request.query_params.get("target", DEFAULT_CREATOR_SEARCH_TARGET)
     if target_id not in CREATOR_SEARCH_SUGGESTION_TARGETS:
         target_id = DEFAULT_CREATOR_SEARCH_TARGET

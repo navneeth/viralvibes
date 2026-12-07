@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from fasthtml.common import A, Button, Div, Form, H1, H2, Img, Input, Label, P, Progress, Span
 
+from components.creator_search import CreatorSearchField, MONETIZATION_CREATOR_SEARCH_TARGET
 from services.monetization_checker import CreatorSignals, StudioMetrics, YPPTargetComparison
 
 
@@ -41,14 +42,16 @@ def monetization_checker_form(value: str = "", error: str = "") -> Div:
         Form(
             Label("YouTube channel", for_="channel", cls="block text-sm font-semibold mb-2"),
             Div(
-                Input(
-                    id="channel",
-                    name="channel",
-                    type="text",
+                CreatorSearchField(
+                    input_id="channel",
+                    input_name="channel",
+                    suggestion_id=MONETIZATION_CREATOR_SEARCH_TARGET,
                     value=value,
-                    placeholder="@MKBHD, youtube.com/@MKBHD, or a UC channel ID",
+                    placeholder="Search by channel name, @handle, URL, or UC ID",
+                    aria_label="Search YouTube channels by name or identifier",
+                    root_cls="relative min-w-0 flex-1",
+                    input_cls="w-full rounded-lg border border-border bg-background px-4 py-3 text-base",
                     required=True,
-                    cls="w-full rounded-lg border border-border bg-background px-4 py-3 text-base",
                 ),
                 Button(
                     "Check public signals",
