@@ -236,7 +236,7 @@ def main() -> None:
             {
                 "p_limit": args.priority_batch,
                 "p_min_subscribers": 0,
-                "p_max_queue": 1000,
+                "p_max_queue": 10000,
                 "p_dry_run": args.priority_preview,
             },
         ).execute()

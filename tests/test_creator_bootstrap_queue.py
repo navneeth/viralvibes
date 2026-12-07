@@ -436,7 +436,7 @@ def test_bootstrap_shared_scheduler_replaces_legacy_passes(monkeypatch, preview,
         bootstrap.main()
     client.rpc.assert_called_once_with(
         "enqueue_creator_syncs",
-        {"p_limit": 700, "p_min_subscribers": 0, "p_max_queue": 1000, "p_dry_run": preview},
+        {"p_limit": 700, "p_min_subscribers": 0, "p_max_queue": 10000, "p_dry_run": preview},
     )
     legacy.assert_not_called()
 
@@ -613,7 +613,7 @@ def test_bootstrap_queues_without_automatically_archiving_terminal_creators(monk
 
     client.rpc.assert_called_once_with(
         "enqueue_creator_syncs",
-        {"p_limit": 700, "p_min_subscribers": 0, "p_max_queue": 1000, "p_dry_run": False},
+        {"p_limit": 700, "p_min_subscribers": 0, "p_max_queue": 10000, "p_dry_run": False},
     )
     client.table.assert_not_called()
 
@@ -636,7 +636,7 @@ def test_bootstrap_can_opt_in_to_terminal_archival(monkeypatch):
     archive.assert_called_once_with()
     client.rpc.assert_called_once_with(
         "enqueue_creator_syncs",
-        {"p_limit": 700, "p_min_subscribers": 0, "p_max_queue": 1000, "p_dry_run": False},
+        {"p_limit": 700, "p_min_subscribers": 0, "p_max_queue": 10000, "p_dry_run": False},
     )
 
 

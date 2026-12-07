@@ -900,3 +900,10 @@ psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/tests/creator_sync_health.sql
 It applies 070-072 and checks dry-run safety, repeated calls, priority order, queue
 limits, eligibility parity, retry backfill/time zones, runnable wait age, and RPC
 permissions. Fixtures deliberately refuse to overwrite existing application tables.
+
+The recovery scheduler and scaled enqueue ceiling are tested separately on an
+empty, disposable database:
+
+```bash
+psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/tests/creator_recovery_scheduler.sql
+```
