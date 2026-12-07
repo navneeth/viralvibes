@@ -2188,6 +2188,10 @@ def _build_performance_metrics(
                     f"Confidence: {revenue_estimate.confidence.replace('_', ' ').capitalize()}",
                     cls="text-xs text-green-600 dark:text-green-400",
                 ),
+                P(
+                    f"Model: {revenue_estimate.model_version}",
+                    cls="text-xs text-green-600 dark:text-green-400",
+                ),
                 P("/month scenario range", cls="text-xs text-green-600 dark:text-green-400"),
                 cls="flex flex-col items-center",
             ),

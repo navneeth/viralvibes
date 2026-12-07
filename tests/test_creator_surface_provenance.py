@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from html.parser import HTMLParser
 from fasthtml.common import to_xml
 
 from utils.blueprint import CreatorSignals
@@ -101,6 +102,55 @@ def test_compare_page_carries_yt_fx_and_est_badges():
     assert "YouTube API" in html
 
 
+def _text_for_class(markup: str, target_class: str) -> str:
+    class ElementTextParser(HTMLParser):
+        _void_elements = {
+            "area",
+            "base",
+            "br",
+            "col",
+            "embed",
+            "hr",
+            "img",
+            "input",
+            "link",
+            "meta",
+            "param",
+            "source",
+            "track",
+            "wbr",
+        }
+
+        def __init__(self):
+            super().__init__()
+            self.stack = []
+            self.target_depth = None
+            self.text = []
+
+        def handle_starttag(self, tag, attrs):
+            classes = dict(attrs).get("class", "").split()
+            if self.target_depth is None and target_class in classes:
+                self.target_depth = len(self.stack)
+            if tag not in self._void_elements:
+                self.stack.append(tag)
+
+        def handle_endtag(self, tag):
+            if tag in self.stack:
+                while self.stack:
+                    if self.stack.pop() == tag:
+                        break
+            if self.target_depth == len(self.stack):
+                self.target_depth = None
+
+        def handle_data(self, data):
+            if self.target_depth is not None:
+                self.text.append(data)
+
+    parser = ElementTextParser()
+    parser.feed(markup)
+    return " ".join(parser.text)
+
+
 def test_revenue_card_and_profile_use_same_ad_only_estimate():
     from utils.revenue_model import estimate_creator_ad_revenue
     from views.creators import (
@@ -115,10 +165,15 @@ def test_revenue_card_and_profile_use_same_ad_only_estimate():
     expected = _format_ad_revenue_range(estimate)
     card = to_xml(_render_creator_card(creator))
     profile = to_xml(render_creator_profile_page(creator))
+    revenue_tile = _text_for_class(card, "bg-green-50")
+    revenue_panel = _text_for_class(profile, "dark:bg-emerald-950/30")
 
-    assert expected in card
-    assert f"Confidence: {estimate.confidence.replace('_', ' ').capitalize()}" in card
-    assert expected in profile
+    assert expected in revenue_tile
+    assert f"Confidence: {estimate.confidence.replace('_', ' ').capitalize()}" in revenue_tile
+    assert f"Model: {estimate.model_version}" in revenue_tile
+    assert expected in revenue_panel
+    assert f"Confidence: {estimate.confidence.replace('_', ' ')}." in revenue_panel
+    assert f"Model: {estimate.model_version}." in revenue_panel
     assert 'href="/methodology"' in card
     assert 'href="/methodology"' in profile
     assert "EST. AD REVENUE" in card
