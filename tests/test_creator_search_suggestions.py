@@ -227,6 +227,65 @@ def test_monetization_suggestion_omits_rows_without_channel_identifiers():
     assert "/tools/youtube-monetization-checker" not in html
 
 
+def test_compare_search_field_carries_creator_a_in_suggestion_request():
+    from fasthtml.common import to_xml
+
+    from views.compare import render_compare_pick_page
+
+    html = to_xml(
+        render_compare_pick_page(
+            {"id": "creator-a", "channel_name": "Creator A"},
+            similar_creators=[],
+            embedding_peers=[],
+        )
+    )
+
+    assert 'id="compare-creator-search-input"' in html
+    assert (
+        'hx-get="/creators/search-suggest?target=compare-creator-search-suggestions&amp;a=creator-a"'
+        in html
+    )
+    assert 'name="a" value="creator-a"' in html
+
+
+def test_compare_suggestion_links_selected_creator_and_omits_self(monkeypatch):
+    import routes.creators as creator_routes
+    import main
+
+    creator_a_id = "11111111-1111-4111-8111-111111111111"
+    creator_b_id = "22222222-2222-4222-8222-222222222222"
+    monkeypatch.setattr(
+        creator_routes,
+        "get_creator_search_suggestions",
+        lambda _search, limit: [
+            {"id": creator_a_id, "channel_name": "Creator A"},
+            {"id": creator_b_id, "channel_name": "Creator B"},
+            {"channel_name": "Missing ID"},
+        ],
+    )
+
+    response = TestClient(main.app).get(
+        "/creators/search-suggest?search=Creator&target=compare-creator-search-suggestions"
+        f"&a={creator_a_id}",
+        headers={"HX-Request": "true"},
+    )
+
+    assert response.status_code == 200
+    assert 'id="compare-creator-search-suggestions"' in response.text
+    option_links = []
+
+    class OptionLinkParser(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            values = dict(attrs)
+            if tag == "a" and values.get("role") == "option":
+                option_links.append(values.get("href"))
+
+    parser = OptionLinkParser()
+    parser.feed(response.text)
+    assert option_links == [f"/compare?a={creator_a_id}&b={creator_b_id}"]
+    assert "Missing ID" not in response.text
+
+
 def test_global_search_nav_exposes_dialog_and_shortcut_accessibly():
     from fasthtml.common import to_xml
 

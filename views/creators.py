@@ -57,6 +57,7 @@ from services.contact_extractor import extract_social_links
 from services.creator_topics import parse_creator_topics
 from components.add_creator import AddCreatorForm
 from components.creator_search import (
+    COMPARE_CREATOR_SEARCH_TARGET,
     CreatorSearchField,
     DEFAULT_CREATOR_SEARCH_TARGET,
     MONETIZATION_CREATOR_SEARCH_TARGET,
@@ -564,7 +565,9 @@ def render_favourite_button(creator_id: str, is_favourited: bool = False) -> Div
 
 
 def render_creator_search_suggestions(
-    suggestions: list[dict], target_id: str = DEFAULT_CREATOR_SEARCH_TARGET
+    suggestions: list[dict],
+    target_id: str = DEFAULT_CREATOR_SEARCH_TARGET,
+    compare_id: str = "",
 ) -> Div:
     """Render the bounded creator-search response as a lightweight HTML fragment."""
     if not suggestions:
@@ -579,7 +582,12 @@ def render_creator_search_suggestions(
     for creator in suggestions:
         channel_name = (creator.get("channel_name") or "Creator").strip()
         handle = (creator.get("custom_url") or "").strip().lstrip("@")
-        if target_id == MONETIZATION_CREATOR_SEARCH_TARGET:
+        if target_id == COMPARE_CREATOR_SEARCH_TARGET:
+            creator_id = str(creator.get("id") or "").strip()
+            if not compare_id or not creator_id or creator_id == compare_id:
+                continue
+            href = f"/compare?{urlencode({'a': compare_id, 'b': creator_id})}"
+        elif target_id == MONETIZATION_CREATOR_SEARCH_TARGET:
             channel = str(creator.get("channel_id") or "").strip()
             if not channel:
                 channel = str(creator.get("custom_url") or "").strip()

@@ -1,15 +1,17 @@
 """Shared creator autocomplete field used by search surfaces."""
 
-from urllib.parse import quote
+from urllib.parse import urlencode
 
 from fasthtml.common import A, Div, Input
 from monsterui.all import UkIcon
 
 DEFAULT_CREATOR_SEARCH_TARGET = "creator-search-suggestions"
+COMPARE_CREATOR_SEARCH_TARGET = "compare-creator-search-suggestions"
 MONETIZATION_CREATOR_SEARCH_TARGET = "monetization-creator-search-suggestions"
 CREATOR_SEARCH_SUGGESTION_TARGETS = frozenset(
     {
         DEFAULT_CREATOR_SEARCH_TARGET,
+        COMPARE_CREATOR_SEARCH_TARGET,
         "global-creator-search-suggestions",
         "mobile-creator-search-suggestions",
         "home-creator-search-suggestions",
@@ -23,6 +25,7 @@ def CreatorSearchField(
     input_id: str,
     input_name: str = "search",
     suggestion_id: str,
+    suggestion_params: dict[str, str] | None = None,
     placeholder: str,
     aria_label: str,
     value: str = "",
@@ -38,6 +41,8 @@ def CreatorSearchField(
     """Render a search input with shared suggestions and keyboard behavior."""
     if suggestion_id not in CREATOR_SEARCH_SUGGESTION_TARGETS:
         raise ValueError(f"Unsupported creator-search target: {suggestion_id}")
+    query_params = {"target": suggestion_id, **(suggestion_params or {})}
+    query_params["target"] = suggestion_id
 
     return Div(
         Div(
@@ -59,7 +64,7 @@ def CreatorSearchField(
                 spellcheck="false",
                 enterkeyhint="search",
                 data_creator_search="true",
-                hx_get=f"/creators/search-suggest?target={quote(suggestion_id, safe='')}",
+                hx_get=f"/creators/search-suggest?{urlencode(query_params)}",
                 hx_target=f"#{suggestion_id}",
                 hx_swap="outerHTML",
                 hx_trigger="input changed delay:300ms",
