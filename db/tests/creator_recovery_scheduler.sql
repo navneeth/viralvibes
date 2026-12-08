@@ -34,6 +34,7 @@ COMMIT;
 \ir ../migrations/099_country_listing_order_index.sql
 \ir ../migrations/100_creator_tiered_sync_cadence.sql
 \ir ../migrations/101_creator_refresh_sla.sql
+\ir ../migrations/110_scale_creator_sync_enqueue.sql
 BEGIN;
 INSERT INTO public.creators(id, channel_id, current_subscribers, sync_status, first_seen_at, last_synced_at)
 SELECT lpad(number::text, 32, '0')::uuid, 'UC' || lpad(number::text, 22, '0'),
@@ -135,6 +136,21 @@ BEGIN
     PERFORM public.enqueue_creator_syncs(700, 10000, 5, false);
     IF (SELECT count(*) FROM public.creator_sync_jobs WHERE status IN ('pending', 'processing')) <> 5 THEN
         RAISE EXCEPTION 'Active queue cap failed';
+    END IF;
+    INSERT INTO public.creators(id, channel_id, current_subscribers, sync_status, first_seen_at, last_synced_at)
+    SELECT lpad(number::text, 32, '0')::uuid, 'UC' || lpad(number::text, 22, '0'),
+           10000, 'synced', now() - interval '400 days', now() - interval '31 days'
+    FROM generate_series(10000, 17004) AS number;
+    SELECT count(*) INTO jobs_before
+    FROM public.creator_sync_jobs WHERE status IN ('pending', 'processing');
+    SELECT sum(selected) INTO total
+    FROM public.enqueue_creator_syncs(7000, 0, 10000, false);
+    IF total IS DISTINCT FROM 7000 THEN
+        RAISE EXCEPTION 'Scaled enqueue ceiling failed: expected 7000, got %', total;
+    END IF;
+    IF (SELECT count(*) FROM public.creator_sync_jobs WHERE status IN ('pending', 'processing'))
+       - jobs_before IS DISTINCT FROM 7000 THEN
+        RAISE EXCEPTION 'Scaled enqueue insert failed: expected 7000 active jobs';
     END IF;
     UPDATE public.creators SET last_synced_at = now() WHERE id = lpad('3', 32, '0')::uuid;
     UPDATE public.creators SET last_synced_at = now() + interval '1 second' WHERE id = lpad('3', 32, '0')::uuid;

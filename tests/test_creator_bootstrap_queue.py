@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -388,7 +389,7 @@ def test_bootstrap_passes_initialized_client_to_queue_helpers(
     [
         ["--priority-preview"],
         ["--priority-batch", "0"],
-        ["--priority-batch", "701"],
+        ["--priority-batch", "7001"],
         ["--priority-batch", "100", "--no-stale"],
         [
             "--priority-batch",
@@ -407,6 +408,23 @@ def test_bootstrap_rejects_invalid_snapshot_options(monkeypatch, options):
     monkeypatch.setattr(bootstrap.sys, "argv", ["bootstrap"] + options)
     with pytest.raises(SystemExit):
         bootstrap._parse_args()
+
+
+@pytest.mark.parametrize(
+    ("workflow_name", "batch_size"),
+    [("creator-bootstrap.yml", 6500), ("creator-bootstrap-weekly.yml", 7000)],
+)
+def test_scheduled_bootstrap_batch_values_are_supported(monkeypatch, workflow_name, batch_size):
+    workflow_path = Path(__file__).parents[1] / ".github" / "workflows" / workflow_name
+    workflow_text = workflow_path.read_text(encoding="utf-8")
+    assert f'BOOTSTRAP_PRIORITY_BATCH: "{batch_size}"' in workflow_text
+
+    monkeypatch.setattr(
+        bootstrap.sys,
+        "argv",
+        ["bootstrap", "--priority-batch", str(batch_size)],
+    )
+    assert bootstrap._parse_args().priority_batch == batch_size
 
 
 @pytest.mark.parametrize("preview", [False, True])
@@ -436,7 +454,7 @@ def test_bootstrap_shared_scheduler_replaces_legacy_passes(monkeypatch, preview,
         bootstrap.main()
     client.rpc.assert_called_once_with(
         "enqueue_creator_syncs",
-        {"p_limit": 700, "p_min_subscribers": 0, "p_max_queue": 1000, "p_dry_run": preview},
+        {"p_limit": 700, "p_min_subscribers": 0, "p_max_queue": 10000, "p_dry_run": preview},
     )
     legacy.assert_not_called()
 
@@ -613,7 +631,7 @@ def test_bootstrap_queues_without_automatically_archiving_terminal_creators(monk
 
     client.rpc.assert_called_once_with(
         "enqueue_creator_syncs",
-        {"p_limit": 700, "p_min_subscribers": 0, "p_max_queue": 1000, "p_dry_run": False},
+        {"p_limit": 700, "p_min_subscribers": 0, "p_max_queue": 10000, "p_dry_run": False},
     )
     client.table.assert_not_called()
 
@@ -636,7 +654,7 @@ def test_bootstrap_can_opt_in_to_terminal_archival(monkeypatch):
     archive.assert_called_once_with()
     client.rpc.assert_called_once_with(
         "enqueue_creator_syncs",
-        {"p_limit": 700, "p_min_subscribers": 0, "p_max_queue": 1000, "p_dry_run": False},
+        {"p_limit": 700, "p_min_subscribers": 0, "p_max_queue": 10000, "p_dry_run": False},
     )
 
 

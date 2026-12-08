@@ -14,7 +14,7 @@ name: Creator Bootstrap
 #     refresh intervals (14d for 10M+, 30d for 10K+, 540d below 10K):
 #     never-synced (last_synced_at IS NULL), Pending older than 72 hours,
 #     partial syncs older than 24 hours, and tier-due stale creators
-#   - Up to 700 new jobs/run, with 1,000 pending/processing jobs total
+#   - Up to 6,500 new jobs/run, with 10,000 pending/processing jobs total
 #   - Incomplete recovery health: fail visibly after 7 days or 3 partial writes
 #     after admitting work, so the independently scheduled worker can repair it
 #   - Category stats cache refresh (Pass 4)
@@ -49,12 +49,12 @@ jobs:
       VIDEO_SNAPSHOT_REFRESH_MODE: ${{ vars.VIDEO_SNAPSHOT_REFRESH_MODE || 'off' }}
 
       # Batch size is defined once so comments and invocations stay in sync.
-      # Match the worker's per-cycle processing cap. The shared enqueue RPC
-      # excludes pending/processing jobs before selecting candidates, and the
+      # This targets 10x the former six-hour admission batch. Kaggle is the
+      # bulk consumer; the shared enqueue RPC excludes active jobs, and the
       # active-job unique index closes races without duplicating sync work.
       # Deduplication alone does not bound backlog: the RPC also caps active
-      # jobs at 1,000 and serializes admissions with the shared enqueue lock.
-      BOOTSTRAP_PRIORITY_BATCH: "650"
+      # jobs at 10,000 and serializes admissions with the shared enqueue lock.
+      BOOTSTRAP_PRIORITY_BATCH: "6500"
 
     steps:
       - uses: actions/checkout@v6
