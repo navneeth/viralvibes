@@ -69,7 +69,10 @@ def test_summary_rejects_unknown_evidence_ids_and_keeps_cited_claims():
         json.dumps(
             {
                 "claims": [
-                    {"text": "The channel covers experiments.", "evidence_ids": ["video:abcdefghijk"]},
+                    {
+                        "text": "The channel covers experiments.",
+                        "evidence_ids": ["video:abcdefghijk"],
+                    },
                     {"text": "It is based in Canada.", "evidence_ids": ["made-up"]},
                     {
                         "text": "Mixed invented evidence.",
@@ -286,7 +289,10 @@ def test_recent_upload_evidence_pages_past_private_entries():
         side_effect=[
             {
                 "items": [
-                    {"contentDetails": {"videoId": f"private{index}"}, "snippet": {"title": "Private video"}}
+                    {
+                        "contentDetails": {"videoId": f"private{index}"},
+                        "snippet": {"title": "Private video"},
+                    }
                     for index in range(50)
                 ],
                 "nextPageToken": "next-page",
