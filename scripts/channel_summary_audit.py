@@ -5,7 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
+import tempfile
+import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -109,11 +113,95 @@ def _slug(value: str) -> str:
     return slug or "channel"
 
 
+def _cache_key(value: str) -> str:
+    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
+    return f"{_slug(value)}-{digest}"
+
+
+def _safe_error(error: Exception) -> str:
+    status = getattr(getattr(error, "resp", None), "status", None)
+    if not isinstance(status, int):
+        status = None
+    code = getattr(error, "code", None)
+    if not isinstance(code, (str, int)) or not re.fullmatch(r"[A-Za-z0-9_-]{1,24}", str(code)):
+        code = None
+    details = [type(error).__name__]
+    if status is not None:
+        details.append(f"http_status={status}")
+    if code is not None:
+        details.append(f"code={code}")
+    return ", ".join(details)
+
+
+@contextmanager
+def _cache_write_lock(path: Path, timeout: float = 30.0):
+    lock_path = path.parent / ".cache-write.lock"
+    deadline = time.monotonic() + timeout
+    lock_file = lock_path.open("a+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            lock_file.seek(0, os.SEEK_END)
+            if lock_file.tell() == 0:
+                lock_file.write(b"\0")
+                lock_file.flush()
+            while True:
+                lock_file.seek(0)
+                try:
+                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"Timed out waiting for cache lock {lock_path.name}")
+                    time.sleep(0.05)
+            try:
+                yield
+            finally:
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            while True:
+                try:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"Timed out waiting for cache lock {lock_path.name}")
+                    time.sleep(0.05)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+    finally:
+        lock_file.close()
+
+
 def _atomic_json_write(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(path)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(payload, stream, ensure_ascii=False, indent=2)
+
+        with _cache_write_lock(path):
+            if isinstance(payload, dict) and payload.get("fetched_at"):
+                try:
+                    current = json.loads(path.read_text(encoding="utf-8"))
+                    current_time = datetime.fromisoformat(current.get("fetched_at", ""))
+                    incoming_time = datetime.fromisoformat(payload["fetched_at"])
+                    if current_time > incoming_time:
+                        return
+                except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                    pass
+            os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _read_fresh_cache(path: Path, max_age_days: int) -> dict | None:
@@ -131,6 +219,8 @@ def _read_fresh_cache(path: Path, max_age_days: int) -> dict | None:
 
 async def fetch_channel(handle: str, resolver: Any, n_videos: int = N_VIDEOS) -> dict:
     """Resolve a handle and collect channel metadata plus recent upload evidence."""
+    if isinstance(n_videos, bool) or not isinstance(n_videos, int) or not 1 <= n_videos <= 50:
+        raise ValueError("n_videos must be an integer between 1 and 50")
     try:
         channel_id = await resolver.resolve_handle_to_channel_id(handle)
         if not channel_id:
@@ -155,8 +245,9 @@ async def fetch_channel(handle: str, resolver: Any, n_videos: int = N_VIDEOS) ->
     except Exception as error:
         if is_quota_exhausted_error(error):
             raise
-        logger.warning("Channel fetch failed for %s: %s", handle, error)
-        return {"handle": handle, "status": "error", "error": str(error)[:500]}
+        safe_error = _safe_error(error)
+        logger.warning("Channel fetch failed for %s (%s)", handle, safe_error)
+        return {"handle": handle, "status": "error", "error": safe_error}
 
 
 async def fetch_channels(
@@ -169,14 +260,16 @@ async def fetch_channels(
     force_refresh: bool = False,
 ) -> tuple[list[dict], list[dict]]:
     """Fetch/cache channel records sequentially; stop immediately on quota exhaustion."""
+    if isinstance(n_videos, bool) or not isinstance(n_videos, int) or not 1 <= n_videos <= 50:
+        raise ValueError("n_videos must be an integer between 1 and 50")
     cache_dir.mkdir(parents=True, exist_ok=True)
-    unique_handles = list(
-        dict.fromkeys(str(handle).strip() for handle in handles if str(handle).strip())
-    )
+    unique_handles = list(dict.fromkeys(str(handle).strip() for handle in handles if str(handle).strip()))
     records = []
     for handle in unique_handles:
-        cache_path = cache_dir / f"n-{n_videos}" / f"{_slug(handle)}.json"
+        cache_path = cache_dir / f"n-{n_videos}" / f"{_cache_key(handle)}.json"
         cached = None if force_refresh else _read_fresh_cache(cache_path, cache_max_age_days)
+        if cached is not None and cached.get("handle") != handle:
+            cached = None
         if cached is not None:
             record = cached
         else:
@@ -240,16 +333,16 @@ def fetch_wikipedia(channel: dict, session: requests.Session | None = None) -> d
             return {
                 "status": "ok",
                 "title": title,
-                "url": "https://en.wikipedia.org/wiki/"
-                + quote(title.replace(" ", "_"), safe="_()"),
+                "url": "https://en.wikipedia.org/wiki/" + quote(title.replace(" ", "_"), safe="_()"),
                 "text": (page.get("extract") or "")[:2000],
                 "title_overlap": bool(channel_terms & page_terms),
                 "page_id": page.get("pageid"),
             }
         return {"status": "none"}
     except Exception as error:
-        logger.warning("Wikipedia lookup failed for %s: %s", channel.get("handle"), error)
-        return {"status": "error", "error": str(error)[:500]}
+        safe_error = _safe_error(error)
+        logger.warning("Wikipedia lookup failed for %s (%s)", channel.get("handle"), safe_error)
+        return {"status": "error", "error": safe_error}
 
 
 def fetch_wikipedia_cached(
@@ -333,7 +426,9 @@ def verify_extraction(channel: dict, raw: str) -> dict | None:
     if parsed is None:
         return None
     video_ids = {
-        item["evidence_id"] for item in evidence_for_channel(channel) if item["kind"] == "video"
+        item["evidence_id"]
+        for item in evidence_for_channel(channel)
+        if item["kind"] == "video"
     }
     result: dict[str, Any] = {"topics": [], "formats": [], "dropped": 0}
     for key, label in (("topics", "topic"), ("formats", "format")):
@@ -347,11 +442,10 @@ def verify_extraction(channel: dict, raw: str) -> dict | None:
                 continue
             value = item.get(label)
             ids = item.get("evidence_ids", [])
-            valid_ids = (
-                list(dict.fromkeys(x for x in ids if isinstance(x, str) and x in video_ids))
-                if isinstance(ids, list)
-                else []
-            )
+            valid_ids = []
+            if isinstance(ids, list) and all(isinstance(value, str) for value in ids):
+                if set(ids).issubset(video_ids):
+                    valid_ids = list(dict.fromkeys(ids))
             if isinstance(value, str) and value.strip() and len(valid_ids) >= 2:
                 result[key].append({label: value.strip()[:160], "evidence_ids": valid_ids})
             else:
@@ -373,11 +467,10 @@ def validate_summary(raw: str, channel: dict) -> dict | None:
             continue
         text = item.get("text")
         ids = item.get("evidence_ids", [])
-        citations = (
-            list(dict.fromkeys(x for x in ids if isinstance(x, str) and x in valid_ids))
-            if isinstance(ids, list)
-            else []
-        )
+        citations = []
+        if isinstance(ids, list) and all(isinstance(value, str) for value in ids):
+            if set(ids).issubset(valid_ids):
+                citations = list(dict.fromkeys(ids))
         if isinstance(text, str) and text.strip() and citations:
             claims.append({"text": text.strip()[:500], "evidence_ids": citations})
         else:
@@ -519,11 +612,8 @@ def make_model_result(
         "dropped_summary_claims": summary["dropped"],
         "sentence_scores": scores,
         "support_score": (
-            round(
-                sum(item["support"] for item in scores if item["support"] is not None)
-                / sum(item["support"] is not None for item in scores),
-                3,
-            )
+            round(sum(item["support"] for item in scores if item["support"] is not None)
+                  / sum(item["support"] is not None for item in scores), 3)
             if any(item["support"] is not None for item in scores)
             else None
         ),
@@ -551,16 +641,15 @@ def compare_model_summaries(model_results: dict[str, dict], embedder: Any) -> di
 
 
 def merge_results(
-    channels: list[dict],
-    wikipedia: dict[str, dict],
-    model_results: dict[str, dict[str, dict]],
-    embedder: Any,
+    channels: list[dict], wikipedia: dict[str, dict], model_results: dict[str, dict[str, dict]], embedder: Any
 ) -> list[dict]:
     rows = []
     for channel in channels:
         handle = channel["handle"]
         per_model = {
-            key: records[handle] for key, records in model_results.items() if handle in records
+            key: records[handle]
+            for key, records in model_results.items()
+            if handle in records
         }
         rows.append(
             {

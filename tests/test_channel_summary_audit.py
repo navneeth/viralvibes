@@ -1,8 +1,15 @@
 import asyncio
 import json
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+from googleapiclient.errors import HttpError
+
 from scripts.channel_summary_audit import (
+    _atomic_json_write,
+    _cache_key,
     fetch_channel,
     make_model_result,
     model_cache_path,
@@ -36,6 +43,10 @@ def test_extraction_requires_two_real_video_evidence_ids():
                     "evidence_ids": ["video:abcdefghijk", "video:abcdefghijl"],
                 },
                 {"topic": "Unsupported topic", "evidence_ids": ["video:not-real"]},
+                {
+                    "topic": "Mixed invented evidence",
+                    "evidence_ids": ["video:abcdefghijk", "video:invented"],
+                },
             ],
             "formats": [],
         }
@@ -49,7 +60,7 @@ def test_extraction_requires_two_real_video_evidence_ids():
             "evidence_ids": ["video:abcdefghijk", "video:abcdefghijl"],
         }
     ]
-    assert result["dropped"] == 1
+    assert result["dropped"] == 2
 
 
 def test_summary_rejects_unknown_evidence_ids_and_keeps_cited_claims():
@@ -58,11 +69,12 @@ def test_summary_rejects_unknown_evidence_ids_and_keeps_cited_claims():
         json.dumps(
             {
                 "claims": [
-                    {
-                        "text": "The channel covers experiments.",
-                        "evidence_ids": ["video:abcdefghijk"],
-                    },
+                    {"text": "The channel covers experiments.", "evidence_ids": ["video:abcdefghijk"]},
                     {"text": "It is based in Canada.", "evidence_ids": ["made-up"]},
+                    {
+                        "text": "Mixed invented evidence.",
+                        "evidence_ids": ["video:abcdefghijk", "made-up"],
+                    },
                 ]
             }
         ),
@@ -72,7 +84,7 @@ def test_summary_rejects_unknown_evidence_ids_and_keeps_cited_claims():
     assert result["claims"] == [
         {"text": "The channel covers experiments.", "evidence_ids": ["video:abcdefghijk"]}
     ]
-    assert result["dropped"] == 1
+    assert result["dropped"] == 2
 
 
 def test_model_cache_path_changes_when_evidence_changes(tmp_path):
@@ -92,7 +104,30 @@ def test_model_cache_path_changes_when_model_revision_changes(tmp_path):
     assert first != second
 
 
+def test_cache_key_distinguishes_handles_that_share_a_slug():
+    assert _cache_key("@a/b") != _cache_key("@a?b")
+
+
+def test_atomic_cache_writes_are_unique_and_older_fetches_do_not_win(tmp_path):
+    path = tmp_path / "channel.json"
+    _atomic_json_write(path, {"fetched_at": "2026-12-08T12:00:00+00:00", "value": "new"})
+    _atomic_json_write(path, {"fetched_at": "2026-12-08T11:00:00+00:00", "value": "old"})
+
+    def write(index):
+        _atomic_json_write(path, {"value": index})
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        list(executor.map(write, range(32)))
+
+    assert json.loads(path.read_text(encoding="utf-8"))["value"] in range(32)
+    assert not list(tmp_path.glob("*.tmp"))
+    assert (tmp_path / ".cache-write.lock").exists()
+
+
 class _Resolver:
+    def __init__(self):
+        self.video_request = None
+
     async def resolve_handle_to_channel_id(self, _handle):
         return "UC1234567890123456789012"
 
@@ -104,16 +139,44 @@ class _Resolver:
             "uploads_playlist_id": "UU1234567890123456789012",
         }
 
-    async def get_recent_upload_evidence(self, *_args, **_kwargs):
+    async def get_recent_upload_evidence(self, channel_id, uploads_playlist_id, max_results):
+        self.video_request = (channel_id, uploads_playlist_id, max_results)
         return [{"evidence_id": f"video:{index}", "title": "Example"} for index in range(10)]
 
 
 def test_fetch_channel_uses_resolver_and_marks_sufficient_sample():
-    result = asyncio.run(fetch_channel("@testcreator", _Resolver()))
+    resolver = _Resolver()
+    result = asyncio.run(fetch_channel("@testcreator", resolver))
 
     assert result["status"] == "ok"
     assert result["creator_id"] == "UC1234567890123456789012"
     assert len(result["videos"]) == 10
+    assert resolver.video_request == (
+        "UC1234567890123456789012",
+        "UU1234567890123456789012",
+        30,
+    )
+
+
+def test_fetch_channel_does_not_store_request_uri_or_api_key(tmp_path):
+    class _FailingResolver:
+        async def resolve_handle_to_channel_id(self, _handle):
+            return "UC1234567890123456789012"
+
+        async def get_channel_data(self, _channel_id):
+            raise RuntimeError("https://youtube.example/request?key=secret-key")
+
+    result = asyncio.run(fetch_channel("@testcreator", _FailingResolver()))
+
+    assert result["status"] == "error"
+    assert "secret-key" not in result["error"]
+    assert "youtube.example" not in result["error"]
+
+
+@pytest.mark.parametrize("n_videos", [0, 51, True])
+def test_fetch_channel_rejects_invalid_sample_limits(n_videos):
+    with pytest.raises(ValueError, match="n_videos"):
+        asyncio.run(fetch_channel("@testcreator", _Resolver(), n_videos=n_videos))
 
 
 def test_model_result_without_embedder_is_explicitly_review_only():
@@ -180,8 +243,75 @@ def test_recent_upload_evidence_filters_unusable_items():
     youtube.playlistItems.return_value.list.assert_called_once_with(
         part="snippet,contentDetails",
         playlistId="UU1234567890123456789012",
-        maxResults=30,
+        maxResults=50,
     )
+
+
+def test_youtube_resolver_uses_finite_http_timeout(monkeypatch):
+    from services import channel_utils
+
+    build = MagicMock(return_value=object())
+    monkeypatch.setattr(channel_utils, "build", build)
+    resolver = YouTubeResolver(api_key="test-key")
+
+    resolver._get_youtube_client()
+
+    assert build.call_args.kwargs["http"].timeout == channel_utils.YOUTUBE_HTTP_TIMEOUT_SECONDS
+
+
+def test_handle_search_api_errors_propagate():
+    resolver = YouTubeResolver(api_key="test-key")
+    youtube = MagicMock()
+    resolver._get_youtube_client = MagicMock(return_value=youtube)
+    resolver._execute_async = AsyncMock(
+        side_effect=[
+            {"items": []},
+            {"items": []},
+            HttpError(
+                resp=SimpleNamespace(status=503, reason="Temporary"),
+                content=b"temporary outage",
+            ),
+        ]
+    )
+
+    with pytest.raises(HttpError):
+        asyncio.run(resolver.resolve_handle_to_channel_id("@testcreator"))
+
+
+def test_recent_upload_evidence_pages_past_private_entries():
+    resolver = YouTubeResolver(api_key="test-key")
+    youtube = MagicMock()
+    resolver._get_youtube_client = MagicMock(return_value=youtube)
+    resolver._execute_async = AsyncMock(
+        side_effect=[
+            {
+                "items": [
+                    {"contentDetails": {"videoId": f"private{index}"}, "snippet": {"title": "Private video"}}
+                    for index in range(50)
+                ],
+                "nextPageToken": "next-page",
+            },
+            {
+                "items": [
+                    {
+                        "contentDetails": {"videoId": f"usable{index}"},
+                        "snippet": {"title": f"Usable title {index}"},
+                    }
+                    for index in range(12)
+                ]
+            },
+        ]
+    )
+
+    result = asyncio.run(
+        resolver.get_recent_upload_evidence("UC1234567890123456789012", max_results=10)
+    )
+
+    assert len(result) == 10
+    assert resolver._execute_async.await_count == 2
+    requests = youtube.playlistItems.return_value.list.call_args_list
+    assert requests[0].kwargs["maxResults"] == 50
+    assert requests[1].kwargs["pageToken"] == "next-page"
 
 
 def test_dashboard_writes_shards_and_skips_on_first_page(tmp_path):
@@ -196,4 +326,47 @@ def test_dashboard_writes_shards_and_skips_on_first_page(tmp_path):
     assert [path.name for path in files] == ["dashboard.html", "dashboard-2.html"]
     assert "@skip" in files[0].read_text(encoding="utf-8")
     assert "@skip" not in files[1].read_text(encoding="utf-8")
+    assert '"handle": "@one"' in files[0].read_text(encoding="utf-8")
+    assert '"handle": "@two"' in files[1].read_text(encoding="utf-8")
     assert all("__DATA__" not in path.read_text(encoding="utf-8") for path in files)
+
+    replacement = dashboard(rows[:1], [], ["qwen3b"], tmp_path, shard=1)
+    assert len(replacement) == 1
+    assert not (tmp_path / "dashboard-2.html").exists()
+
+
+def test_dashboard_escapes_mixed_case_closing_script_tags(tmp_path):
+    row = {
+        "handle": "@xss",
+        "title": "</ScRiPt><script>alert(1)</script>",
+        "models": {},
+        "evidence": [],
+        "wiki": None,
+    }
+
+    page = dashboard([row], [], [], tmp_path)[0].read_text(encoding="utf-8")
+
+    assert "</ScRiPt>" not in page
+    assert r"\u003c/ScRiPt\u003e" in page
+
+
+def test_dashboard_review_filter_accounts_for_review_required_without_flagged_scores(tmp_path):
+    row = {
+        "handle": "@review",
+        "title": "Review me",
+        "models": {
+            "qwen3b": {
+                "status": "ok",
+                "review_required": True,
+                "claims": [{"text": "Claim"}],
+                "sentence_scores": [{"sentence": "Claim", "flagged": False, "support": 0.9}],
+            }
+        },
+        "evidence": [],
+        "wiki": None,
+    }
+
+    page = dashboard([row], [], ["qwen3b"], tmp_path)[0].read_text(encoding="utf-8")
+
+    assert "result.review_required" in page
+    assert "Review required" in page

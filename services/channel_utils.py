@@ -32,6 +32,7 @@ import re
 from datetime import datetime, timezone
 from typing import Optional
 
+import httplib2
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
@@ -39,6 +40,8 @@ from services.youtube_errors import is_quota_exhausted_error
 from validators import ChannelIDValidator
 
 logger = logging.getLogger(__name__)
+YOUTUBE_HTTP_TIMEOUT_SECONDS = 30
+MAX_RECENT_UPLOAD_PAGES = 5
 
 # ---------------------------------------------------------------------------
 # YouTube Data API v3 — video category ID → human-readable name
@@ -126,6 +129,7 @@ class YouTubeResolver:
             self._youtube_client = build(
                 "youtube",
                 "v3",
+                http=httplib2.Http(timeout=YOUTUBE_HTTP_TIMEOUT_SECONDS),
                 developerKey=self.api_key,
                 cache_discovery=False,  # Avoid discovery cache issues in concurrent environments
             )
@@ -213,7 +217,10 @@ class YouTubeResolver:
         except HttpError as e:
             if is_quota_exhausted_error(e):
                 raise
-            logger.debug(f"[YouTubeResolver] forHandle failed: {e}")
+            status = getattr(getattr(e, "resp", None), "status", "unknown")
+            if status != 400:
+                raise
+            logger.debug("[YouTubeResolver] forHandle rejected the filter (HTTP %s)", status)
 
         # Legacy custom usernames are still supported by forUsername.
         try:
@@ -231,7 +238,10 @@ class YouTubeResolver:
         except HttpError as e:
             if is_quota_exhausted_error(e):
                 raise
-            logger.debug(f"[YouTubeResolver] forUsername failed: {e}")
+            status = getattr(getattr(e, "resp", None), "status", "unknown")
+            if status != 400:
+                raise
+            logger.debug("[YouTubeResolver] forUsername rejected the filter (HTTP %s)", status)
 
         # Last resort for legacy custom URLs not accepted by either channels.list filter.
         try:
@@ -250,8 +260,8 @@ class YouTubeResolver:
                     f"[YouTubeResolver] ✅ Resolved @{handle} → {channel_id} ({channel_name})"
                 )
                 return channel_id
-        except HttpError as e:
-            logger.debug(f"[YouTubeResolver] Search API failed: {e}")
+        except HttpError:
+            raise
 
         logger.warning(f"[YouTubeResolver] ❌ Could not resolve: {handle}")
         return None
@@ -320,7 +330,8 @@ class YouTubeResolver:
                     f"[YouTubeResolver] YouTube quota exceeded fetching {channel_id} — re-raising"
                 )
                 raise
-            logger.error(f"[YouTubeResolver] Failed to fetch {channel_id}: {e}")
+            status = getattr(getattr(e, "resp", None), "status", "unknown")
+            logger.error("[YouTubeResolver] Failed to fetch %s (HTTP %s)", channel_id, status)
             raise
 
     async def get_recent_upload_evidence(
@@ -338,34 +349,46 @@ class YouTubeResolver:
         playlist_id = uploads_playlist_id or f"UU{channel_id[2:]}"
         self._reset_client()
         youtube = self._get_youtube_client()
-        response = await self._execute_async(
-            youtube.playlistItems().list(
-                part="snippet,contentDetails",
-                playlistId=playlist_id,
-                maxResults=max_results,
-            )
-        )
-
         evidence = []
-        for item in response.get("items", []):
-            snippet = item.get("snippet", {}) or {}
-            title = (snippet.get("title") or "").strip()
-            video_id = item.get("contentDetails", {}).get("videoId") or snippet.get(
-                "resourceId", {}
-            ).get("videoId")
-            if not video_id or not title or title in {"Private video", "Deleted video"}:
-                continue
-            evidence.append(
-                {
-                    "evidence_id": f"video:{video_id}",
-                    "video_id": video_id,
-                    "title": title,
-                    "description": (snippet.get("description") or "")[:500],
-                    "published_at": snippet.get("publishedAt"),
-                    "url": f"https://www.youtube.com/watch?v={video_id}",
-                }
-            )
-        return evidence
+        page_token = None
+        for _ in range(MAX_RECENT_UPLOAD_PAGES):
+            params = {
+                "part": "snippet,contentDetails",
+                "playlistId": playlist_id,
+                "maxResults": 50,
+            }
+            if page_token:
+                params["pageToken"] = page_token
+            response = await self._execute_async(youtube.playlistItems().list(**params))
+            if not isinstance(response, dict) or not isinstance(response.get("items"), list):
+                raise ValueError("Invalid YouTube playlist response")
+
+            for item in response["items"]:
+                snippet = item.get("snippet", {}) or {}
+                title = (snippet.get("title") or "").strip()
+                video_id = (
+                    item.get("contentDetails", {}).get("videoId")
+                    or snippet.get("resourceId", {}).get("videoId")
+                )
+                if not video_id or not title or title in {"Private video", "Deleted video"}:
+                    continue
+                evidence.append(
+                    {
+                        "evidence_id": f"video:{video_id}",
+                        "video_id": video_id,
+                        "title": title,
+                        "description": (snippet.get("description") or "")[:500],
+                        "published_at": snippet.get("publishedAt"),
+                        "url": f"https://www.youtube.com/watch?v={video_id}",
+                    }
+                )
+                if len(evidence) >= max_results:
+                    return evidence[:max_results]
+
+            page_token = response.get("nextPageToken")
+            if not page_token:
+                break
+        return evidence[:max_results]
 
     async def get_channel_category_distribution(
         self,
