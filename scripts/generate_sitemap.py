@@ -16,6 +16,11 @@ from pathlib import Path
 _PROJECT_ROOT = str(Path(__file__).parent.parent)
 sys.path.insert(0, _PROJECT_ROOT)
 
+from secrets_loader import load_secrets  # noqa: E402
+
+load_secrets()
+
+from db import init_supabase  # noqa: E402
 from services.sitemap import STATIC_ROUTES, build_sitemap_xml  # noqa: E402
 
 
@@ -26,6 +31,9 @@ from services.sitemap import STATIC_ROUTES, build_sitemap_xml  # noqa: E402
 
 def generate_sitemap() -> bool:
     """Generate public/sitemap.xml from public, crawlable routes only."""
+    if init_supabase() is None:
+        print("Warning: Supabase unavailable; country URLs will use the static top-30 snapshot.")
+
     xml_content = build_sitemap_xml()
     public_dir = Path(_PROJECT_ROOT) / "public"
     sitemap_path = public_dir / "sitemap.xml"

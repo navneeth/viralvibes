@@ -144,3 +144,22 @@ class TestBuildSitemapXml:
 
     def test_output_is_valid_xml(self):
         ET.fromstring(build_sitemap_xml())
+
+    def test_standalone_generator_initializes_supabase_before_building(self, monkeypatch, tmp_path):
+        from scripts import generate_sitemap
+
+        calls = []
+        monkeypatch.setattr(
+            generate_sitemap,
+            "init_supabase",
+            lambda: calls.append("init_supabase") or object(),
+        )
+        monkeypatch.setattr(
+            generate_sitemap,
+            "build_sitemap_xml",
+            lambda: calls.append("build_sitemap") or "<urlset />",
+        )
+        monkeypatch.setattr(generate_sitemap, "_PROJECT_ROOT", str(tmp_path))
+
+        assert generate_sitemap.generate_sitemap() is True
+        assert calls == ["init_supabase", "build_sitemap"]
