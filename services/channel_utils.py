@@ -366,10 +366,9 @@ class YouTubeResolver:
             for item in response["items"]:
                 snippet = item.get("snippet", {}) or {}
                 title = (snippet.get("title") or "").strip()
-                video_id = (
-                    item.get("contentDetails", {}).get("videoId")
-                    or snippet.get("resourceId", {}).get("videoId")
-                )
+                video_id = item.get("contentDetails", {}).get("videoId") or snippet.get(
+                    "resourceId", {}
+                ).get("videoId")
                 if not video_id or not title or title in {"Private video", "Deleted video"}:
                     continue
                 evidence.append(

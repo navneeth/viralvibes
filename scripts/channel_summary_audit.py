@@ -263,7 +263,9 @@ async def fetch_channels(
     if isinstance(n_videos, bool) or not isinstance(n_videos, int) or not 1 <= n_videos <= 50:
         raise ValueError("n_videos must be an integer between 1 and 50")
     cache_dir.mkdir(parents=True, exist_ok=True)
-    unique_handles = list(dict.fromkeys(str(handle).strip() for handle in handles if str(handle).strip()))
+    unique_handles = list(
+        dict.fromkeys(str(handle).strip() for handle in handles if str(handle).strip())
+    )
     records = []
     for handle in unique_handles:
         cache_path = cache_dir / f"n-{n_videos}" / f"{_cache_key(handle)}.json"
@@ -333,7 +335,8 @@ def fetch_wikipedia(channel: dict, session: requests.Session | None = None) -> d
             return {
                 "status": "ok",
                 "title": title,
-                "url": "https://en.wikipedia.org/wiki/" + quote(title.replace(" ", "_"), safe="_()"),
+                "url": "https://en.wikipedia.org/wiki/"
+                + quote(title.replace(" ", "_"), safe="_()"),
                 "text": (page.get("extract") or "")[:2000],
                 "title_overlap": bool(channel_terms & page_terms),
                 "page_id": page.get("pageid"),
@@ -426,9 +429,7 @@ def verify_extraction(channel: dict, raw: str) -> dict | None:
     if parsed is None:
         return None
     video_ids = {
-        item["evidence_id"]
-        for item in evidence_for_channel(channel)
-        if item["kind"] == "video"
+        item["evidence_id"] for item in evidence_for_channel(channel) if item["kind"] == "video"
     }
     result: dict[str, Any] = {"topics": [], "formats": [], "dropped": 0}
     for key, label in (("topics", "topic"), ("formats", "format")):
@@ -612,8 +613,11 @@ def make_model_result(
         "dropped_summary_claims": summary["dropped"],
         "sentence_scores": scores,
         "support_score": (
-            round(sum(item["support"] for item in scores if item["support"] is not None)
-                  / sum(item["support"] is not None for item in scores), 3)
+            round(
+                sum(item["support"] for item in scores if item["support"] is not None)
+                / sum(item["support"] is not None for item in scores),
+                3,
+            )
             if any(item["support"] is not None for item in scores)
             else None
         ),
@@ -641,15 +645,16 @@ def compare_model_summaries(model_results: dict[str, dict], embedder: Any) -> di
 
 
 def merge_results(
-    channels: list[dict], wikipedia: dict[str, dict], model_results: dict[str, dict[str, dict]], embedder: Any
+    channels: list[dict],
+    wikipedia: dict[str, dict],
+    model_results: dict[str, dict[str, dict]],
+    embedder: Any,
 ) -> list[dict]:
     rows = []
     for channel in channels:
         handle = channel["handle"]
         per_model = {
-            key: records[handle]
-            for key, records in model_results.items()
-            if handle in records
+            key: records[handle] for key, records in model_results.items() if handle in records
         }
         rows.append(
             {
