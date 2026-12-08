@@ -12,7 +12,6 @@ from datetime import datetime, timezone
 from urllib.parse import quote, urljoin
 from xml.dom import minidom
 
-from db import _db_execute_readonly
 from constants import SITE_BASE_URL
 from db_lists import get_top_countries_with_counts
 from services.rankings import iter_ranking_sitemap_paths
@@ -49,83 +48,19 @@ STATIC_ROUTES: list[tuple[str, str, str]] = [
 ]
 
 
-# ---------------------------------------------------------------------------
-# Supabase fetch helpers — shared by the deploy-time script and live route
-# so the query definition has a single location.  Both callers supply their
-# own Supabase client (script uses init_supabase(); app uses supabase_client).
-# ---------------------------------------------------------------------------
-
-
-def fetch_synced_creators(client) -> list:
-    """Return ``{id, custom_url, last_updated_at}`` rows for all synced creators."""
-    try:
-
-        resp = _db_execute_readonly(
-            lambda: (
-                client.table("creators")
-                .select("id, custom_url, last_updated_at")
-                .eq("sync_status", "synced")
-                .execute()
-            )
-        )
-        return resp.data or []
-    except Exception:
-        return []
-
-
-def fetch_aplus_creators(client) -> list:
-    """Return ``{custom_url, last_updated_at}`` for A+ synced creators with a handle.
-
-    Scoped to A+ so the sitemap stays well under Google's 50k-URL ceiling and
-    crawl budget focuses on the highest-quality cohort.
-    """
-    try:
-
-        resp = _db_execute_readonly(
-            lambda: (
-                client.table("creators")
-                .select("custom_url, last_updated_at")
-                .eq("sync_status", "synced")
-                .eq("quality_grade", "A+")
-                .not_.is_("custom_url", "null")
-                .execute()
-            )
-        )
-        return resp.data or []
-    except Exception:
-        return []
-
-
 def _prettify(elem: ET.Element) -> str:
     rough = ET.tostring(elem, "utf-8")
     return minidom.parseString(rough).toprettyxml(indent="  ")
 
 
-def _lastmod_or_today(row: dict, today: str) -> str:
-    """Pull a 10-char (YYYY-MM-DD) lastmod off a row, falling back to today."""
-    raw = row.get("last_updated_at") or ""
-    return raw[:10] if len(raw) >= 10 else today
-
-
-def build_sitemap_xml(
-    creators: list,
-    *,
-    aplus_creators: list | None = None,
-) -> str:
+def build_sitemap_xml() -> str:
     """Build and return the complete sitemap XML string.
 
-    Args:
-        creators: List of ``{id, custom_url, last_updated_at}`` dicts for synced
-                  creators. Each becomes a ``/creators/@{handle}`` entry when
-                  ``custom_url`` is set, or ``/creator/{id}`` as a fallback.
-                  Pass an empty list to emit static routes only (e.g. in CI
-                  when DB is offline).
-        aplus_creators: Optional list of ``{custom_url, last_updated_at}``
-                  dicts for A+ creators with a usable handle. Each becomes a
-                  ``/creators/like/{handle}`` lookalike-page entry. Scoped to
-                  A+ by the caller so the sitemap stays well under Google's
-                  50k-URL ceiling and crawl budget focuses on the most
-                  rankable creators.
+    Historically, synced creators were listed by canonical handle (with a UUID
+    fallback), and A+ lookalikes were included to focus crawl budget. Those
+    entries assumed public profile access. Canonical handles and lookalikes
+    currently lead guests to authentication, so creator URLs stay out until
+    public profile access is restored.
     """
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     urlset = ET.Element("urlset", xmlns="http://www.sitemaps.org/schemas/sitemap/0.9")
@@ -161,27 +96,5 @@ def build_sitemap_xml(
         ET.SubElement(url_el, "lastmod").text = today
         ET.SubElement(url_el, "changefreq").text = "weekly"
         ET.SubElement(url_el, "priority").text = "0.7"
-
-    for creator in creators:
-        creator_id = creator.get("id")
-        if not creator_id:
-            continue
-        handle = (creator.get("custom_url") or "").lstrip("@").lower()
-        path = f"/creators/@{handle}" if handle else f"/creator/{creator_id}"
-        url_el = ET.SubElement(urlset, "url")
-        ET.SubElement(url_el, "loc").text = urljoin(BASE_URL, path)
-        ET.SubElement(url_el, "lastmod").text = _lastmod_or_today(creator, today)
-        ET.SubElement(url_el, "changefreq").text = "weekly"
-        ET.SubElement(url_el, "priority").text = "0.7"
-
-    for creator in aplus_creators or []:
-        handle = (creator.get("custom_url") or "").lstrip("@").lower()
-        if not handle:
-            continue
-        url_el = ET.SubElement(urlset, "url")
-        ET.SubElement(url_el, "loc").text = urljoin(BASE_URL, f"/creators/like/{handle}")
-        ET.SubElement(url_el, "lastmod").text = _lastmod_or_today(creator, today)
-        ET.SubElement(url_el, "changefreq").text = "weekly"
-        ET.SubElement(url_el, "priority").text = "0.6"
 
     return _prettify(urlset)
