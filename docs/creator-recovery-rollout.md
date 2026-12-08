@@ -20,7 +20,9 @@ Recovery policy:
   10M+ subscribers, 30 days for 10K-10M, or 540 days below 10K. Failed records
   may retry after 24 hours, subject to the exhausted-job cooldown.
 - Valid channel IDs and absence of an active job are checked before selection.
-- Each run admits at most 650 jobs, with at most 1,000 pending/processing jobs.
+- Each standard run requests 6,500 jobs (the database allows up to 7,000 per
+  call), with at most 10,000 pending/processing jobs. The weekly full bootstrap
+  requests 7,000.
 - While overdue incomplete work exists, 80% of available slots prioritize
   incomplete and never-synced creators, with incomplete creators selected first.
   After the overdue-incomplete count reaches zero, recovery returns to 16%.
@@ -41,8 +43,8 @@ maintenance paths, but is disabled unless
 `CREATOR_WORKER_AUTO_ARCHIVE_TERMINAL_FAILURES=true` is explicitly configured.
 Quota exhaustion stops the worker and uses the existing quota retry path.
 
-The scheduled bootstrap runs at 23:50, 05:50, 11:50, and 17:50 UTC and admits
-up to 650 jobs per run. It refreshes category and hero stats; the weekly workflow
+The scheduled bootstrap runs at 23:50, 05:50, 11:50, and 17:50 UTC and requests
+up to 6,500 jobs per run. It refreshes category and hero stats; the weekly workflow
 also recounts categories. The existing GitHub worker runs on its six-hour schedule,
 processing up to 700 jobs/run with a fresh process per job and its configured
 single API key. Kaggle remains the bulk runner and rotates across its configured

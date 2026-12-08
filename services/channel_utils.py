@@ -323,6 +323,50 @@ class YouTubeResolver:
             logger.error(f"[YouTubeResolver] Failed to fetch {channel_id}: {e}")
             raise
 
+    async def get_recent_upload_evidence(
+        self,
+        channel_id: str,
+        uploads_playlist_id: Optional[str] = None,
+        max_results: int = 30,
+    ) -> list[dict]:
+        """Fetch bounded, metadata-only evidence from a channel's recent uploads."""
+        if not self._validator.is_valid(channel_id):
+            raise ValueError(f"Invalid channel ID: {channel_id}")
+        if not 1 <= max_results <= 50:
+            raise ValueError("max_results must be between 1 and 50")
+
+        playlist_id = uploads_playlist_id or f"UU{channel_id[2:]}"
+        self._reset_client()
+        youtube = self._get_youtube_client()
+        response = await self._execute_async(
+            youtube.playlistItems().list(
+                part="snippet,contentDetails",
+                playlistId=playlist_id,
+                maxResults=max_results,
+            )
+        )
+
+        evidence = []
+        for item in response.get("items", []):
+            snippet = item.get("snippet", {}) or {}
+            title = (snippet.get("title") or "").strip()
+            video_id = item.get("contentDetails", {}).get("videoId") or snippet.get(
+                "resourceId", {}
+            ).get("videoId")
+            if not video_id or not title or title in {"Private video", "Deleted video"}:
+                continue
+            evidence.append(
+                {
+                    "evidence_id": f"video:{video_id}",
+                    "video_id": video_id,
+                    "title": title,
+                    "description": (snippet.get("description") or "")[:500],
+                    "published_at": snippet.get("publishedAt"),
+                    "url": f"https://www.youtube.com/watch?v={video_id}",
+                }
+            )
+        return evidence
+
     async def get_channel_category_distribution(
         self,
         channel_id: str,
