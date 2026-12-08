@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 
-TEMPLATE = r'''<!doctype html>
+TEMPLATE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Channel summary audit</title><style>
 :root{color-scheme:light;--bg:#f4f6f5;--fg:#1a2420;--muted:#58665f;--panel:#fff;--line:#d8e0db;--accent:#176b56;--warn:#7b4e00;--warn-bg:#fff0c7;--good:#176b56}
@@ -45,10 +45,12 @@ rows.sort((a,b)=>{if(sort==='name')return a.title.localeCompare(b.title);if(sort
 $('cards').replaceChildren(...rows.slice(0,shown).map(renderRow));$('more').replaceChildren();if(rows.length>shown){const button=el('button','','Show more ('+(rows.length-shown)+' left)');button.onclick=()=>{shown+=PAGE;render()};$('more').append(button)}}
 M.forEach(key=>{const label=el('label',''),input=document.createElement('input');input.type='checkbox';input.checked=true;input.onchange=()=>{input.checked?on.add(key):on.delete(key);shown=PAGE;render()};label.append(input,document.createTextNode(' '+key+' '));$('models').append(label)});
 $('sort').onchange=()=>{shown=PAGE;render()};$('onlyflag').onchange=()=>{shown=PAGE;render()};renderStats();render();
-const skipped=$('skipped');if(D.skipped.length){for(const item of D.skipped){skipped.append(el('li','',item.handle+' · '+item.status+(item.error?': '+item.error:'')))}}else skipped.append(el('li','muted','None'));</script></body></html>'''
+const skipped=$('skipped');if(D.skipped.length){for(const item of D.skipped){skipped.append(el('li','',item.handle+' · '+item.status+(item.error?': '+item.error:'')))}}else skipped.append(el('li','muted','None'));</script></body></html>"""
 
 
-def dashboard(rows: list[dict], skipped: list[dict], models: list[str], out: Path, shard: int = 200):
+def dashboard(
+    rows: list[dict], skipped: list[dict], models: list[str], out: Path, shard: int = 200
+):
     """Write self-contained, sharded HTML files and return their paths."""
     if shard < 1:
         raise ValueError("shard must be positive")

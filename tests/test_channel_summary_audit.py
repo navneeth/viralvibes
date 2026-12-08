@@ -58,7 +58,10 @@ def test_summary_rejects_unknown_evidence_ids_and_keeps_cited_claims():
         json.dumps(
             {
                 "claims": [
-                    {"text": "The channel covers experiments.", "evidence_ids": ["video:abcdefghijk"]},
+                    {
+                        "text": "The channel covers experiments.",
+                        "evidence_ids": ["video:abcdefghijk"],
+                    },
                     {"text": "It is based in Canada.", "evidence_ids": ["made-up"]},
                 ]
             }
