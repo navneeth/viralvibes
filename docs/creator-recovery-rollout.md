@@ -102,9 +102,11 @@ pagination. This release does not change language/category ranking policy.
    Windows environment is Python 3.10; passing local tests does not establish
    compatibility with the supported deployment runtime.
 
-3. Apply migrations 097, 098, 099, 100, and 101 before deploying the application or
-   workflow changes. Existing migrations through 096, including active-job
-   uniqueness and the enqueue serialization trigger, are prerequisites.
+3. Apply migrations 097, 098, 099, 100, 101, and 110 before deploying the
+  application or workflow changes. Migration 110 raises the enqueue ceiling
+  to 7,000 jobs per call and 10,000 active jobs. Existing migrations through
+  096, including active-job uniqueness and the enqueue serialization trigger,
+  are prerequisites.
 
    Migration 099 uses `CREATE INDEX CONCURRENTLY`: run it with psql autocommit,
    not in a transaction or a transaction-wrapping migration runner. Confirm it
@@ -115,7 +117,7 @@ pagination. This release does not change language/category ranking policy.
    FROM pg_index
    WHERE indexrelid = 'public.idx_creators_country_list_order'::regclass;
 
-   SELECT * FROM public.enqueue_creator_syncs(700, 10000, 1000, true);
+  SELECT * FROM public.enqueue_creator_syncs(7000, 0, 10000, true);
    SELECT * FROM public.get_creator_recovery_health();
    ```
 
