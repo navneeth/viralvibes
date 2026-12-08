@@ -122,5 +122,5 @@ def test_publication_date_controls_all_public_surfaces(
     feed = main.rss_feed(None)
     assert feed.status_code == 200
     assert ("/blog/scheduled-article" in feed.body.decode()) is is_published
-    assert ("/blog/scheduled-article" in build_sitemap_xml([])) is is_published
+    assert ("/blog/scheduled-article" in build_sitemap_xml()) is is_published
     assert client.get("/blog/scheduled-article").status_code == (200 if is_published else 404)

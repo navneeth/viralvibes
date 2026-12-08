@@ -186,7 +186,7 @@ from services.creator_topics import TOPIC_EXPORT_HEADERS, creator_topic_export_f
 from services.plan_gate import gate_plan
 from services.playlist_loader import load_cached_or_stub, load_dashboard_by_id
 from services.rankings import ranking_path, resolve_country_slug, resolve_ranking_category_slug
-from services.sitemap import build_sitemap_xml, fetch_aplus_creators, fetch_synced_creators
+from services.sitemap import build_sitemap_xml
 from utils import (
     compute_dashboard_id,
     get_columns,
@@ -3248,23 +3248,8 @@ _SITEMAP_CACHE_TTL = 21_600  # 6 hours — aligns with worker cycle
 
 
 def _build_sitemap_xml() -> str:
-    """Fetch sitemap cohorts from Supabase and delegate to services.sitemap.
-
-    Query logic lives in ``services.sitemap.fetch_synced_creators`` /
-    ``fetch_aplus_creators`` — same definitions used by the deploy-time script
-    so the live route and ``public/sitemap.xml`` always stay in lockstep.
-    """
-    creators: list = []
-    aplus_creators: list = []
-
-    if supabase_client is not None:
-        creators = fetch_synced_creators(supabase_client)
-        if not creators:
-            logger.warning("sitemap: fetch_synced_creators returned empty — check Supabase")
-
-        aplus_creators = fetch_aplus_creators(supabase_client)
-
-    return build_sitemap_xml(creators, aplus_creators=aplus_creators)
+    """Build sitemap from public, crawlable routes only."""
+    return build_sitemap_xml()
 
 
 @rt("/sitemap.xml")

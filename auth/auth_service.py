@@ -75,6 +75,9 @@ AUTH_SKIP_ROUTE_PATTERNS: list[str] = [
     "/terms",
     "/privacy",
     "/pricing",
+    "/methodology",
+    "/tools/youtube-monetization-checker",
+    "/tools/youtube-monetization-checker/status",
     r"/webhook/?",
     # Billing routes — auth is checked inside each handler
     "/billing/checkout",

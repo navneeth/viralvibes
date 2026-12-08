@@ -4,6 +4,7 @@
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from urllib.parse import urlsplit
 
 _PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(_PROJECT_ROOT))
@@ -32,6 +33,18 @@ def main() -> None:
 
     root = tree.getroot()
     urls = root.findall(f"{{{NAMESPACE}}}url")
+    creator_prefixes = ("/creator/", "/creators/@", "/creators/like/")
+    creator_urls = [
+        loc
+        for loc in (url.findtext(f"{{{NAMESPACE}}}loc", "") for url in urls)
+        if loc and urlsplit(loc).path.startswith(creator_prefixes)
+    ]
+    if creator_urls:
+        print(
+            "ERROR: sitemap contains login-walled creator URL(s): " + ", ".join(creator_urls[:3]),
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
     if len(urls) < MIN_URLS:
         print(
