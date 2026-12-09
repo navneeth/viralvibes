@@ -14,6 +14,7 @@ from scripts.channel_summary_audit import (
     fetch_wikipedia,
     make_model_result,
     model_cache_path,
+    summary_prompt,
     validate_summary,
     validate_summary_detailed,
     verify_extraction,
@@ -82,14 +83,31 @@ def test_summary_is_one_creator_paragraph_with_valid_citations():
     assert len(result["claims"]) == 1
 
 
-def test_summary_keeps_plain_creator_text_for_review_when_citations_are_missing():
+def test_summary_accepts_uncited_creator_text_as_unverified_draft():
     result, error = validate_summary_detailed(
         "This creator makes videos about practical science.", _channel()
     )
 
     assert result["summary"] == "This creator makes videos about practical science."
-    assert result["citation_status"] == "missing_evidence_ids"
-    assert error == "summary has no recognized evidence IDs"
+    assert result["citation_status"] == "not_required"
+    assert error is None
+    assert result["claims"] == []
+
+    model_result = make_model_result(_channel(), result, None, "example/model")
+    assert model_result["summary"] == result["summary"]
+    assert model_result["review_required"] is False
+    assert model_result["status"] == "ok"
+    assert model_result["publication_status"] == "draft"
+    assert model_result["verification_status"] == "unverified_model_knowledge"
+    assert model_result["sentence_scores"] == []
+    assert model_result["support_score"] is None
+
+
+def test_summary_prompt_does_not_require_citations():
+    prompt = summary_prompt(_channel())
+
+    assert "No citations or evidence IDs are needed" in prompt
+    assert "pretrained knowledge" in prompt
 
 
 def test_summary_reports_malformed_json_without_losing_failure_reason():
@@ -99,7 +117,7 @@ def test_summary_reports_malformed_json_without_losing_failure_reason():
     assert error == "response was malformed JSON rather than a plain summary"
 
 
-def test_summary_keeps_text_but_drops_unknown_citations_for_review():
+def test_summary_ignores_unknown_optional_citations_but_keeps_text():
     result, error = validate_summary_detailed(
         json.dumps({"summary": "A creator profile summary.", "evidence_ids": ["made-up"]}),
         _channel(),
@@ -107,13 +125,14 @@ def test_summary_keeps_text_but_drops_unknown_citations_for_review():
 
     assert result["summary"] == "A creator profile summary."
     assert result["summary_evidence_ids"] == []
-    assert result["citation_status"] == "unknown_evidence_ids"
-    assert error == "unknown evidence IDs: made-up"
-    assert result["claims"][0]["evidence_ids"] == []
+    assert result["citation_status"] == "optional_unrecognized"
+    assert error is None
+    assert result["claims"] == []
 
     model_result = make_model_result(_channel(), result, None, "example/model")
-    assert model_result["sentence_scores"][0]["flagged"] is True
+    assert model_result["sentence_scores"] == []
     assert model_result["support_score"] is None
+    assert model_result["review_required"] is False
 
 
 def test_model_cache_path_changes_when_evidence_changes(tmp_path):

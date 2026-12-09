@@ -88,7 +88,7 @@ N_VIDEOS = 30
 MIN_VIDEOS = 10
 SUPPORT_THRESHOLD = 0.35
 EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
-PROMPT_VERSION = "creator-profile-paragraph-v3"
+PROMPT_VERSION = "creator-profile-model-knowledge-v1"
 SCORING_VERSION = "cited-evidence-cosine-v1"
 WIKIPEDIA_API = "https://en.wikipedia.org/w/api.php"
 USER_AGENT = "ViralVibesChannelSummaryAudit/1.0 (https://github.com/navneeth/viralvibes)"
@@ -100,14 +100,12 @@ EXTRACTION_RULES = (
     "topics or formats, at most 6 topics and 4 formats."
 )
 SUMMARY_RULES = (
-    'Return only JSON: {"summary":str,"evidence_ids":[str]}. Write one concise, creator-level '
-    "paragraph of 1-2 sentences for a public profile. Describe the channel's subject and recurring "
-    "themes using only facts directly stated in its description or visible in recent video titles. "
-    "Do not summarize individual videos. Do not use pretrained knowledge or claim that the creator "
-    "is famous, an expert, insightful, engaging, high-quality, or known for something unless the "
-    "supplied evidence explicitly says so. Do not infer audience, upload cadence, or personal traits. "
-    "Copy 1-3 evidence IDs exactly as supplied into evidence_ids; choose IDs that support the summary. "
-    "Do not include markdown or extra keys."
+    'Return only JSON: {"summary":str}. Write one concise, creator-level paragraph of 1-2 sentences '
+    "for a public profile. Use your pretrained knowledge when you recognize the creator, using the "
+    "handle, channel title, description, and recent titles to identify the right channel. Describe "
+    "the creator and the channel's main subject or style; do not summarize videos one by one. Prefer "
+    "stable, well-known facts, avoid current statistics and unsupported specifics, and omit details "
+    "you are unsure about. No citations or evidence IDs are needed. Do not include markdown or extra keys."
 )
 KNOWLEDGE_RULES = (
     "Using only your pretrained knowledge, return JSON: "
@@ -420,16 +418,14 @@ def extraction_prompt(channel: dict) -> str:
 
 
 def summary_prompt(channel: dict) -> str:
-    evidence = [
-        item for item in evidence_for_channel(channel) if item["kind"] in {"description", "video"}
-    ]
+    titles = [item["text"] for item in evidence_for_channel(channel) if item["kind"] == "video"]
     return (
         "Write one summary for the whole creator/channel, not one summary per video.\n"
         f"Creator handle: {channel.get('handle', '')}\n"
         f"Channel title: {channel.get('title', '')}\n"
         f"Channel description: {(channel.get('description') or '')[:1200]}\n\n"
-        f"Recent video titles with evidence IDs:\n"
-        f"{_format_evidence([item for item in evidence if item['kind'] == 'video'])}"
+        "Recent video titles:\n"
+        f"{chr(10).join(f'- {title}' for title in titles)}"
         f"\n\n{SUMMARY_RULES}"
     )
 
@@ -509,7 +505,7 @@ def verify_extraction(channel: dict, raw: str) -> dict | None:
 
 
 def validate_summary_detailed(raw: str, channel: dict) -> tuple[dict | None, str | None]:
-    """Normalize model output to one creator-level summary and report citation issues."""
+    """Normalize a creator-level summary; citations are optional review metadata."""
     if not isinstance(raw, str) or not raw.strip():
         return None, "empty model response"
     parsed = _parse_json_object(raw)
@@ -554,24 +550,21 @@ def validate_summary_detailed(raw: str, channel: dict) -> tuple[dict | None, str
     unknown_ids = sorted(set(citations) - valid_ids)
     citations = [evidence_id for evidence_id in citations if evidence_id in valid_ids]
     if unknown_ids:
-        citation_status = "unknown_evidence_ids"
-        validation_error = f"unknown evidence IDs: {', '.join(unknown_ids[:5])}"
-    elif not citations:
-        citation_status = "missing_evidence_ids"
-        validation_error = "summary has no recognized evidence IDs"
+        citation_status = "optional_unrecognized"
+    elif citations:
+        citation_status = "optional_valid"
     else:
-        citation_status = "valid"
-        validation_error = None
+        citation_status = "not_required"
     claim = {"text": summary_text.strip()[:1000], "evidence_ids": citations}
     return (
         {
             "summary": claim["text"],
             "summary_evidence_ids": citations,
             "citation_status": citation_status,
-            "claims": [claim],
-            "dropped": int(citation_status != "valid"),
+            "claims": [claim] if citations else [],
+            "dropped": 0,
         },
-        validation_error,
+        None,
     )
 
 
@@ -696,15 +689,13 @@ def make_model_result(
     scores = score_claim_support(summary["claims"], channel, embedder)
     claims = summary["claims"]
     review_required = (
-        not summary["summary"]
-        or summary["citation_status"] != "valid"
-        or summary["dropped"] > 0
-        or any(item["flagged"] for item in scores)
+        not summary["summary"] or summary["dropped"] > 0 or any(item["flagged"] for item in scores)
     )
     return {
         "status": "ok" if not review_required else "needs_review",
         "review_required": review_required,
         "publication_status": "draft",
+        "verification_status": "unverified_model_knowledge",
         "model": model_name,
         "model_revision": model_revision,
         "summary": summary["summary"],
