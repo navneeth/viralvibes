@@ -86,7 +86,7 @@ N_VIDEOS = 30
 MIN_VIDEOS = 10
 SUPPORT_THRESHOLD = 0.35
 EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
-PROMPT_VERSION = "claims-with-evidence-ids-v1"
+PROMPT_VERSION = "creator-profile-with-evidence-v2"
 SCORING_VERSION = "cited-evidence-cosine-v1"
 WIKIPEDIA_API = "https://en.wikipedia.org/w/api.php"
 USER_AGENT = "ViralVibesChannelSummaryAudit/1.0 (https://github.com/navneeth/viralvibes)"
@@ -98,9 +98,17 @@ EXTRACTION_RULES = (
     "topics or formats, at most 6 topics and 4 formats."
 )
 SUMMARY_RULES = (
-    'Return only JSON: {"claims":[{"text":str,"evidence_ids":[str]}]}. Write concise, '
-    "factual claims about the channel and what it regularly posts, using only supplied evidence. "
-    "Every claim must cite one or more supplied evidence IDs. Omit unknown details."
+    'Return only JSON with this shape: {"summary":{"text":str,"evidence_ids":[str]},'
+    '"known_for":[{"text":str,"evidence_ids":[str]}],'
+    '"content_focus":[{"text":str,"evidence_ids":[str]}],'
+    '"formats":[{"text":str,"evidence_ids":[str]}]}. Write a concise 2-3 sentence '
+    "creator/channel overview that says what the channel is about and what it is known for, "
+    "grounded in the supplied description and recent video titles. Do not claim fame, audience, "
+    "expertise, upload cadence, quality, or video details that the evidence does not establish. "
+    "Use cautious wording such as 'the channel describes itself as' or 'recent titles focus on' "
+    "when that is all the evidence supports. Add at most 3 known_for items, 3 content_focus items, "
+    "and 2 formats. Each field item must cite one or more supplied evidence IDs. If a section has "
+    "no support, return an empty list for it. Never invent or paraphrase an evidence ID."
 )
 
 
@@ -404,8 +412,10 @@ def summary_prompt(channel: dict, verified: dict) -> str:
     topics = [item["topic"] for item in verified.get("topics", [])]
     formats = [item["format"] for item in verified.get("formats", [])]
     return (
-        f"Channel: {channel.get('title', '')}\nVerified topic labels: {topics}\n"
-        f"Verified format labels: {formats}\n\nEvidence with IDs:\n{_format_evidence(evidence)}"
+        f"Channel: {channel.get('title', '')}\n"
+        f"Candidate topic labels (citation IDs checked, meaning not independently verified): {topics}\n"
+        f"Candidate format labels (citation IDs checked, meaning not independently verified): {formats}\n\n"
+        f"Evidence with IDs:\n{_format_evidence(evidence)}"
         f"\n\n{SUMMARY_RULES}"
     )
 
@@ -455,42 +465,77 @@ def verify_extraction(channel: dict, raw: str) -> dict | None:
 
 
 def validate_summary(raw: str, channel: dict) -> dict | None:
-    """Keep claims only when every supplied citation ID exists in the channel evidence."""
+    """Validate creator-profile sections and keep only claims with known evidence IDs."""
     parsed = _parse_json_object(raw)
-    if parsed is None or not isinstance(parsed.get("claims"), list):
+    if parsed is None:
         return None
     valid_ids = {item["evidence_id"] for item in evidence_for_channel(channel)}
-    claims = []
-    dropped = 0
-    for item in parsed["claims"]:
+    summary_item = parsed.get("summary")
+    if not isinstance(summary_item, dict):
+        return None
+
+    def validate_item(item: Any, max_length: int) -> dict | None:
         if not isinstance(item, dict):
-            dropped += 1
-            continue
+            return None
         text = item.get("text")
         ids = item.get("evidence_ids", [])
-        citations = []
-        if isinstance(ids, list) and all(isinstance(value, str) for value in ids):
-            if set(ids).issubset(valid_ids):
-                citations = list(dict.fromkeys(ids))
-        if isinstance(text, str) and text.strip() and citations:
-            claims.append({"text": text.strip()[:500], "evidence_ids": citations})
-        else:
+        if not isinstance(text, str) or not text.strip():
+            return None
+        if not isinstance(ids, list) or not ids or not all(isinstance(value, str) for value in ids):
+            return None
+        if not set(ids).issubset(valid_ids):
+            return None
+        return {"text": text.strip()[:max_length], "evidence_ids": list(dict.fromkeys(ids))}
+
+    profile_summary = validate_item(summary_item, 1000)
+    if profile_summary is None:
+        return None
+
+    sections = {"known_for": 3, "content_focus": 3, "formats": 2}
+    profile = {
+        "summary": profile_summary["text"],
+        "summary_evidence_ids": profile_summary["evidence_ids"],
+        **{section: [] for section in sections},
+        "claims": [],
+        "dropped": 0,
+    }
+    profile["claims"].append({**profile_summary, "section": "summary"})
+    dropped = 0
+    for section, limit in sections.items():
+        items = parsed.get(section)
+        if not isinstance(items, list):
             dropped += 1
-    return {"claims": claims, "dropped": dropped}
+            continue
+        for index, item in enumerate(items):
+            validated = validate_item(item, 500)
+            if validated is None or index >= limit:
+                dropped += 1
+                continue
+            profile[section].append(validated)
+            profile["claims"].append({**validated, "section": section})
+    profile["dropped"] = dropped
+    return profile
 
 
 def score_claim_support(claims: list[dict], channel: dict, embedder: Any) -> list[dict]:
     """Score only cited evidence with embeddings; values are review signals, not confidence."""
     evidence_by_id = {item["evidence_id"]: item for item in evidence_for_channel(channel)}
+    section_labels = {
+        "known_for": "Known for",
+        "content_focus": "Content focus",
+        "formats": "Format",
+    }
     if not claims:
         return []
     scores = []
     for claim in claims:
+        section_label = section_labels.get(claim.get("section"))
+        display_text = f"{section_label}: {claim['text']}" if section_label else claim["text"]
         cited = [evidence_by_id[item] for item in claim["evidence_ids"] if item in evidence_by_id]
         if not cited or embedder is None:
             scores.append(
                 {
-                    "sentence": claim["text"],
+                    "sentence": display_text,
                     "support": None,
                     "closest_evidence": "No embedding score available",
                     "evidence_ids": claim["evidence_ids"],
@@ -509,7 +554,7 @@ def score_claim_support(claims: list[dict], channel: dict, embedder: Any) -> lis
         evidence = cited[best_index]
         scores.append(
             {
-                "sentence": claim["text"],
+                "sentence": display_text,
                 "support": round(best_score, 3),
                 "closest_evidence": evidence["text"],
                 "closest_evidence_id": evidence["evidence_id"],
@@ -595,7 +640,7 @@ def make_model_result(
     scores = score_claim_support(summary["claims"], channel, embedder)
     claims = summary["claims"]
     review_required = (
-        not claims
+        not summary["summary"]
         or extraction["dropped"] > 0
         or summary["dropped"] > 0
         or any(item["flagged"] for item in scores)
@@ -605,7 +650,11 @@ def make_model_result(
         "review_required": review_required,
         "model": model_name,
         "model_revision": model_revision,
-        "summary": " ".join(claim["text"] for claim in claims),
+        "summary": summary["summary"],
+        "summary_evidence_ids": summary["summary_evidence_ids"],
+        "known_for": summary["known_for"],
+        "content_focus": summary["content_focus"],
+        "profile_formats": summary["formats"],
         "claims": claims,
         "topics": extraction["topics"],
         "formats": extraction["formats"],

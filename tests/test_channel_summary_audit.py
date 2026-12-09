@@ -13,6 +13,7 @@ from scripts.channel_summary_audit import (
     fetch_channel,
     make_model_result,
     model_cache_path,
+    summary_prompt,
     validate_summary,
     verify_extraction,
 )
@@ -68,7 +69,11 @@ def test_summary_rejects_unknown_evidence_ids_and_keeps_cited_claims():
     result = validate_summary(
         json.dumps(
             {
-                "claims": [
+                "summary": {
+                    "text": "A practical science channel focused on experiments.",
+                    "evidence_ids": ["description:0", "video:abcdefghijk"],
+                },
+                "known_for": [
                     {
                         "text": "The channel covers experiments.",
                         "evidence_ids": ["video:abcdefghijk"],
@@ -78,16 +83,29 @@ def test_summary_rejects_unknown_evidence_ids_and_keeps_cited_claims():
                         "text": "Mixed invented evidence.",
                         "evidence_ids": ["video:abcdefghijk", "made-up"],
                     },
-                ]
+                ],
+                "content_focus": [],
+                "formats": [],
             }
         ),
         channel,
     )
 
-    assert result["claims"] == [
+    assert result["summary"] == "A practical science channel focused on experiments."
+    assert result["known_for"] == [
         {"text": "The channel covers experiments.", "evidence_ids": ["video:abcdefghijk"]}
     ]
     assert result["dropped"] == 2
+
+
+def test_summary_prompt_requests_cited_creator_profile_without_overclaiming():
+    prompt = summary_prompt(_channel(), {"topics": [], "formats": []})
+
+    assert '"summary":{"text":str,"evidence_ids":[str]}' in prompt
+    assert '"known_for"' in prompt
+    assert '"content_focus"' in prompt
+    assert "Do not claim fame" in prompt
+    assert "meaning not independently verified" in prompt
 
 
 def test_model_cache_path_changes_when_evidence_changes(tmp_path):
@@ -187,11 +205,38 @@ def test_model_result_without_embedder_is_explicitly_review_only():
         _channel(),
         {"topics": [], "formats": [], "dropped": 0},
         {
+            "summary": "A practical science channel focused on experiments.",
+            "summary_evidence_ids": ["description:0", "video:abcdefghijk"],
+            "known_for": [
+                {"text": "Practical science experiments", "evidence_ids": ["video:abcdefghijk"]}
+            ],
+            "content_focus": [
+                {"text": "Hands-on physics demonstrations", "evidence_ids": ["video:abcdefghijk"]}
+            ],
+            "formats": [
+                {"text": "Step-by-step experiments", "evidence_ids": ["video:abcdefghijl"]}
+            ],
             "claims": [
                 {
-                    "text": "The channel covers experiments.",
+                    "text": "A practical science channel focused on experiments.",
+                    "evidence_ids": ["description:0", "video:abcdefghijk"],
+                    "section": "summary",
+                },
+                {
+                    "text": "Practical science experiments",
                     "evidence_ids": ["video:abcdefghijk"],
-                }
+                    "section": "known_for",
+                },
+                {
+                    "text": "Hands-on physics demonstrations",
+                    "evidence_ids": ["video:abcdefghijk"],
+                    "section": "content_focus",
+                },
+                {
+                    "text": "Step-by-step experiments",
+                    "evidence_ids": ["video:abcdefghijl"],
+                    "section": "formats",
+                },
             ],
             "dropped": 0,
         },
@@ -202,6 +247,11 @@ def test_model_result_without_embedder_is_explicitly_review_only():
     assert result["support_score"] is None
     assert result["sentence_scores"][0]["flagged"] is True
     assert result["review_only_metrics"] is True
+    assert result["summary"] == "A practical science channel focused on experiments."
+    assert result["known_for"][0]["text"] == "Practical science experiments"
+    assert result["content_focus"][0]["text"] == "Hands-on physics demonstrations"
+    assert result["profile_formats"][0]["text"] == "Step-by-step experiments"
+    assert result["sentence_scores"][1]["sentence"].startswith("Known for:")
 
 
 def test_recent_upload_evidence_filters_unusable_items():
