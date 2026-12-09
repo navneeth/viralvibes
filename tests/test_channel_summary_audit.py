@@ -10,12 +10,17 @@ from googleapiclient.errors import HttpError
 from scripts.channel_summary_audit import (
     _atomic_json_write,
     _cache_key,
+    aggregate_knowledge_reviews,
+    aggregate_pairwise_reviews,
+    build_pairwise_review_records,
+    evidence_for_channel,
     fetch_channel,
+    knowledge_prompt,
     make_model_result,
     model_cache_path,
     summary_prompt,
+    validate_knowledge_probe,
     validate_summary,
-    verify_extraction,
 )
 from scripts.channel_summary_dashboard import dashboard
 from services.channel_utils import YouTubeResolver
@@ -32,36 +37,6 @@ def _channel():
             {"evidence_id": "video:abcdefghijl", "title": "How This Science Experiment Works"},
         ],
     }
-
-
-def test_extraction_requires_two_real_video_evidence_ids():
-    channel = _channel()
-    raw = json.dumps(
-        {
-            "topics": [
-                {
-                    "topic": "Science experiments",
-                    "evidence_ids": ["video:abcdefghijk", "video:abcdefghijl"],
-                },
-                {"topic": "Unsupported topic", "evidence_ids": ["video:not-real"]},
-                {
-                    "topic": "Mixed invented evidence",
-                    "evidence_ids": ["video:abcdefghijk", "video:invented"],
-                },
-            ],
-            "formats": [],
-        }
-    )
-
-    result = verify_extraction(channel, raw)
-
-    assert result["topics"] == [
-        {
-            "topic": "Science experiments",
-            "evidence_ids": ["video:abcdefghijk", "video:abcdefghijl"],
-        }
-    ]
-    assert result["dropped"] == 2
 
 
 def test_summary_rejects_unknown_evidence_ids_and_keeps_cited_claims():
@@ -99,13 +74,123 @@ def test_summary_rejects_unknown_evidence_ids_and_keeps_cited_claims():
 
 
 def test_summary_prompt_requests_cited_creator_profile_without_overclaiming():
-    prompt = summary_prompt(_channel(), {"topics": [], "formats": []})
+    prompt = summary_prompt(_channel())
 
     assert '"summary":{"text":str,"evidence_ids":[str]}' in prompt
     assert '"known_for"' in prompt
     assert '"content_focus"' in prompt
     assert "Do not claim fame" in prompt
-    assert "meaning not independently verified" in prompt
+    assert "Candidate topic labels" not in prompt
+
+
+def test_video_descriptions_are_included_as_evidence():
+    channel = _channel()
+    channel["videos"][0].update(
+        video_id="abcdefghijk",
+        description="A detailed walkthrough of the experiment setup.",
+    )
+
+    evidence = evidence_for_channel(channel)
+
+    assert {
+        "evidence_id": "video-description:abcdefghijk",
+        "text": "A detailed walkthrough of the experiment setup.",
+        "kind": "video_description",
+        "url": None,
+        "published_at": None,
+    } in evidence
+
+
+def test_knowledge_probe_is_closed_book_and_validated():
+    prompt = knowledge_prompt(_channel())
+    result = validate_knowledge_probe(
+        json.dumps(
+            {
+                "recognition": "known",
+                "known_for": ["Technology reviews"],
+                "confidence": "medium",
+            }
+        )
+    )
+
+    assert "@testcreator" in prompt
+    assert "practical science and experiments" not in prompt
+    assert "Do not browse" in prompt
+    assert result["recognition"] == "known"
+    assert validate_knowledge_probe('{"recognition":"guess","known_for":[],"confidence":"high"}') is None
+
+
+def test_blinded_pairwise_reviews_keep_model_key_separate_and_aggregate_scores():
+    rows = [
+        {
+            "handle": "@testcreator",
+            "creator_id": "UC1234567890123456789012",
+            "title": "Test Creator",
+            "evidence": [{"evidence_id": "video:1", "text": "Testing a Simple Physics Experiment"}],
+            "models": {
+                "small-model": {
+                    "status": "ok",
+                    "summary": "A science channel.",
+                    "known_for": [],
+                    "content_focus": [],
+                    "profile_formats": [],
+                },
+                "large-model": {
+                    "status": "ok",
+                    "summary": "A channel about experiments.",
+                    "known_for": [],
+                    "content_focus": [],
+                    "profile_formats": [],
+                },
+            },
+        }
+    ]
+
+    reviews, key = build_pairwise_review_records(rows, ["small-model", "large-model"], seed=2)
+    reviews[0].update(
+        preferred="A",
+        accuracy_A="5",
+        accuracy_B="3",
+        coverage_A="4",
+        coverage_B="4",
+        clarity_A="4",
+        clarity_B="2",
+    )
+
+    scores = aggregate_pairwise_reviews(reviews, key)
+    winner = key[0]["model_A"]
+    winning_score = next(score for score in scores if score["model"] == winner)
+    losing_score = next(score for score in scores if score["model"] != winner)
+
+    assert len(reviews) == 1
+    assert "small-model" not in reviews[0]
+    assert "large-model" not in reviews[0]
+    assert "video:1" in reviews[0]["evidence"]
+    assert winning_score["wins"] == 1
+    assert winning_score["win_rate"] == 1.0
+    assert losing_score["losses"] == 1
+
+
+def test_knowledge_reviews_aggregate_separately_from_summary_preferences():
+    leaderboard = aggregate_knowledge_reviews(
+        [
+            {"model": "model-a", "benchmark_match": "match"},
+            {"model": "model-a", "benchmark_match": "partial"},
+            {"model": "model-a", "benchmark_match": "miss"},
+            {"model": "model-b", "benchmark_match": ""},
+        ]
+    )
+
+    assert leaderboard == [
+        {
+            "model": "model-a",
+            "match": 1,
+            "partial": 1,
+            "miss": 1,
+            "reviewed": 3,
+            "match_rate": 0.5,
+        }
+    ]
 
 
 def test_model_cache_path_changes_when_evidence_changes(tmp_path):
@@ -203,7 +288,6 @@ def test_fetch_channel_rejects_invalid_sample_limits(n_videos):
 def test_model_result_without_embedder_is_explicitly_review_only():
     result = make_model_result(
         _channel(),
-        {"topics": [], "formats": [], "dropped": 0},
         {
             "summary": "A practical science channel focused on experiments.",
             "summary_evidence_ids": ["description:0", "video:abcdefghijk"],
