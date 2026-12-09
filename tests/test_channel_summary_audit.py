@@ -438,3 +438,28 @@ def test_dashboard_review_filter_accounts_for_review_required_without_flagged_sc
 
     assert "result.review_required" in page
     assert "Review required" in page
+
+
+def test_dashboard_renders_unverified_model_knowledge_summary(tmp_path):
+    row = {
+        "handle": "@creator",
+        "title": "Creator",
+        "models": {
+            "qwen3b": {
+                "status": "ok",
+                "review_required": False,
+                "publication_status": "draft",
+                "verification_status": "unverified_model_knowledge",
+                "summary": "A creator profile summary.",
+                "sentence_scores": [],
+            }
+        },
+        "evidence": [],
+        "wiki": None,
+    }
+
+    page = dashboard([row], [], ["qwen3b"], tmp_path)[0].read_text(encoding="utf-8")
+
+    assert "A creator profile summary." in page
+    assert "Unverified · model knowledge" in page
+    assert "draft" in page
