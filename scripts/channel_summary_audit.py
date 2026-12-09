@@ -6,13 +6,11 @@ import hashlib
 import json
 import logging
 import os
-import random
 import re
 import tempfile
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from itertools import combinations
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -88,29 +86,25 @@ N_VIDEOS = 30
 MIN_VIDEOS = 10
 SUPPORT_THRESHOLD = 0.35
 EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
-PROMPT_VERSION = "direct-creator-profile-and-knowledge-v4"
+PROMPT_VERSION = "creator-profile-paragraph-v2"
 SCORING_VERSION = "cited-evidence-cosine-v1"
 WIKIPEDIA_API = "https://en.wikipedia.org/w/api.php"
 USER_AGENT = "ViralVibesChannelSummaryAudit/1.0 (https://github.com/navneeth/viralvibes)"
 
-SUMMARY_RULES = (
-    'Return only JSON with this shape: {"summary":{"text":str,"evidence_ids":[str]},'
-    '"known_for":[{"text":str,"evidence_ids":[str]}],'
-    '"content_focus":[{"text":str,"evidence_ids":[str]}],'
-    '"formats":[{"text":str,"evidence_ids":[str]}]}. Write a concise 2-3 sentence '
-    "creator/channel overview that says what the channel is about and what it is known for, "
-    "grounded in the supplied description and recent video titles. Do not claim fame, audience, "
-    "expertise, upload cadence, quality, or video details that the evidence does not establish. "
-    "Use cautious wording such as 'the channel describes itself as' or 'recent titles focus on' "
-    "when that is all the evidence supports. Add at most 3 known_for items, 3 content_focus items, "
-    "and 2 formats. Each field item must cite one or more supplied evidence IDs. If a section has "
-    "no support, return an empty list for it. Never invent or paraphrase an evidence ID."
+EXTRACTION_RULES = (
+    'Return only JSON: {"topics":[{"topic":str,"evidence_ids":[str]}],'
+    '"formats":[{"format":str,"evidence_ids":[str]}]}. Use only supplied evidence IDs. '
+    "Each item must cite at least two distinct video evidence IDs. Include only clear, recurring "
+    "topics or formats, at most 6 topics and 4 formats."
 )
-KNOWLEDGE_RULES = (
-    'Using only your pretrained knowledge, return JSON: {"recognition":"known|uncertain|unknown",'
-    '"known_for":[str],"confidence":"low|medium|high"}. Do not browse or use any evidence '
-    "from the other task. If you cannot identify this YouTube creator confidently, use unknown "
-    "and an empty known_for list. Never guess based only on the handle."
+SUMMARY_RULES = (
+    'Return only JSON: {"summary":str,"evidence_ids":[str]}. Write one polished, creator-level '
+    "paragraph of 2-3 sentences for a public creator profile. Explain what the channel is, "
+    "what its content focuses on, and what it appears to be known for based only on the supplied "
+    "channel description and recent video titles. Do not summarize videos one by one. Do not claim "
+    "fame, audience size, expertise, upload cadence, or details not supported by the evidence. "
+    "Cite 2-5 of the supplied evidence IDs in the evidence_ids array. Do not include markdown or "
+    "extra keys."
 )
 
 
@@ -393,17 +387,6 @@ def evidence_for_channel(channel: dict) -> list[dict]:
                     "published_at": video.get("published_at"),
                 }
             )
-        description = (video.get("description") or "").strip()
-        if description:
-            evidence.append(
-                {
-                    "evidence_id": f"video-description:{video['video_id']}",
-                    "text": description[:500],
-                    "kind": "video_description",
-                    "url": video.get("url"),
-                    "published_at": video.get("published_at"),
-                }
-            )
     return evidence
 
 
@@ -411,21 +394,27 @@ def _format_evidence(evidence: list[dict]) -> str:
     return "\n".join(f"[{item['evidence_id']}] {item['text']}" for item in evidence)
 
 
-def summary_prompt(channel: dict) -> str:
-    evidence = evidence_for_channel(channel)
+def extraction_prompt(channel: dict) -> str:
+    videos = [item for item in evidence_for_channel(channel) if item["kind"] == "video"]
     return (
-        f"Creator handle: {channel.get('handle', '')}\n"
-        f"Channel title: {channel.get('title', '')}\n\n"
-        f"Evidence with IDs:\n{_format_evidence(evidence)}"
-        f"\n\n{SUMMARY_RULES}"
+        f"Channel: {channel.get('title', '')}\nChannel description:\n"
+        f"{channel.get('description', '')[:1500]}\n\nRecent video titles with evidence IDs:\n"
+        f"{_format_evidence(videos)}\n\n{EXTRACTION_RULES}"
     )
 
 
-def knowledge_prompt(channel: dict) -> str:
-    """Ask for prior creator familiarity without supplying evidence or browsing."""
+def summary_prompt(channel: dict) -> str:
+    evidence = [
+        item for item in evidence_for_channel(channel) if item["kind"] in {"description", "video"}
+    ]
     return (
+        "Write one summary for the whole creator/channel, not one summary per video.\n"
         f"Creator handle: {channel.get('handle', '')}\n"
-        f"Channel title: {channel.get('title', '')}\n\n{KNOWLEDGE_RULES}"
+        f"Channel title: {channel.get('title', '')}\n"
+        f"Channel description: {(channel.get('description') or '')[:1200]}\n\n"
+        f"Recent video titles with evidence IDs:\n"
+        f"{_format_evidence([item for item in evidence if item['kind'] == 'video'])}"
+        f"\n\n{SUMMARY_RULES}"
     )
 
 
@@ -442,100 +431,122 @@ def _parse_json_object(raw: str) -> dict | None:
     return parsed if isinstance(parsed, dict) else None
 
 
-def validate_summary(raw: str, channel: dict) -> dict | None:
-    """Validate creator-profile sections and keep only claims with known evidence IDs."""
+def verify_extraction(channel: dict, raw: str) -> dict | None:
+    """Validate cited IDs exist and are distinct video titles; does not prove entailment."""
     parsed = _parse_json_object(raw)
     if parsed is None:
         return None
-    valid_ids = {item["evidence_id"] for item in evidence_for_channel(channel)}
-    summary_item = parsed.get("summary")
-    if not isinstance(summary_item, dict):
-        return None
-
-    def validate_item(item: Any, max_length: int) -> dict | None:
-        if not isinstance(item, dict):
-            return None
-        text = item.get("text")
-        ids = item.get("evidence_ids", [])
-        if not isinstance(text, str) or not text.strip():
-            return None
-        if not isinstance(ids, list) or not ids or not all(isinstance(value, str) for value in ids):
-            return None
-        if not set(ids).issubset(valid_ids):
-            return None
-        return {"text": text.strip()[:max_length], "evidence_ids": list(dict.fromkeys(ids))}
-
-    profile_summary = validate_item(summary_item, 1000)
-    if profile_summary is None:
-        return None
-
-    sections = {"known_for": 3, "content_focus": 3, "formats": 2}
-    profile = {
-        "summary": profile_summary["text"],
-        "summary_evidence_ids": profile_summary["evidence_ids"],
-        **{section: [] for section in sections},
-        "claims": [],
-        "dropped": 0,
+    video_ids = {
+        item["evidence_id"] for item in evidence_for_channel(channel) if item["kind"] == "video"
     }
-    profile["claims"].append({**profile_summary, "section": "summary"})
-    dropped = 0
-    for section, limit in sections.items():
-        items = parsed.get(section)
+    result: dict[str, Any] = {"topics": [], "formats": [], "dropped": 0}
+    for key, label in (("topics", "topic"), ("formats", "format")):
+        items = parsed.get(key, [])
         if not isinstance(items, list):
-            dropped += 1
+            result["dropped"] += 1
             continue
-        for index, item in enumerate(items):
-            validated = validate_item(item, 500)
-            if validated is None or index >= limit:
-                dropped += 1
+        for item in items:
+            if not isinstance(item, dict):
+                result["dropped"] += 1
                 continue
-            profile[section].append(validated)
-            profile["claims"].append({**validated, "section": section})
-    profile["dropped"] = dropped
-    return profile
+            value = item.get(label)
+            ids = item.get("evidence_ids", [])
+            valid_ids = []
+            if isinstance(ids, list) and all(isinstance(value, str) for value in ids):
+                if set(ids).issubset(video_ids):
+                    valid_ids = list(dict.fromkeys(ids))
+            if isinstance(value, str) and value.strip() and len(valid_ids) >= 2:
+                result[key].append({label: value.strip()[:160], "evidence_ids": valid_ids})
+            else:
+                result["dropped"] += 1
+    return result
 
 
-def validate_knowledge_probe(raw: str) -> dict | None:
+def validate_summary_detailed(raw: str, channel: dict) -> tuple[dict | None, str | None]:
+    """Normalize model output to one creator-level summary and report citation issues."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None, "empty model response"
     parsed = _parse_json_object(raw)
-    if parsed is None:
-        return None
-    recognition = parsed.get("recognition")
-    confidence = parsed.get("confidence")
-    known_for = parsed.get("known_for")
-    if recognition not in {"known", "uncertain", "unknown"}:
-        return None
-    if confidence not in {"low", "medium", "high"}:
-        return None
-    if not isinstance(known_for, list) or not all(
-        isinstance(item, str) and item.strip() for item in known_for
+    valid_ids = {item["evidence_id"] for item in evidence_for_channel(channel)}
+    summary_text = ""
+    supplied_ids: list[str] = []
+    if parsed is not None:
+        summary_value = parsed.get("summary")
+        if isinstance(summary_value, dict):
+            summary_text = summary_value.get("text", "")
+            supplied_ids = summary_value.get("evidence_ids", [])
+        elif isinstance(summary_value, str):
+            summary_text = summary_value
+            supplied_ids = parsed.get("evidence_ids", [])
+        elif isinstance(parsed.get("claims"), list):
+            legacy_claims = [item for item in parsed["claims"] if isinstance(item, dict)]
+            summary_text = " ".join(
+                item["text"].strip()
+                for item in legacy_claims
+                if isinstance(item.get("text"), str) and item["text"].strip()
+            )
+            supplied_ids = [
+                evidence_id
+                for item in legacy_claims
+                for evidence_id in item.get("evidence_ids", [])
+                if isinstance(evidence_id, str)
+            ]
+    else:
+        if raw.lstrip().startswith(("{", "[", "```")):
+            return None, "response was malformed JSON rather than a plain summary"
+        supplied_ids = re.findall(r"\[((?:description|video):[A-Za-z0-9_-]+)\]", raw)
+        summary_text = re.sub(r"\[((?:description|video):[A-Za-z0-9_-]+)\]", "", raw)
+        summary_text = re.sub(r"\s+", " ", summary_text).strip()
+
+    if not isinstance(summary_text, str) or not summary_text.strip():
+        return None, "response contained no summary text"
+    if not isinstance(supplied_ids, list) or not all(
+        isinstance(value, str) for value in supplied_ids
     ):
-        return None
-    return {
-        "recognition": recognition,
-        "known_for": [item.strip()[:250] for item in known_for[:3]],
-        "confidence": confidence,
-    }
+        supplied_ids = []
+    citations = list(dict.fromkeys(supplied_ids))
+    unknown_ids = sorted(set(citations) - valid_ids)
+    citations = [evidence_id for evidence_id in citations if evidence_id in valid_ids]
+    if unknown_ids:
+        citation_status = "unknown_evidence_ids"
+        validation_error = f"unknown evidence IDs: {', '.join(unknown_ids[:5])}"
+    elif not citations:
+        citation_status = "missing_evidence_ids"
+        validation_error = "summary has no recognized evidence IDs"
+    else:
+        citation_status = "valid"
+        validation_error = None
+    claim = {"text": summary_text.strip()[:1000], "evidence_ids": citations}
+    return (
+        {
+            "summary": claim["text"],
+            "summary_evidence_ids": citations,
+            "citation_status": citation_status,
+            "claims": [claim] if citations else [],
+            "dropped": int(citation_status != "valid"),
+        },
+        validation_error,
+    )
+
+
+def validate_summary(raw: str, channel: dict) -> dict | None:
+    """Return a usable creator summary, even when it needs citation review."""
+    validated, _ = validate_summary_detailed(raw, channel)
+    return validated
 
 
 def score_claim_support(claims: list[dict], channel: dict, embedder: Any) -> list[dict]:
     """Score only cited evidence with embeddings; values are review signals, not confidence."""
     evidence_by_id = {item["evidence_id"]: item for item in evidence_for_channel(channel)}
-    section_labels = {
-        "known_for": "Known for",
-        "content_focus": "Content focus",
-        "formats": "Format",
-    }
     if not claims:
         return []
     scores = []
     for claim in claims:
-        section_label = section_labels.get(claim.get("section"))
-        display_text = f"{section_label}: {claim['text']}" if section_label else claim["text"]
         cited = [evidence_by_id[item] for item in claim["evidence_ids"] if item in evidence_by_id]
         if not cited or embedder is None:
             scores.append(
                 {
-                    "sentence": display_text,
+                    "sentence": claim["text"],
                     "support": None,
                     "closest_evidence": "No embedding score available",
                     "evidence_ids": claim["evidence_ids"],
@@ -554,7 +565,7 @@ def score_claim_support(claims: list[dict], channel: dict, embedder: Any) -> lis
         evidence = cited[best_index]
         scores.append(
             {
-                "sentence": display_text,
+                "sentence": claim["text"],
                 "support": round(best_score, 3),
                 "closest_evidence": evidence["text"],
                 "closest_evidence_id": evidence["evidence_id"],
@@ -572,7 +583,7 @@ def source_fingerprint(channel: dict) -> str:
         "title": channel.get("title"),
         "description": channel.get("description"),
         "videos": [
-            {key: video.get(key) for key in ("evidence_id", "title", "description", "published_at")}
+            {key: video.get(key) for key in ("evidence_id", "title", "published_at")}
             for video in channel.get("videos", [])
         ],
     }
@@ -640,28 +651,20 @@ def make_model_result(
     claims = summary["claims"]
     review_required = (
         not summary["summary"]
+        or summary["citation_status"] != "valid"
         or summary["dropped"] > 0
         or any(item["flagged"] for item in scores)
     )
     return {
-        "status": "ok" if claims else "needs_review",
+        "status": "ok" if not review_required else "needs_review",
         "review_required": review_required,
+        "publication_status": "draft",
         "model": model_name,
         "model_revision": model_revision,
         "summary": summary["summary"],
         "summary_evidence_ids": summary["summary_evidence_ids"],
-        "known_for": summary["known_for"],
-        "content_focus": summary["content_focus"],
-        "profile_formats": summary["formats"],
+        "citation_status": summary["citation_status"],
         "claims": claims,
-        "topics": [
-            {"topic": item["text"], "evidence_ids": item["evidence_ids"]}
-            for item in summary["content_focus"]
-        ],
-        "formats": [
-            {"format": item["text"], "evidence_ids": item["evidence_ids"]}
-            for item in summary["formats"]
-        ],
         "dropped_summary_claims": summary["dropped"],
         "sentence_scores": scores,
         "support_score": (
@@ -721,160 +724,3 @@ def merge_results(
             }
         )
     return rows
-
-
-def build_pairwise_review_records(
-    rows: list[dict], model_keys: list[str], *, seed: int = 17
-) -> tuple[list[dict], list[dict]]:
-    """Build blinded per-creator A/B summaries and a separate model mapping key."""
-    rng = random.Random(seed)
-    reviews = []
-    key = []
-    for row in rows:
-        models = row.get("models", {})
-        available = [
-            model_key
-            for model_key in model_keys
-            if model_key in models
-            and models[model_key].get("status") == "ok"
-            and models[model_key].get("summary")
-        ]
-        for left, right in combinations(available, 2):
-            model_a, model_b = (right, left) if rng.getrandbits(1) else (left, right)
-            result_a, result_b = models[model_a], models[model_b]
-            pair_signature = "|".join(sorted((left, right)))
-            comparison_id = hashlib.sha256(
-                f"{row['creator_id']}|{pair_signature}".encode("utf-8")
-            ).hexdigest()[:16]
-
-            def format_profile(result: dict) -> str:
-                sections = [f"Summary: {result.get('summary', '')}"]
-                for label, field in (
-                    ("Known for", "known_for"),
-                    ("Content focus", "content_focus"),
-                    ("Formats", "profile_formats"),
-                ):
-                    values = result.get(field, [])
-                    if values:
-                        sections.append(
-                            f"{label}: "
-                            + "; ".join(
-                                f"{item['text']} [{', '.join(item.get('evidence_ids', []))}]"
-                                for item in values
-                            )
-                        )
-                return "\n".join(sections)
-
-            evidence_text = "\n".join(
-                f"[{item['evidence_id']}] {item['text']}" for item in row.get("evidence", [])
-            )
-            reviews.append(
-                {
-                    "comparison_id": comparison_id,
-                    "handle": row["handle"],
-                    "creator_id": row["creator_id"],
-                    "channel_title": row["title"],
-                    "evidence": evidence_text,
-                    "summary_A": format_profile(result_a),
-                    "summary_B": format_profile(result_b),
-                    "accuracy_A": "",
-                    "accuracy_B": "",
-                    "coverage_A": "",
-                    "coverage_B": "",
-                    "clarity_A": "",
-                    "clarity_B": "",
-                    "preferred": "",
-                    "notes": "",
-                }
-            )
-            key.append(
-                {
-                    "comparison_id": comparison_id,
-                    "model_A": model_a,
-                    "model_B": model_b,
-                }
-            )
-    return reviews, key
-
-
-def aggregate_pairwise_reviews(reviews: list[dict], key: list[dict]) -> list[dict]:
-    """Aggregate blinded preferences and 1-5 reviewer scores by model."""
-    key_by_id = {item["comparison_id"]: item for item in key}
-    metrics: dict[str, dict[str, Any]] = {}
-
-    def entry(model_key: str) -> dict[str, Any]:
-        return metrics.setdefault(
-            model_key,
-            {
-                "model": model_key,
-                "wins": 0,
-                "ties": 0,
-                "losses": 0,
-                "comparisons": 0,
-                "accuracy_scores": [],
-                "coverage_scores": [],
-                "clarity_scores": [],
-            },
-        )
-
-    for review in reviews:
-        mapping = key_by_id.get(review.get("comparison_id"))
-        if mapping is None:
-            continue
-        model_a, model_b = mapping["model_A"], mapping["model_B"]
-        score_a, score_b = entry(model_a), entry(model_b)
-        preferred = str(review.get("preferred", "")).strip().upper()
-        if preferred in {"A", "B", "TIE"}:
-            score_a["comparisons"] += 1
-            score_b["comparisons"] += 1
-            if preferred == "TIE":
-                score_a["ties"] += 1
-                score_b["ties"] += 1
-            else:
-                winner, loser = (score_a, score_b) if preferred == "A" else (score_b, score_a)
-                winner["wins"] += 1
-                loser["losses"] += 1
-        for criterion in ("accuracy", "coverage", "clarity"):
-            for side, score in (("A", score_a), ("B", score_b)):
-                try:
-                    value = float(review.get(f"{criterion}_{side}", ""))
-                except (TypeError, ValueError):
-                    continue
-                if 1 <= value <= 5:
-                    score[f"{criterion}_scores"].append(value)
-
-    results = []
-    for model_key, score in metrics.items():
-        comparisons = score.pop("comparisons")
-        score["win_rate"] = round(
-            (score["wins"] + 0.5 * score["ties"]) / comparisons, 3
-        ) if comparisons else None
-        for criterion in ("accuracy", "coverage", "clarity"):
-            values = score.pop(f"{criterion}_scores")
-            score[f"mean_{criterion}"] = round(sum(values) / len(values), 2) if values else None
-        score["comparisons"] = comparisons
-        results.append(score)
-    return sorted(results, key=lambda item: (item["win_rate"] is None, -(item["win_rate"] or 0)))
-
-
-def aggregate_knowledge_reviews(reviews: list[dict]) -> list[dict]:
-    """Aggregate curator judgments against a separately maintained knowledge benchmark."""
-    metrics: dict[str, dict[str, int]] = {}
-    for review in reviews:
-        model_key = review.get("model")
-        match = str(review.get("benchmark_match", "")).strip().lower()
-        if not model_key or match not in {"match", "partial", "miss"}:
-            continue
-        score = metrics.setdefault(
-            model_key,
-            {"model": model_key, "match": 0, "partial": 0, "miss": 0, "reviewed": 0},
-        )
-        score[match] += 1
-        score["reviewed"] += 1
-    results = []
-    for score in metrics.values():
-        score["match_rate"] = round(
-            (score["match"] + 0.5 * score["partial"]) / score["reviewed"], 3
-        )
-        results.append(score)
-    return sorted(results, key=lambda item: (-item["match_rate"], item["model"]))
