@@ -88,7 +88,7 @@ N_VIDEOS = 30
 MIN_VIDEOS = 10
 SUPPORT_THRESHOLD = 0.35
 EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
-PROMPT_VERSION = "creator-profile-paragraph-v2"
+PROMPT_VERSION = "creator-profile-paragraph-v3"
 SCORING_VERSION = "cited-evidence-cosine-v1"
 WIKIPEDIA_API = "https://en.wikipedia.org/w/api.php"
 USER_AGENT = "ViralVibesChannelSummaryAudit/1.0 (https://github.com/navneeth/viralvibes)"
@@ -100,13 +100,14 @@ EXTRACTION_RULES = (
     "topics or formats, at most 6 topics and 4 formats."
 )
 SUMMARY_RULES = (
-    'Return only JSON: {"summary":str,"evidence_ids":[str]}. Write one polished, creator-level '
-    "paragraph of 2-3 sentences for a public creator profile. Explain what the channel is, "
-    "what its content focuses on, and what it appears to be known for based only on the supplied "
-    "channel description and recent video titles. Do not summarize videos one by one. Do not claim "
-    "fame, audience size, expertise, upload cadence, or details not supported by the evidence. "
-    "Cite 2-5 of the supplied evidence IDs in the evidence_ids array. Do not include markdown or "
-    "extra keys."
+    'Return only JSON: {"summary":str,"evidence_ids":[str]}. Write one concise, creator-level '
+    "paragraph of 1-2 sentences for a public profile. Describe the channel's subject and recurring "
+    "themes using only facts directly stated in its description or visible in recent video titles. "
+    "Do not summarize individual videos. Do not use pretrained knowledge or claim that the creator "
+    "is famous, an expert, insightful, engaging, high-quality, or known for something unless the "
+    "supplied evidence explicitly says so. Do not infer audience, upload cadence, or personal traits. "
+    "Copy 1-3 evidence IDs exactly as supplied into evidence_ids; choose IDs that support the summary. "
+    "Do not include markdown or extra keys."
 )
 KNOWLEDGE_RULES = (
     "Using only your pretrained knowledge, return JSON: "
@@ -567,7 +568,7 @@ def validate_summary_detailed(raw: str, channel: dict) -> tuple[dict | None, str
             "summary": claim["text"],
             "summary_evidence_ids": citations,
             "citation_status": citation_status,
-            "claims": [claim] if citations else [],
+            "claims": [claim],
             "dropped": int(citation_status != "valid"),
         },
         validation_error,

@@ -109,6 +109,11 @@ def test_summary_keeps_text_but_drops_unknown_citations_for_review():
     assert result["summary_evidence_ids"] == []
     assert result["citation_status"] == "unknown_evidence_ids"
     assert error == "unknown evidence IDs: made-up"
+    assert result["claims"][0]["evidence_ids"] == []
+
+    model_result = make_model_result(_channel(), result, None, "example/model")
+    assert model_result["sentence_scores"][0]["flagged"] is True
+    assert model_result["support_score"] is None
 
 
 def test_model_cache_path_changes_when_evidence_changes(tmp_path):
