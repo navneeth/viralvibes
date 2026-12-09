@@ -6,11 +6,13 @@ import hashlib
 import json
 import logging
 import os
+import random
 import re
 import tempfile
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from itertools import combinations
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -105,6 +107,13 @@ SUMMARY_RULES = (
     "fame, audience size, expertise, upload cadence, or details not supported by the evidence. "
     "Cite 2-5 of the supplied evidence IDs in the evidence_ids array. Do not include markdown or "
     "extra keys."
+)
+KNOWLEDGE_RULES = (
+    "Using only your pretrained knowledge, return JSON: "
+    '{"recognition":"known|uncertain|unknown","known_for":[str],'
+    '"confidence":"low|medium|high"}. Do not browse or use evidence from another task. '
+    "If you cannot identify this YouTube creator confidently, use unknown and an empty "
+    "known_for list. Never guess based only on the handle."
 )
 
 
@@ -424,6 +433,14 @@ def summary_prompt(channel: dict) -> str:
     )
 
 
+def knowledge_prompt(channel: dict) -> str:
+    """Ask about prior creator familiarity without supplying channel evidence."""
+    return (
+        f"Creator handle: {channel.get('handle', '')}\n"
+        f"Channel title: {channel.get('title', '')}\n\n{KNOWLEDGE_RULES}"
+    )
+
+
 def _parse_json_object(raw: str) -> dict | None:
     if not isinstance(raw, str):
         return None
@@ -435,6 +452,28 @@ def _parse_json_object(raw: str) -> dict | None:
     except json.JSONDecodeError:
         return None
     return parsed if isinstance(parsed, dict) else None
+
+
+def validate_knowledge_probe(raw: str) -> dict | None:
+    parsed = _parse_json_object(raw)
+    if parsed is None:
+        return None
+    recognition = parsed.get("recognition")
+    confidence = parsed.get("confidence")
+    known_for = parsed.get("known_for")
+    if recognition not in {"known", "uncertain", "unknown"}:
+        return None
+    if confidence not in {"low", "medium", "high"}:
+        return None
+    if not isinstance(known_for, list) or not all(
+        isinstance(item, str) and item.strip() for item in known_for
+    ):
+        return None
+    return {
+        "recognition": recognition,
+        "known_for": [item.strip()[:250] for item in known_for[:3]],
+        "confidence": confidence,
+    }
 
 
 def verify_extraction(channel: dict, raw: str) -> dict | None:
@@ -730,3 +769,137 @@ def merge_results(
             }
         )
     return rows
+
+
+def build_pairwise_review_records(
+    rows: list[dict], model_keys: list[str], *, seed: int = 17
+) -> tuple[list[dict], list[dict]]:
+    """Build blinded per-creator comparisons for available profile paragraphs."""
+    rng = random.Random(seed)
+    reviews = []
+    key = []
+    for row in rows:
+        models = row.get("models", {})
+        available = [
+            model_key
+            for model_key in model_keys
+            if model_key in models and models[model_key].get("summary")
+        ]
+        for left, right in combinations(available, 2):
+            model_a, model_b = (right, left) if rng.getrandbits(1) else (left, right)
+            result_a, result_b = models[model_a], models[model_b]
+            comparison_id = hashlib.sha256(
+                f"{row['creator_id']}|{'|'.join(sorted((left, right)))}".encode("utf-8")
+            ).hexdigest()[:16]
+            evidence_text = "\n".join(
+                f"[{item['evidence_id']}] {item['text']}" for item in row.get("evidence", [])
+            )
+            reviews.append(
+                {
+                    "comparison_id": comparison_id,
+                    "handle": row.get("handle", ""),
+                    "creator_id": row["creator_id"],
+                    "channel_title": row.get("title", ""),
+                    "evidence": evidence_text,
+                    "summary_A": result_a["summary"],
+                    "summary_B": result_b["summary"],
+                    "accuracy_A": "",
+                    "accuracy_B": "",
+                    "coverage_A": "",
+                    "coverage_B": "",
+                    "clarity_A": "",
+                    "clarity_B": "",
+                    "preferred": "",
+                    "notes": "",
+                }
+            )
+            key.append(
+                {
+                    "comparison_id": comparison_id,
+                    "model_A": model_a,
+                    "model_B": model_b,
+                }
+            )
+    return reviews, key
+
+
+def aggregate_pairwise_reviews(reviews: list[dict], key: list[dict]) -> list[dict]:
+    """Aggregate reviewer preferences and 1-5 scores by model."""
+    key_by_id = {item["comparison_id"]: item for item in key}
+    metrics: dict[str, dict[str, Any]] = {}
+
+    def entry(model_key: str) -> dict[str, Any]:
+        return metrics.setdefault(
+            model_key,
+            {
+                "model": model_key,
+                "wins": 0,
+                "ties": 0,
+                "losses": 0,
+                "comparisons": 0,
+                "accuracy_scores": [],
+                "coverage_scores": [],
+                "clarity_scores": [],
+            },
+        )
+
+    for review in reviews:
+        mapping = key_by_id.get(review.get("comparison_id"))
+        if mapping is None:
+            continue
+        score_a, score_b = entry(mapping["model_A"]), entry(mapping["model_B"])
+        preferred = str(review.get("preferred", "")).strip().upper()
+        if preferred in {"A", "B", "TIE"}:
+            score_a["comparisons"] += 1
+            score_b["comparisons"] += 1
+            if preferred == "TIE":
+                score_a["ties"] += 1
+                score_b["ties"] += 1
+            else:
+                winner, loser = (score_a, score_b) if preferred == "A" else (score_b, score_a)
+                winner["wins"] += 1
+                loser["losses"] += 1
+        for criterion in ("accuracy", "coverage", "clarity"):
+            for side, score in (("A", score_a), ("B", score_b)):
+                try:
+                    value = float(review.get(f"{criterion}_{side}", ""))
+                except (TypeError, ValueError):
+                    continue
+                if 1 <= value <= 5:
+                    score[f"{criterion}_scores"].append(value)
+
+    results = []
+    for score in metrics.values():
+        for criterion in ("accuracy", "coverage", "clarity"):
+            values = score.pop(f"{criterion}_scores")
+            score[f"mean_{criterion}"] = round(sum(values) / len(values), 2) if values else None
+        score["win_rate"] = (
+            round((score["wins"] + 0.5 * score["ties"]) / score["comparisons"], 3)
+            if score["comparisons"]
+            else None
+        )
+        results.append(score)
+    return sorted(results, key=lambda item: (-item["wins"], item["model"]))
+
+
+def aggregate_knowledge_reviews(reviews: list[dict]) -> list[dict]:
+    """Aggregate curator judgments against a separately maintained benchmark."""
+    metrics: dict[str, dict[str, int]] = {}
+    for review in reviews:
+        model_key = review.get("model")
+        match = str(review.get("benchmark_match", "")).strip().lower()
+        if not model_key or match not in {"match", "partial", "miss"}:
+            continue
+        score = metrics.setdefault(
+            model_key,
+            {"model": model_key, "match": 0, "partial": 0, "miss": 0, "reviewed": 0},
+        )
+        score[match] += 1
+        score["reviewed"] += 1
+    results = []
+    for score in metrics.values():
+        score["match_rate"] = round(
+            (score["match"] + 0.5 * score["partial"]) / score["reviewed"], 3
+        )
+        results.append(score)
+    return sorted(results, key=lambda item: (-item["match_rate"], item["model"]))
