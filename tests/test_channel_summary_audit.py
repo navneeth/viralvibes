@@ -11,6 +11,7 @@ from scripts.channel_summary_audit import (
     _atomic_json_write,
     _cache_key,
     fetch_channel,
+    fetch_wikipedia,
     make_model_result,
     model_cache_path,
     validate_summary,
@@ -125,6 +126,22 @@ def test_model_cache_path_changes_when_model_revision_changes(tmp_path):
     second = model_cache_path(tmp_path, "qwen3b", "model-a", channel, "commit-b")
 
     assert first != second
+
+
+def test_wikipedia_discards_unrelated_title_match():
+    response = SimpleNamespace(
+        raise_for_status=lambda: None,
+        json=lambda: {
+            "query": {
+                "pages": [{"title": "JVC GR-C1", "extract": "Unrelated camera page", "pageid": 123}]
+            }
+        },
+    )
+    session = SimpleNamespace(get=lambda *_args, **_kwargs: response)
+
+    result = fetch_wikipedia(_channel(), session=session)
+
+    assert result == {"status": "unverified", "title_overlap": False}
 
 
 def test_cache_key_distinguishes_handles_that_share_a_slug():

@@ -328,6 +328,7 @@ def fetch_wikipedia(channel: dict, session: requests.Session | None = None) -> d
         )
         response.raise_for_status()
         pages = response.json().get("query", {}).get("pages", [])
+        saw_unverified_page = False
         for page in pages:
             if "disambiguation" in page.get("pageprops", {}):
                 continue
@@ -336,6 +337,9 @@ def fetch_wikipedia(channel: dict, session: requests.Session | None = None) -> d
                 continue
             channel_terms = set(re.findall(r"\w+", channel.get("title", "").casefold()))
             page_terms = set(re.findall(r"\w+", title.casefold()))
+            if not channel_terms & page_terms:
+                saw_unverified_page = True
+                continue
             return {
                 "status": "ok",
                 "title": title,
@@ -345,6 +349,8 @@ def fetch_wikipedia(channel: dict, session: requests.Session | None = None) -> d
                 "title_overlap": bool(channel_terms & page_terms),
                 "page_id": page.get("pageid"),
             }
+        if saw_unverified_page:
+            return {"status": "unverified", "title_overlap": False}
         return {"status": "none"}
     except Exception as error:
         safe_error = _safe_error(error)
