@@ -306,6 +306,39 @@ def test_profile_displays_country_rank_snapshot_age():
     assert "#42" in html
 
 
+def test_profile_displays_generated_summary_separately_from_channel_description():
+    from fasthtml.common import to_xml
+    from views.creators import render_creator_profile_page
+
+    creator = {
+        "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "channel_name": "Creator",
+        "channel_id": "UC" + "A" * 22,
+        "channel_description": "The original channel description.",
+        "profile_summary": "A concise summary of this creator.",
+        "current_subscribers": 100,
+        "country_code": "US",
+    }
+    html = to_xml(render_creator_profile_page(creator))
+
+    assert "Creator summary" in html
+    assert "AI-generated" in html
+    assert (
+        'title="AI-generated summary based on creator source fields; '
+        'not independently verified by YouTube."' in html
+    )
+    assert "est." in html
+    assert "Not independently verified." in html
+    assert "A concise summary of this creator." in html
+    assert "Channel description" in html
+    assert "The original channel description." in html
+
+    creator["profile_summary_metadata"] = {"review_status": "approved"}
+    reviewed_html = to_xml(render_creator_profile_page(creator))
+    assert "Human-reviewed against creator source fields." in reviewed_html
+    assert "Not independently verified." not in reviewed_html
+
+
 def test_video_deep_dive_is_read_only_bounded_and_escapes_titles():
     from fasthtml.common import to_xml
 

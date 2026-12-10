@@ -4123,6 +4123,16 @@ def render_creator_profile_page(
 
     # ── Left column: About + Channel Info ─────────────────────────────────────
     keyword_list = [k.strip() for k in keywords.split(",") if k.strip()] if keywords else []
+    profile_summary = safe_get_value(creator, "profile_summary", "")
+    profile_summary_metadata = safe_get_value(creator, "profile_summary_metadata", {})
+    if isinstance(profile_summary_metadata, str):
+        try:
+            profile_summary_metadata = json.loads(profile_summary_metadata)
+        except (TypeError, ValueError):
+            profile_summary_metadata = {}
+    if not isinstance(profile_summary_metadata, dict):
+        profile_summary_metadata = {}
+    summary_human_reviewed = profile_summary_metadata.get("review_status") == "approved"
     keyword_pills = (
         Div(
             *[
@@ -4141,12 +4151,57 @@ def render_creator_profile_page(
     about_card = Card(
         H2("About", cls="text-base font-bold text-foreground mb-3"),
         (
+            Div(
+                Div(
+                    H3("Creator summary", cls="text-sm font-semibold text-foreground"),
+                    Div(
+                        Span(
+                            "AI-generated",
+                            cls="text-xs text-muted-foreground",
+                        ),
+                        EstimatedBadge(
+                            detail=(
+                                "AI-generated summary based on creator source fields; "
+                                "not independently verified by YouTube."
+                            )
+                        ),
+                        cls="flex items-center gap-1.5",
+                    ),
+                    cls="flex items-center justify-between gap-3 mb-2",
+                ),
+                P(
+                    profile_summary,
+                    cls="text-sm text-foreground leading-relaxed",
+                ),
+                P(
+                    (
+                        "Human-reviewed against creator source fields."
+                        if summary_human_reviewed
+                        else "Not independently verified."
+                    ),
+                    cls="mt-2 text-xs text-muted-foreground",
+                ),
+                cls="mb-5 border-l-2 border-primary/30 pl-4",
+            )
+            if profile_summary
+            else None
+        ),
+        (
+            H3("Channel description", cls="text-sm font-semibold text-foreground mb-2")
+            if bio and profile_summary
+            else None
+        ),
+        (
             P(
                 bio,
                 cls="text-sm text-muted-foreground leading-relaxed whitespace-pre-line",
             )
             if bio
-            else P("No description available.", cls="text-sm text-muted-foreground italic")
+            else (
+                P("No description available.", cls="text-sm text-muted-foreground italic")
+                if not profile_summary
+                else None
+            )
         ),
         keyword_pills,
         body_cls="p-5",

@@ -88,7 +88,7 @@ N_VIDEOS = 30
 MIN_VIDEOS = 10
 SUPPORT_THRESHOLD = 0.35
 EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
-PROMPT_VERSION = "creator-profile-model-knowledge-v1"
+PROMPT_VERSION = "creator-profile-plain-text-v1"
 SCORING_VERSION = "cited-evidence-cosine-v1"
 WIKIPEDIA_API = "https://en.wikipedia.org/w/api.php"
 USER_AGENT = "ViralVibesChannelSummaryAudit/1.0 (https://github.com/navneeth/viralvibes)"
@@ -100,7 +100,7 @@ EXTRACTION_RULES = (
     "topics or formats, at most 6 topics and 4 formats."
 )
 SUMMARY_RULES = (
-    'Return only JSON: {"summary":str}. Write one concise, creator-level paragraph of 1-2 sentences '
+    "Return only a plain-text summary, with no JSON or markdown. Write one concise, creator-level paragraph of 1-2 sentences "
     "for a public profile. Use your pretrained knowledge when you recognize the creator, using the "
     "handle, channel title, description, and recent titles to identify the right channel. Describe "
     "the creator and the channel's main subject or style; do not summarize videos one by one. Prefer "

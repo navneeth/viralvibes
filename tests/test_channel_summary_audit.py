@@ -108,6 +108,8 @@ def test_summary_prompt_does_not_require_citations():
 
     assert "No citations or evidence IDs are needed" in prompt
     assert "pretrained knowledge" in prompt
+    assert "plain-text summary" in prompt
+    assert "no JSON or markdown" in prompt
 
 
 def test_summary_reports_malformed_json_without_losing_failure_reason():
