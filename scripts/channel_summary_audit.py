@@ -509,6 +509,8 @@ def validate_summary_detailed(raw: str, channel: dict) -> tuple[dict | None, str
     if not isinstance(raw, str) or not raw.strip():
         return None, "empty model response"
     parsed = _parse_json_object(raw)
+    if parsed is not None and not ("summary" in parsed or isinstance(parsed.get("claims"), list)):
+        parsed = None
     valid_ids = {item["evidence_id"] for item in evidence_for_channel(channel)}
     summary_text = ""
     supplied_ids: list[str] = []
@@ -534,7 +536,17 @@ def validate_summary_detailed(raw: str, channel: dict) -> tuple[dict | None, str
                 if isinstance(evidence_id, str)
             ]
     else:
-        if raw.lstrip().startswith(("{", "[", "```")):
+        response_prefix = raw.lstrip()
+        malformed_json = response_prefix.startswith(("{", "```"))
+        if response_prefix.startswith("["):
+            try:
+                json.loads(response_prefix)
+            except json.JSONDecodeError:
+                bracketed_name = re.match(r'^\[[^\]{}"`\r\n]{1,80}\](?:\s|$)', response_prefix)
+                malformed_json = bracketed_name is None
+            else:
+                malformed_json = True
+        if malformed_json:
             return None, "response was malformed JSON rather than a plain summary"
         supplied_ids = re.findall(r"\[((?:description|video):[A-Za-z0-9_-]+)\]", raw)
         summary_text = re.sub(r"\[((?:description|video):[A-Za-z0-9_-]+)\]", "", raw)

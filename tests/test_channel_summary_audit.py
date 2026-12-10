@@ -110,6 +110,29 @@ def test_summary_prompt_does_not_require_citations():
     assert "pretrained knowledge" in prompt
     assert "plain-text summary" in prompt
     assert "no JSON or markdown" in prompt
+    assert "return only json" not in prompt.lower()
+    assert "output only json" not in prompt.lower()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "[adult swim] creates animated comedy and entertainment videos.",
+        "The channel sometimes shows JSON-like text such as {} in its videos.",
+    ],
+)
+def test_summary_accepts_bracketed_names_and_embedded_object_literals(raw):
+    result, error = validate_summary_detailed(raw, _channel())
+
+    assert result["summary"] == raw
+    assert error is None
+
+
+def test_summary_still_rejects_malformed_json_arrays():
+    result, error = validate_summary_detailed('[{"summary": ', _channel())
+
+    assert result is None
+    assert error == "response was malformed JSON rather than a plain summary"
 
 
 def test_summary_reports_malformed_json_without_losing_failure_reason():

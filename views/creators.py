@@ -4132,7 +4132,11 @@ def render_creator_profile_page(
             profile_summary_metadata = {}
     if not isinstance(profile_summary_metadata, dict):
         profile_summary_metadata = {}
-    summary_human_reviewed = profile_summary_metadata.get("review_status") == "approved"
+    summary_human_reviewed = (
+        profile_summary_metadata.get("review_status") == "approved"
+        and profile_summary_metadata.get("verification_status") == "human_reviewed"
+        and bool(profile_summary_metadata.get("reviewed_at"))
+    )
     keyword_pills = (
         Div(
             *[

@@ -334,6 +334,15 @@ def test_profile_displays_generated_summary_separately_from_channel_description(
     assert "The original channel description." in html
 
     creator["profile_summary_metadata"] = {"review_status": "approved"}
+    unverified_approved_html = to_xml(render_creator_profile_page(creator))
+    assert "Not independently verified." in unverified_approved_html
+    assert "Human-reviewed against creator source fields." not in unverified_approved_html
+
+    creator["profile_summary_metadata"] = {
+        "review_status": "approved",
+        "verification_status": "human_reviewed",
+        "reviewed_at": "2026-12-10T00:00:00+00:00",
+    }
     reviewed_html = to_xml(render_creator_profile_page(creator))
     assert "Human-reviewed against creator source fields." in reviewed_html
     assert "Not independently verified." not in reviewed_html
