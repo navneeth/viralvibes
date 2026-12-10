@@ -88,7 +88,7 @@ N_VIDEOS = 30
 MIN_VIDEOS = 10
 SUPPORT_THRESHOLD = 0.35
 EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
-PROMPT_VERSION = "creator-profile-model-knowledge-v1"
+PROMPT_VERSION = "creator-profile-plain-text-v1"
 SCORING_VERSION = "cited-evidence-cosine-v1"
 WIKIPEDIA_API = "https://en.wikipedia.org/w/api.php"
 USER_AGENT = "ViralVibesChannelSummaryAudit/1.0 (https://github.com/navneeth/viralvibes)"
@@ -100,7 +100,7 @@ EXTRACTION_RULES = (
     "topics or formats, at most 6 topics and 4 formats."
 )
 SUMMARY_RULES = (
-    'Return only JSON: {"summary":str}. Write one concise, creator-level paragraph of 1-2 sentences '
+    "Return only a plain-text summary, with no JSON or markdown. Write one concise, creator-level paragraph of 1-2 sentences "
     "for a public profile. Use your pretrained knowledge when you recognize the creator, using the "
     "handle, channel title, description, and recent titles to identify the right channel. Describe "
     "the creator and the channel's main subject or style; do not summarize videos one by one. Prefer "
@@ -509,6 +509,8 @@ def validate_summary_detailed(raw: str, channel: dict) -> tuple[dict | None, str
     if not isinstance(raw, str) or not raw.strip():
         return None, "empty model response"
     parsed = _parse_json_object(raw)
+    if parsed is not None and not ("summary" in parsed or isinstance(parsed.get("claims"), list)):
+        parsed = None
     valid_ids = {item["evidence_id"] for item in evidence_for_channel(channel)}
     summary_text = ""
     supplied_ids: list[str] = []
@@ -534,7 +536,17 @@ def validate_summary_detailed(raw: str, channel: dict) -> tuple[dict | None, str
                 if isinstance(evidence_id, str)
             ]
     else:
-        if raw.lstrip().startswith(("{", "[", "```")):
+        response_prefix = raw.lstrip()
+        malformed_json = response_prefix.startswith(("{", "```"))
+        if response_prefix.startswith("["):
+            try:
+                json.loads(response_prefix)
+            except json.JSONDecodeError:
+                bracketed_name = re.match(r'^\[[^\]{}"`\r\n]{1,80}\](?:\s|$)', response_prefix)
+                malformed_json = bracketed_name is None
+            else:
+                malformed_json = True
+        if malformed_json:
             return None, "response was malformed JSON rather than a plain summary"
         supplied_ids = re.findall(r"\[((?:description|video):[A-Za-z0-9_-]+)\]", raw)
         summary_text = re.sub(r"\[((?:description|video):[A-Za-z0-9_-]+)\]", "", raw)
