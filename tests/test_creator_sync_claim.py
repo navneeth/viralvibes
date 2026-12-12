@@ -56,6 +56,61 @@ def test_handle_resolver_uses_for_handle_before_search(monkeypatch):
     youtube.search.return_value.list.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("image_branding", "expected"),
+    [
+        (
+            {
+                "bannerImageUrl": "https://youtube.example/banner.jpg",
+                "bannerExternalUrl": "https://yt3.example/banner.jpg",
+            },
+            "https://youtube.example/banner.jpg",
+        ),
+        (
+            {"bannerExternalUrl": "https://yt3.example/banner.jpg"},
+            "https://yt3.example/banner.jpg",
+        ),
+        ({}, None),
+    ],
+)
+def test_channel_normalization_reads_documented_and_observed_banner_fields(
+    image_branding, expected
+):
+    from services.channel_utils import YouTubeResolver
+
+    channel = YouTubeResolver.normalize_channel(
+        {
+            "id": "UC" + "A" * 22,
+            "snippet": {"title": "Creator", "thumbnails": {}},
+            "brandingSettings": {"image": image_branding},
+        }
+    )
+
+    assert channel["banner_image_url"] == expected
+
+
+@pytest.mark.parametrize(
+    ("channel_data", "expected"),
+    [
+        (
+            {"banner_image_url": "https://yt3.example/banner.jpg"},
+            {"banner_image_url": "https://yt3.example/banner.jpg"},
+        ),
+        (
+            {"banner_image_url": "  https://yt3.example/banner.jpg  "},
+            {"banner_image_url": "https://yt3.example/banner.jpg"},
+        ),
+        ({"banner_image_url": None}, {}),
+        ({"banner_image_url": ""}, {}),
+        ({"banner_image_url": "http://yt3.example/banner.jpg"}, {}),
+    ],
+)
+def test_creator_sync_only_updates_banner_with_usable_https_url(channel_data, expected):
+    import worker.creator_worker as creator_worker
+
+    assert creator_worker._banner_image_update(channel_data) == expected
+
+
 @pytest.mark.parametrize("response_value", [True, False])
 @pytest.mark.parametrize("min_subscribers", [None, 10000])
 def test_coverage_refresh_uses_explicit_client(monkeypatch, response_value, min_subscribers):
