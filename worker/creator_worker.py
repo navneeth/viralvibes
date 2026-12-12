@@ -2081,6 +2081,20 @@ def _update_creator_snapshot(
     )
 
 
+def _banner_image_update(channel_data: dict) -> dict:
+    """Return a banner update only when sync supplied a usable HTTPS URL.
+
+    Omitting this field when YouTube omits the banner preserves any previously
+    stored channel banner instead of replacing it with NULL on refresh.
+    """
+    banner_url = channel_data.get("banner_image_url")
+    if isinstance(banner_url, str):
+        banner_url = banner_url.strip()
+        if banner_url.startswith("https://"):
+            return {"banner_image_url": banner_url}
+    return {}
+
+
 def _format_partial_sync_error(update_error: Exception) -> str:
     return (
         f"Partial sync: full update failed ({type(update_error).__name__}, "
@@ -2366,7 +2380,7 @@ async def handle_sync_job(
             "uploads_playlist_id": channel_data.get("uploads_playlist_id"),
             "channel_thumbnail_url": channel_data.get("channel_thumbnail_url"),
             "channel_thumbnail_default": channel_data.get("channel_thumbnail_default"),
-            "banner_image_url": channel_data.get("banner_image_url"),
+            **_banner_image_update(channel_data),
             "published_at": channel_data.get("published_at"),
             "country_code": channel_data.get("country_code"),
             "default_language": channel_data.get("default_language"),

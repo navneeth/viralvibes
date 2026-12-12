@@ -547,6 +547,7 @@ class YouTubeResolver:
         content_details = item.get("contentDetails", {})
         related_playlists = content_details.get("relatedPlaylists", {}) or {}
         branding = item.get("brandingSettings", {})
+        image_branding = branding.get("image", {}) or {}
         channel_branding = branding.get("channel", {})
         topic_details = item.get("topicDetails", {})
 
@@ -593,9 +594,11 @@ class YouTubeResolver:
             "channel_thumbnail_default": snippet.get("thumbnails", {})
             .get("default", {})
             .get("url"),
-            "banner_image_url": branding.get("image", {}).get(
-                "bannerImageUrl"
-            ),  # NEW: Profile header image
+            # YouTube documents bannerImageUrl as the display URL. Some current
+            # channels.list responses instead provide the usable image under
+            # bannerExternalUrl, so accept it as a fallback.
+            "banner_image_url": image_branding.get("bannerImageUrl")
+            or image_branding.get("bannerExternalUrl"),
             # ═══════════════════════════════════════════════════════════
             # STATISTICS (Stored in creators table)
             # ═══════════════════════════════════════════════════════════
