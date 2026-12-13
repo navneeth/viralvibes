@@ -15,10 +15,14 @@ for creator analytics:
 From YouTube API channels.list response:
 ├─ snippet: title, description, customUrl, publishedAt, defaultLanguage, thumbnails
 ├─ statistics: subscribers, views, videos, commentCount, hiddenSubscriberCount
-└─ brandingSettings: keywords, featuredChannels, country, bannerImage
+└─ brandingSettings: keywords, featuredChannels, country, image banner URLs
+
+Stored branding data:
+├─ bannerImageUrl, with bannerExternalUrl as fallback → creators.banner_image_url
+├─ Confirmed absence in a returned brandingSettings.image clears the stored URL
+└─ Missing image data or invalid URLs preserve the stored URL
 
 Available data NOT currently stored (for future features):
-├─ bannerImageUrl (for profile header)
 ├─ keywords (creator-defined topics)
 ├─ featuredChannelsUrls (related channels)
 ├─ defaultLanguage (content language)
@@ -27,10 +31,12 @@ Available data NOT currently stored (for future features):
 """
 
 import asyncio
+import ipaddress
 import logging
 import re
 from datetime import datetime, timezone
 from typing import Optional
+from urllib.parse import urlsplit
 
 import httplib2
 from googleapiclient.discovery import build
@@ -42,6 +48,45 @@ from validators import ChannelIDValidator
 logger = logging.getLogger(__name__)
 YOUTUBE_HTTP_TIMEOUT_SECONDS = 30
 MAX_RECENT_UPLOAD_PAGES = 5
+
+
+def is_valid_https_url(value: object) -> bool:
+    """Return whether value is an absolute HTTPS URL with a valid host."""
+    if not isinstance(value, str):
+        return False
+
+    try:
+        parsed = urlsplit(value.strip())
+        hostname = parsed.hostname
+        parsed.port  # Accessing port validates its syntax and range.
+    except ValueError:
+        return False
+
+    if parsed.scheme.lower() != "https" or not hostname:
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+
+    try:
+        ipaddress.ip_address(hostname)
+        return True
+    except ValueError:
+        pass
+
+    try:
+        ascii_hostname = hostname.encode("idna").decode("ascii").rstrip(".")
+    except UnicodeError:
+        return False
+    if not ascii_hostname or len(ascii_hostname) > 253:
+        return False
+
+    return all(
+        label
+        and len(label) <= 63
+        and re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?", label)
+        for label in ascii_hostname.split(".")
+    )
+
 
 # ---------------------------------------------------------------------------
 # YouTube Data API v3 — video category ID → human-readable name
@@ -547,6 +592,7 @@ class YouTubeResolver:
         content_details = item.get("contentDetails", {})
         related_playlists = content_details.get("relatedPlaylists", {}) or {}
         branding = item.get("brandingSettings", {})
+        image_branding = branding.get("image")
         channel_branding = branding.get("channel", {})
         topic_details = item.get("topicDetails", {})
 
@@ -567,7 +613,7 @@ class YouTubeResolver:
         featured_urls = channel_branding.get("featuredChannelsUrls", [])
         featured_count = len(featured_urls) if featured_urls else 0
 
-        return {
+        normalized = {
             # ═══════════════════════════════════════════════════════════
             # IDENTITY (Stored in creators table)
             # ═══════════════════════════════════════════════════════════
@@ -593,9 +639,6 @@ class YouTubeResolver:
             "channel_thumbnail_default": snippet.get("thumbnails", {})
             .get("default", {})
             .get("url"),
-            "banner_image_url": branding.get("image", {}).get(
-                "bannerImageUrl"
-            ),  # NEW: Profile header image
             # ═══════════════════════════════════════════════════════════
             # STATISTICS (Stored in creators table)
             # ═══════════════════════════════════════════════════════════
@@ -640,6 +683,30 @@ class YouTubeResolver:
             "is_made_for_kids": status.get("madeForKids", False),
             "has_long_upload_status": status.get("longUploadsStatus") == "longUploadsEnabled",
         }
+
+        # YouTube documents bannerImageUrl as the display URL. Some current
+        # channels.list responses instead provide the usable image under
+        # bannerExternalUrl. Ignore malformed values and try the fallback.
+        # A returned image object with neither field confirms removal; missing
+        # image data is indeterminate, so leave the DB value untouched.
+        if isinstance(image_branding, dict):
+            banner_fields = ("bannerImageUrl", "bannerExternalUrl")
+            supplied_fields = [key for key in banner_fields if key in image_branding]
+            if not supplied_fields:
+                normalized["banner_image_url"] = None
+            else:
+                banner_url = next(
+                    (
+                        image_branding.get(key)
+                        for key in banner_fields
+                        if is_valid_https_url(image_branding.get(key))
+                    ),
+                    None,
+                )
+                if banner_url is not None:
+                    normalized["banner_image_url"] = banner_url.strip()
+
+        return normalized
 
 
 def extract_keywords_from_description(description: str) -> str:

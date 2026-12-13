@@ -45,7 +45,9 @@ jobs:
       NEXT_PUBLIC_SUPABASE_URL:      ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
       NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
       SUPABASE_SERVICE_KEY:          ${{ secrets.SUPABASE_SERVICE_KEY }}
-      SUPABASE_TIMEOUT_S: "30"
+      # Pass 4 aggregates box-plot percentiles over the full synced creator set.
+      # Give this RPC room to finish during periods of database load.
+      SUPABASE_TIMEOUT_S: "90"
       VIDEO_SNAPSHOT_REFRESH_MODE: ${{ vars.VIDEO_SNAPSHOT_REFRESH_MODE || 'off' }}
 
       # Batch size is defined once so comments and invocations stay in sync.

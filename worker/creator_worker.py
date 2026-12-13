@@ -66,7 +66,11 @@ from db import (
     terminal_creator_auto_archive_enabled,
 )
 from secrets_loader import load_secrets
-from services.channel_utils import YouTubeResolver, get_video_category_name
+from services.channel_utils import (
+    YouTubeResolver,
+    get_video_category_name,
+    is_valid_https_url,
+)
 from services.contact_extractor import ContactExtractorService
 from services.schema_detector import schema_detector
 from services.youtube_config import get_creator_worker_api_key
@@ -2081,6 +2085,19 @@ def _update_creator_snapshot(
     )
 
 
+def _banner_image_update(channel_data: dict) -> dict:
+    """Return a valid banner update, or clear only on confirmed removal."""
+    if "banner_image_url" not in channel_data:
+        return {}
+
+    banner_url = channel_data["banner_image_url"]
+    if banner_url is None:
+        return {"banner_image_url": None}
+    if is_valid_https_url(banner_url):
+        return {"banner_image_url": banner_url.strip()}
+    return {}
+
+
 def _format_partial_sync_error(update_error: Exception) -> str:
     return (
         f"Partial sync: full update failed ({type(update_error).__name__}, "
@@ -2366,7 +2383,7 @@ async def handle_sync_job(
             "uploads_playlist_id": channel_data.get("uploads_playlist_id"),
             "channel_thumbnail_url": channel_data.get("channel_thumbnail_url"),
             "channel_thumbnail_default": channel_data.get("channel_thumbnail_default"),
-            "banner_image_url": channel_data.get("banner_image_url"),
+            **_banner_image_update(channel_data),
             "published_at": channel_data.get("published_at"),
             "country_code": channel_data.get("country_code"),
             "default_language": channel_data.get("default_language"),
