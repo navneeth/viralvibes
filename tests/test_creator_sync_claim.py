@@ -70,6 +70,13 @@ def test_handle_resolver_uses_for_handle_before_search(monkeypatch):
             {"bannerExternalUrl": "https://yt3.example/banner.jpg"},
             "https://yt3.example/banner.jpg",
         ),
+        (
+            {
+                "bannerImageUrl": "https://",
+                "bannerExternalUrl": "https://yt3.example/banner.jpg",
+            },
+            "https://yt3.example/banner.jpg",
+        ),
         ({}, None),
     ],
 )
@@ -89,6 +96,16 @@ def test_channel_normalization_reads_documented_and_observed_banner_fields(
     assert channel["banner_image_url"] == expected
 
 
+def test_channel_normalization_omits_banner_when_image_data_is_missing():
+    from services.channel_utils import YouTubeResolver
+
+    channel = YouTubeResolver.normalize_channel(
+        {"id": "UC" + "A" * 22, "snippet": {"title": "Creator", "thumbnails": {}}}
+    )
+
+    assert "banner_image_url" not in channel
+
+
 @pytest.mark.parametrize(
     ("channel_data", "expected"),
     [
@@ -100,9 +117,11 @@ def test_channel_normalization_reads_documented_and_observed_banner_fields(
             {"banner_image_url": "  https://yt3.example/banner.jpg  "},
             {"banner_image_url": "https://yt3.example/banner.jpg"},
         ),
-        ({"banner_image_url": None}, {}),
+        ({"banner_image_url": None}, {"banner_image_url": None}),
         ({"banner_image_url": ""}, {}),
         ({"banner_image_url": "http://yt3.example/banner.jpg"}, {}),
+        ({"banner_image_url": "https://"}, {}),
+        ({}, {}),
     ],
 )
 def test_creator_sync_only_updates_banner_with_usable_https_url(channel_data, expected):

@@ -66,7 +66,11 @@ from db import (
     terminal_creator_auto_archive_enabled,
 )
 from secrets_loader import load_secrets
-from services.channel_utils import YouTubeResolver, get_video_category_name
+from services.channel_utils import (
+    YouTubeResolver,
+    get_video_category_name,
+    is_valid_https_url,
+)
 from services.contact_extractor import ContactExtractorService
 from services.schema_detector import schema_detector
 from services.youtube_config import get_creator_worker_api_key
@@ -2082,16 +2086,15 @@ def _update_creator_snapshot(
 
 
 def _banner_image_update(channel_data: dict) -> dict:
-    """Return a banner update only when sync supplied a usable HTTPS URL.
+    """Return a valid banner update, or clear only on confirmed removal."""
+    if "banner_image_url" not in channel_data:
+        return {}
 
-    Omitting this field when YouTube omits the banner preserves any previously
-    stored channel banner instead of replacing it with NULL on refresh.
-    """
-    banner_url = channel_data.get("banner_image_url")
-    if isinstance(banner_url, str):
-        banner_url = banner_url.strip()
-        if banner_url.startswith("https://"):
-            return {"banner_image_url": banner_url}
+    banner_url = channel_data["banner_image_url"]
+    if banner_url is None:
+        return {"banner_image_url": None}
+    if is_valid_https_url(banner_url):
+        return {"banner_image_url": banner_url.strip()}
     return {}
 
 
