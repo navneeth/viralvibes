@@ -1747,10 +1747,13 @@ def _render_creators_top(req, sess, category_slug: str | None):
         category_label=result.category_label,
         total_count=result.total_count,
         creators=result.creators,
+        made_for_kids_only=result.made_for_kids_only,
     )
 
     page = Titled(
-        creators_top_page_title(result.category_label),
+        creators_top_page_title(
+            result.category_label, made_for_kids_only=result.made_for_kids_only
+        ),
         Container(
             NavComponent(oauth, req, sess),
             result.body,

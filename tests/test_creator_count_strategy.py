@@ -55,6 +55,8 @@ class _SpyQuery:
             return self
 
         def _fluent(*_a, **_kw):
+            if name == "eq":
+                self._spy.setdefault("filters", []).append((name, _a, _kw))
             return self
 
         return _fluent
@@ -218,3 +220,12 @@ def test_added_filters_do_not_regress_default(spy_supabase):
 
     assert spy_supabase.get("executed")
     assert spy_supabase["count"] == "estimated"
+
+
+def test_made_for_kids_filter_uses_boolean_column(spy_supabase):
+    from db import get_creators
+
+    get_creators(made_for_kids_only=True, grade_filter="all", limit=50)
+
+    assert spy_supabase.get("executed")
+    assert ("eq", ("is_made_for_kids", True), {}) in spy_supabase["filters"]

@@ -5549,13 +5549,30 @@ def render_creator_preview(handle: str, channel_info: dict, search: str = "") ->
 # =============================================================================
 
 
-def _top_intro_copy(category_label: str | None, total_count: int) -> tuple[str, str, str]:
+def _top_intro_copy(
+    category_label: str | None,
+    total_count: int,
+    *,
+    made_for_kids_only: bool = False,
+) -> tuple[str, str, str]:
     """Return (h1, lede, meta_description) tuned for SEO + readability.
 
     Editorial tone matches routes/about.py — lead paragraph, concrete numbers,
     no marketing fluff. Used for both ``<title>``/``<meta description>`` and
     on-page H1/intro.
     """
+    if made_for_kids_only:
+        h1 = "Top Made for Kids YouTube Creators"
+        lede = (
+            f"Browse {format_number(total_count)} YouTube channels designated as made for kids, "
+            "ranked by subscriber count."
+        )
+        desc = (
+            f"Browse {format_number(total_count)} YouTube channels designated as made for kids. "
+            "Ranked by subscriber count."
+        )
+        return h1, lede, desc
+
     if category_label is None:
         h1 = "Top YouTube Creators"
         lede = (
@@ -5638,6 +5655,7 @@ def render_creators_top_page(
     total_count: int,
     page: int,
     page_size: int,
+    made_for_kids_only: bool = False,
 ) -> Div:
     """Editorial landing-page renderer for ``/creators/top`` and category variants.
 
@@ -5646,12 +5664,19 @@ def render_creators_top_page(
     are emitted via ``creators_top_head()`` which main.py inserts into hdrs.
     """
     base_path = "/creators/top" if category_slug is None else f"/creators/top/{category_slug}"
-    h1, lede, _ = _top_intro_copy(category_label, total_count)
+    h1, lede, _ = _top_intro_copy(
+        category_label, total_count, made_for_kids_only=made_for_kids_only
+    )
     total_pages = max(1, (total_count + page_size - 1) // page_size) if total_count else 1
 
     # Hero: gradient H1 + mono eyebrow + lede — matches the StaticPage rhythm
     # without dragging in the full helper (we need a grid below, not prose).
-    eyebrow = "High Engagement" if category_label is None else f"High Engagement · {category_label}"
+    if made_for_kids_only:
+        eyebrow = "Made for Kids"
+    else:
+        eyebrow = (
+            "High Engagement" if category_label is None else f"High Engagement · {category_label}"
+        )
     hero = Div(
         Div(
             Span(
@@ -5691,18 +5716,34 @@ def render_creators_top_page(
         # Reuse the standard 3-up grid + creator card so this page stays
         # visually consistent with /creators. No favourites context here —
         # these pages render the same to authenticated and anonymous users.
-        body = Div(
+        body_content = [
             _render_creators_grid(creators, favourite_ids=None),
             _render_top_pagination(
                 page=page,
                 total_pages=total_pages,
                 base_path=base_path,
             ),
-            _render_top_drill_in_cta(category_label=category_label),
+        ]
+        if not made_for_kids_only:
+            body_content.append(_render_top_drill_in_cta(category_label=category_label))
+        body = Div(*body_content)
+
+    kids_list_link = (
+        A(
+            "Browse Top Made for Kids Creators →",
+            href="/creators/top/made-for-kids",
+            cls=(
+                "inline-flex items-center mb-8 text-sm font-medium "
+                "text-primary hover:underline no-underline"
+            ),
         )
+        if category_slug is None
+        else None
+    )
 
     return Container(
         hero,
+        kids_list_link,
         body,
         cls=ContainerT.xl,
     )
@@ -5754,12 +5795,18 @@ def _render_top_drill_in_cta(*, category_label: str | None) -> Div:
     )
 
 
-def creators_top_page_title(category_label: str | None) -> str:
+def creators_top_page_title(
+    category_label: str | None,
+    *,
+    made_for_kids_only: bool = False,
+) -> str:
     """Single source for the ``<title>`` and visible chrome title.
 
     Used by both ``creators_top_head`` (for ``<title>`` + OG) and ``main.py``
     (for ``Titled(...)``) so the two can never drift.
     """
+    if made_for_kids_only:
+        return "Top Made for Kids YouTube Creators — ViralVibes"
     if category_label is None:
         return "Top YouTube Creators — ViralVibes"
     return f"Top {category_label} YouTube Creators — ViralVibes"
@@ -5771,6 +5818,7 @@ def creators_top_head(
     category_label: str | None,
     total_count: int,
     creators: list | None = None,
+    made_for_kids_only: bool = False,
 ) -> tuple:
     """Return ``<head>`` tags for the top-creators landing page.
 
@@ -5781,8 +5829,10 @@ def creators_top_head(
     so Google can produce rich snippets for the ranked list.
     """
     base_path = "/creators/top" if category_slug is None else f"/creators/top/{category_slug}"
-    _, _, meta_desc = _top_intro_copy(category_label, total_count)
-    page_title = creators_top_page_title(category_label)
+    _, _, meta_desc = _top_intro_copy(
+        category_label, total_count, made_for_kids_only=made_for_kids_only
+    )
+    page_title = creators_top_page_title(category_label, made_for_kids_only=made_for_kids_only)
 
     if category_slug is None:
         crumb_items: list[tuple[str, str | None]] = [
@@ -5790,7 +5840,7 @@ def creators_top_head(
             ("Top Creators", None),
         ]
     else:
-        crumb_label = category_label or category_slug
+        crumb_label = "Made for Kids" if made_for_kids_only else category_label or category_slug
         crumb_items = [
             ("Home", "/"),
             ("Top Creators", "/creators/top"),
