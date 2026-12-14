@@ -198,6 +198,10 @@ def test_resolve_category_slug_matches_slugify_catalogue(monkeypatch):
         ("fitness", "Physical fitness"),
         ("tech", "Technology"),
         ("sports", "Sports game"),
+        ("comedy", "Humour"),
+        ("beauty", "Fashion"),
+        ("education", "Knowledge"),
+        ("personal-finance", "Business"),
     ],
 )
 def test_resolve_category_slug_supports_approved_ranking_aliases(slug, canonical_label):
@@ -207,7 +211,7 @@ def test_resolve_category_slug_supports_approved_ranking_aliases(slug, canonical
 
 @pytest.mark.parametrize(
     ("slug", "fallback_label"),
-    [("beauty", "Beauty"), ("personal-finance", "Personal finance")],
+    [("unmapped-niche", "Unmapped niche"), ("unlisted-topic", "Unlisted topic")],
 )
 def test_resolve_category_slug_uses_fallback_for_unmapped_aliases(
     monkeypatch, slug, fallback_label
