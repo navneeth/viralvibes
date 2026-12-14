@@ -359,18 +359,29 @@ class TestListPageTitleCounts:
         assert response.status_code == 503
         assert response.headers["cache-control"] == "no-store"
 
-    def test_category_alias_redirects_to_canonical_url_preserving_query(self, client, monkeypatch):
+    @pytest.mark.parametrize(
+        ("slug", "canonical_slug"),
+        [
+            ("comedy", "humour"),
+            ("beauty", "fashion"),
+            ("education", "knowledge"),
+            ("personal-finance", "business"),
+        ],
+    )
+    def test_category_alias_redirects_to_canonical_url_preserving_query(
+        self, client, monkeypatch, slug, canonical_slug
+    ):
         category_route = MagicMock(return_value=("", 10))
         monkeypatch.setattr(main, "category_detail_route", category_route)
 
         response = client.get(
-            "/lists/category/gaming?page=2&sort=subscribers",
+            f"/lists/category/{slug}?page=2&sort=subscribers",
             follow_redirects=False,
         )
 
         assert response.status_code == 301
         assert response.headers["location"] == (
-            "/lists/category/video-game-culture?page=2&sort=subscribers"
+            f"/lists/category/{canonical_slug}?page=2&sort=subscribers"
         )
         category_route.assert_not_called()
 

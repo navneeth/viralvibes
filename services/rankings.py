@@ -16,6 +16,10 @@ _CATEGORY_SLUG_ALIASES: dict[str, str] = {
     "fitness": "Physical fitness",
     "tech": "Technology",
     "sports": "Sports game",
+    "comedy": "Humour",
+    "beauty": "Fashion",
+    "education": "Knowledge",
+    "personal-finance": "Business",
 }
 
 _CATEGORY_PUBLIC_SLUGS: dict[str, str] = {
