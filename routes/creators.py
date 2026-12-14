@@ -1252,6 +1252,7 @@ TOP_CATEGORY_SLUGS: dict[str, str] = {
     "education": "Education",
     "howto-style": "Howto & Style",
 }
+TOP_MADE_FOR_KIDS_SLUG = "made-for-kids"
 
 TOP_PAGE_SIZE = 50  # creators per page — one screen on a laptop
 
@@ -1383,6 +1384,7 @@ class CreatorsTopResult:
     total_count: int
     page: int
     creators: list  # current-page creator rows, used for JSON-LD
+    made_for_kids_only: bool = False
 
 
 def creators_top_route(request, *, category_slug: str | None = None):
@@ -1401,7 +1403,12 @@ def creators_top_route(request, *, category_slug: str | None = None):
     from views.creators import render_creators_top_page
 
     category_label: str | None = None
-    if category_slug is not None:
+    made_for_kids_only = (
+        category_slug is not None and category_slug.lower() == TOP_MADE_FOR_KIDS_SLUG
+    )
+    if made_for_kids_only:
+        category_slug = TOP_MADE_FOR_KIDS_SLUG
+    if category_slug is not None and not made_for_kids_only:
         category_label = TOP_CATEGORY_SLUGS.get(category_slug.lower())
         if category_label is None:
             return Response("Not found", status_code=404)
@@ -1416,12 +1423,21 @@ def creators_top_route(request, *, category_slug: str | None = None):
     offset = (page - 1) * TOP_PAGE_SIZE
     result = get_creators(
         sort="subscribers",
-        grade_filter="A+",
+        grade_filter="all" if made_for_kids_only else "A+",
         category_filter=category_label or "all",
+        made_for_kids_only=made_for_kids_only,
         limit=TOP_PAGE_SIZE,
         offset=offset,
         return_count=True,
+        count_strategy="exact" if made_for_kids_only else "estimated",
     )
+    if getattr(result, "degraded", False):
+        return Response(
+            "Creator list temporarily unavailable",
+            status_code=503,
+            headers={"Cache-Control": "no-store"},
+        )
+
     creators = list(result.creators)
     total_count = int(result.total_count or 0)
     total_pages = max(1, (total_count + TOP_PAGE_SIZE - 1) // TOP_PAGE_SIZE)
@@ -1440,6 +1456,7 @@ def creators_top_route(request, *, category_slug: str | None = None):
         total_count=total_count,
         page=page,
         page_size=TOP_PAGE_SIZE,
+        made_for_kids_only=made_for_kids_only,
     )
     return CreatorsTopResult(
         body=body,
@@ -1448,6 +1465,7 @@ def creators_top_route(request, *, category_slug: str | None = None):
         total_count=total_count,
         page=page,
         creators=creators,
+        made_for_kids_only=made_for_kids_only,
     )
 
 

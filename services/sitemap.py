@@ -25,6 +25,7 @@ STATIC_ROUTES: list[tuple[str, str, str]] = [
     ("/analysis", "weekly", "0.8"),
     ("/creators", "daily", "0.9"),
     ("/creators/top", "daily", "0.8"),
+    ("/creators/top/made-for-kids", "daily", "0.8"),
     ("/creators/top/gaming", "daily", "0.8"),
     ("/creators/top/entertainment", "daily", "0.8"),
     ("/creators/top/music", "daily", "0.8"),

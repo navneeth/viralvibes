@@ -4268,6 +4268,7 @@ def get_creators(
     cursor_value: any = None,  # New: for keyset/cursor pagination
     count_strategy: str = "estimated",
     *,
+    made_for_kids_only: bool = False,
     _include_growth_window: bool = True,
 ) -> list[dict] | CreatorsResult:
     """
@@ -4361,6 +4362,7 @@ def get_creators(
             and age_filter == "all"
             and country_filter == "all"
             and category_filter == "all"
+            and not made_for_kids_only
         )
         if search and no_extra_filters:
             used_ranked_rpc, ranked_result = _get_ranked_creator_search(
@@ -4404,6 +4406,7 @@ def get_creators(
             and activity_filter == "all"
             and age_filter == "all"
             and country_filter == "all"
+            and not made_for_kids_only
         ):
             normalized_for_mv = normalize_category_name(category_filter)
             _mv_count = _get_category_count_from_mv(normalized_for_mv)
@@ -4446,6 +4449,9 @@ def get_creators(
         # condition via BitmapOr(idx_synced, idx_synced_partial) rather than a
         # full table scan.
         query = query.in_("sync_status", list(BROWSEABLE_SYNC_STATUSES))
+
+        if made_for_kids_only:
+            query = query.eq("is_made_for_kids", True)
 
         # Apply search filter
         if search:
@@ -4572,7 +4578,11 @@ def get_creators(
             query = query.order(sort_field, desc=descending, nullsfirst=False)
         else:
             query = query.order(sort_field, desc=descending)
-        if sort_field == "current_subscribers" and no_extra_filters and not search:
+        if (
+            sort_field == "current_subscribers"
+            and (no_extra_filters or made_for_kids_only)
+            and not search
+        ):
             query = query.order("id", desc=False)
         query = query.limit(limit)
         # If cursor_value is not provided, fallback to offset for first page or legacy clients
@@ -4602,6 +4612,7 @@ def get_creators(
                     age_filter=age_filter,
                     country_filter=country_filter,
                     category_filter=category_filter,
+                    made_for_kids_only=made_for_kids_only,
                     limit=limit,
                     offset=offset,
                     return_count=return_count,
