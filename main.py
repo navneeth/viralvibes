@@ -1750,16 +1750,19 @@ def _render_creators_top(req, sess, category_slug: str | None):
         made_for_kids_only=result.made_for_kids_only,
     )
 
-    page = Titled(
-        creators_top_page_title(
-            result.category_label, made_for_kids_only=result.made_for_kids_only
-        ),
-        Container(
-            NavComponent(oauth, req, sess),
-            result.body,
-            cls=ContainerT.xl,
-        ),
+    page_title = creators_top_page_title(
+        result.category_label, made_for_kids_only=result.made_for_kids_only
+    )
+    page = (
+        Title(page_title),
         *head_tags,
+        Main(
+            Container(
+                NavComponent(oauth, req, sess),
+                result.body,
+                cls=ContainerT.xl,
+            )
+        ),
     )
     return _public_cached_response(sess, page, _CC_STD)
 
@@ -1840,9 +1843,9 @@ def lists(req, sess):
     # Call the route handler
     page_content = lists_route(req)
 
-    _lists_title = "Top YouTube Creator Lists by Country, Category & Language | ViralVibes"
+    _lists_title = "Top YouTube Creator Lists by Subscribers, Country & Category | ViralVibes"
     _lists_desc = (
-        "Curated YouTube creator rankings organised by country, category and language. "
+        "Browse YouTube creators ranked by subscribers, activity, country, category and language. "
         "Find the right creators for your campaign with one click."
     )
     # Render with navigation
@@ -1861,6 +1864,16 @@ def lists(req, sess):
     # pages and Cookie variation for session-dependent content. Vercel currently
     # bypasses such responses rather than storing separate cookie-based entries.
     return _public_cached_response(sess, response, _CC_STD)
+
+
+@rt("/lists/global")
+def lists_global(req):
+    """Shortcut to the global subscriber ranking in the existing lists page."""
+    from urllib.parse import urlencode
+
+    preserved = {key: req.query_params[key] for key in ("size", "page") if key in req.query_params}
+    query = urlencode({"tab": "global", **preserved})
+    return RedirectResponse(f"/lists?{query}", status_code=301)
 
 
 @rt("/lists/more-countries")

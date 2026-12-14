@@ -77,6 +77,13 @@ LISTS_TABS = [
         False,
     ),
     (
+        "global",
+        "Most Subscribed",
+        "users",
+        "All tracked creators ranked by subscriber count. Choose a top 50, 100, or 500 window.",
+        False,
+    ),
+    (
         "most-active",
         "Most Active",
         "zap",
@@ -663,6 +670,110 @@ def _render_top_rated_content(
         Div(
             *[_creator_row(creator, rank=i + 1) for i, creator in enumerate(creators)],
             cls="space-y-3",
+        ),
+        cls="min-h-64",
+    )
+
+
+def _render_global_top_content(
+    creators: list[dict],
+    description: str,
+    *,
+    selected_size: int,
+    page: int,
+    page_size: int,
+    has_next: bool,
+    fav_keys: frozenset = frozenset(),
+    authenticated: bool = False,
+) -> Div:
+    """Render a subscriber-ranked slice of the complete browseable population."""
+    start_rank = (page - 1) * page_size + 1
+    end_rank = start_rank + len(creators) - 1
+    page_query = f"&size={selected_size}"
+
+    return Div(
+        DivFullySpaced(
+            P(description, cls="text-sm text-muted-foreground max-w-xl"),
+            Div(
+                Form(
+                    Input(type="hidden", name="tab", value="global"),
+                    Label(
+                        "Top ",
+                        Select(
+                            *[
+                                Option(
+                                    str(size),
+                                    value=str(size),
+                                    selected=size == selected_size,
+                                )
+                                for size in (50, 100, 500)
+                            ],
+                            name="size",
+                            cls="rounded-md border border-border bg-background px-2 py-1.5 text-sm",
+                        ),
+                        cls="flex items-center gap-2 text-sm text-muted-foreground",
+                    ),
+                    Button(
+                        "Apply",
+                        type="submit",
+                        cls="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-accent",
+                    ),
+                    action="/lists",
+                    method="get",
+                    cls="flex items-center gap-2",
+                ),
+                _list_heart_btn(
+                    "global",
+                    "Most Subscribed",
+                    "/lists?tab=global",
+                    "global" in fav_keys,
+                    authenticated=authenticated,
+                ),
+                cls="flex items-center gap-3",
+            ),
+            cls="mb-6 gap-4 flex-col sm:flex-row items-start sm:items-center",
+        ),
+        P(
+            (
+                f"Showing ranks {start_rank}–{end_rank} within the top {selected_size}."
+                if creators
+                else f"No eligible creators are available in the top {selected_size} yet."
+            ),
+            cls="text-xs text-muted-foreground mb-3",
+        ),
+        (
+            Div(
+                *[_creator_row(creator, rank=start_rank + i) for i, creator in enumerate(creators)],
+                cls="space-y-3",
+            )
+            if creators
+            else _empty_detail_state("No creators are available for this ranking yet.")
+        ),
+        (
+            Div(
+                (
+                    A(
+                        "Previous",
+                        href=f"/lists?tab=global{page_query}&page={page - 1}",
+                        cls="text-sm font-medium text-primary hover:underline",
+                    )
+                    if page > 1
+                    else Span("Previous", cls="text-sm text-muted-foreground/50")
+                ),
+                Span(f"Page {page}", cls="text-sm text-muted-foreground"),
+                (
+                    A(
+                        "Next",
+                        href=f"/lists?tab=global{page_query}&page={page + 1}",
+                        cls="text-sm font-medium text-primary hover:underline",
+                    )
+                    if has_next
+                    else Span("Next", cls="text-sm text-muted-foreground/50")
+                ),
+                cls="flex items-center justify-between max-w-2xl mt-6",
+            )
+            if page > 1 or has_next
+            else None
         ),
         cls="min-h-64",
     )
@@ -1286,6 +1397,21 @@ def render_lists_page(
             creators = tab_data.get("top_rated", [])
             panel_items.append(
                 Li(_render_top_rated_content(creators, description, fav_keys, authenticated))
+            )
+        elif tab_id == "global":
+            panel_items.append(
+                Li(
+                    _render_global_top_content(
+                        tab_data.get("global_top", []),
+                        description,
+                        selected_size=tab_data.get("global_top_size", 50),
+                        page=tab_data.get("global_top_page", 1),
+                        page_size=tab_data.get("global_top_page_size", 50),
+                        has_next=tab_data.get("global_top_has_next", False),
+                        fav_keys=fav_keys,
+                        authenticated=authenticated,
+                    )
+                )
             )
         elif tab_id == "most-active":
             creators = tab_data.get("most_active", [])
