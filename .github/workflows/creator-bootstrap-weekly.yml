@@ -1,6 +1,6 @@
 name: Creator Bootstrap (Weekly Full)
 
-# Full bootstrap including Pass 6 (total_categories recount).
+# Full bootstrap including category stats (Pass 4) and Pass 6 (total_categories recount).
 # Runs weekly on Sunday at 03:00 UTC — outside the normal worker cycles.
 #
 # Pass 6 computes COUNT(DISTINCT category) via a slow jsonb unnest (~4s).

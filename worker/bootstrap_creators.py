@@ -117,6 +117,11 @@ def _parse_args() -> argparse.Namespace:
         help="Skip category and hero stats refresh (Passes 4–5)",
     )
     parser.add_argument(
+        "--no-category-stats",
+        action="store_true",
+        help="Skip the expensive category percentile refresh (Pass 4)",
+    )
+    parser.add_argument(
         "--no-categories",
         action="store_true",
         help="Skip total_categories recount (Pass 6). Slow (~4s); safe to skip on frequent runs.",
@@ -294,7 +299,7 @@ def main() -> None:
     # ── 4. Refresh category box plot stats cache ─────────────────────────────
     if args.priority_preview:
         logger.info("── Maintenance refreshes skipped for read-only priority preview")
-    elif not args.no_stats:
+    elif not args.no_stats and not args.no_category_stats:
         logger.info("── Pass 4: refreshing category stats cache")
         try:
             refreshed = refresh_category_stats_cache(raise_on_error=True)
@@ -303,7 +308,8 @@ def main() -> None:
             category_refresh_failed = True
             logger.exception("Category stats refresh failed; continuing remaining maintenance")
     else:
-        logger.info("── Pass 4: category stats skipped (--no-stats)")
+        reason = "--no-stats" if args.no_stats else "--no-category-stats"
+        logger.info("── Pass 4: category stats skipped (%s)", reason)
 
     # ── 5. Refresh hero stats materialized views ──────────────────────────────
     if args.priority_preview:
