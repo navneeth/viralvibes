@@ -3,7 +3,10 @@ Lists route — curated creator list pages.
 """
 
 import logging
+import json
+import uuid
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from urllib.parse import unquote
 
 from fasthtml.common import A, Div
@@ -65,6 +68,31 @@ def _auth_context(request) -> tuple[str | None, bool, frozenset]:
 INITIAL_GROUPS = 8  # country / category cards visible on first load
 LOAD_MORE_STEP = 8  # how many more to load per "Show more" click
 CREATORS_PER_GROUP = 5  # top creators shown inside each group card
+GLOBAL_TOP_PAGE_SIZE = 50
+GLOBAL_TOP_SIZES = (50, 100, 500)
+
+
+@dataclass(frozen=True)
+class ListsRouteResult:
+    body: object
+    degraded: bool = False
+
+
+def _global_top_selection(request) -> tuple[int, int]:
+    """Return a validated leaderboard window size and 1-based page number."""
+    try:
+        size = int(request.query_params.get("size", "50"))
+    except (TypeError, ValueError):
+        size = 50
+    if size not in GLOBAL_TOP_SIZES:
+        size = 50
+
+    try:
+        page = max(1, int(request.query_params.get("page", "1")))
+    except (TypeError, ValueError):
+        page = 1
+    page = min(page, max(1, (size + GLOBAL_TOP_PAGE_SIZE - 1) // GLOBAL_TOP_PAGE_SIZE))
+    return size, page
 
 
 def lists_route(request):
@@ -76,6 +104,31 @@ def lists_route(request):
     tab badges and load-more controls.
     """
     active_tab = request.query_params.get("tab", "top-rated")
+    global_top_size, global_top_page = _global_top_selection(request)
+    try:
+        raw_cursor_history = json.loads(request.query_params.get("cursors", "[]"))
+    except (TypeError, ValueError):
+        raw_cursor_history = []
+    cursor_history: list[list[int | str]] = []
+    if isinstance(raw_cursor_history, list):
+        for item in raw_cursor_history[: global_top_page - 1]:
+            if not isinstance(item, list) or len(item) != 2:
+                break
+            try:
+                subscriber_count = int(item[0])
+                creator_id = str(uuid.UUID(str(item[1])))
+            except (TypeError, ValueError, AttributeError):
+                break
+            cursor_history.append([subscriber_count, creator_id])
+    if len(cursor_history) != global_top_page - 1:
+        global_top_page = 1
+        cursor_history = []
+
+    global_top_offset = (global_top_page - 1) * GLOBAL_TOP_PAGE_SIZE
+    global_top_page_count = min(GLOBAL_TOP_PAGE_SIZE, global_top_size - global_top_offset)
+    global_top_fetch_limit = global_top_page_count + int(
+        global_top_offset + global_top_page_count < global_top_size
+    )
 
     # Auth context for heart buttons
     user_id, authenticated, fav_keys = _auth_context(request)
@@ -109,6 +162,15 @@ def lists_route(request):
         f_language_rankings = pool.submit(
             get_language_groups, 0, INITIAL_GROUPS, CREATORS_PER_GROUP
         )
+        # Global: all browseable creators, ordered by subscriber count.
+        f_global_top = pool.submit(
+            get_creators,
+            sort="subscribers",
+            grade_filter="all",
+            limit=global_top_fetch_limit,
+            offset=0,
+            cursor_value=tuple(cursor_history[-1]) if cursor_history else None,
+        )
 
         meta = f_meta.result()
         # A zero is a valid count; only older RPCs that omit the field need a fallback.
@@ -124,13 +186,30 @@ def lists_route(request):
         new_channels = f_new_channels.result()
         heatmap = f_heatmap.result()
         language_rankings = f_language_rankings.result()
+        try:
+            global_top_result = f_global_top.result()
+            global_top_degraded = bool(getattr(global_top_result, "degraded", False))
+            global_top_rows = list(global_top_result)
+        except Exception:
+            logger.exception("Global subscriber ranking query failed")
+            global_top_rows = []
+            global_top_degraded = True
         total_languages_fallback = (
             f_total_languages.result() if f_total_languages is not None else 0
         )
 
+    global_top_has_next = len(global_top_rows) > global_top_page_count
+
     # ── Assemble tab_data from parallel results ──────────────────────────────
     tab_data = {
         "top_rated": top_rated,
+        "global_top": global_top_rows[:global_top_page_count],
+        "global_top_size": global_top_size,
+        "global_top_page": global_top_page,
+        "global_top_page_size": GLOBAL_TOP_PAGE_SIZE,
+        "global_top_cursor_history": cursor_history,
+        "global_top_has_next": global_top_has_next,
+        "global_top_degraded": global_top_degraded,
         "most_active": most_active,
         "country_rankings": country_rankings,
         "total_countries": meta["total_countries"],
@@ -149,12 +228,13 @@ def lists_route(request):
         ),
     }
 
-    return render_lists_page(
+    body = render_lists_page(
         active_tab=active_tab,
         tab_data=tab_data,
         fav_keys=fav_keys,
         authenticated=authenticated,
     )
+    return ListsRouteResult(body=body, degraded=True) if global_top_degraded else body
 
 
 def lists_more_countries_route(request):

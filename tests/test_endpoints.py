@@ -385,6 +385,76 @@ class TestListPageTitleCounts:
         )
         category_route.assert_not_called()
 
+    def test_lists_global_shortcut_redirects_into_global_tab(self, client):
+        response = client.get(
+            "/lists/global?size=100&page=2",
+            follow_redirects=False,
+        )
+
+        assert response.status_code == 301
+        assert response.headers["location"] == "/lists?tab=global&size=100&page=2"
+
+    def test_creator_top_page_renders_only_the_template_h1(self, client, monkeypatch):
+        from fasthtml.common import Div
+        from views.creators import render_creators_top_page
+
+        result = main.CreatorsTopResult(
+            body=render_creators_top_page(
+                creators=[],
+                category_slug="made-for-kids",
+                category_label=None,
+                total_count=1,
+                page=1,
+                page_size=50,
+                made_for_kids_only=True,
+            ),
+            category_slug="made-for-kids",
+            category_label=None,
+            total_count=1,
+            page=1,
+            creators=[{"id": "creator-1", "channel_name": "Creator"}],
+            made_for_kids_only=True,
+        )
+        monkeypatch.setattr(main, "creators_top_route", lambda *_args, **_kwargs: result)
+        monkeypatch.setattr(main, "creators_top_head", lambda **_kwargs: ())
+        monkeypatch.setattr(main, "NavComponent", lambda *_args, **_kwargs: Div())
+
+        response = client.get("/creators/top/made-for-kids")
+
+        assert response.status_code == 200
+        assert response.text.lower().count("<h1") == 1
+        assert "text-transparent" not in response.text
+
+    def test_global_lists_tab_renders_size_selector_and_pagination(self, monkeypatch):
+        from fasthtml.common import Div, to_xml
+        import views.lists as lists_views
+
+        monkeypatch.setattr(lists_views, "_render_lists_editors_rail", lambda: Div())
+        markup = to_xml(
+            lists_views.render_lists_page(
+                active_tab="global",
+                tab_data={
+                    "global_top": [
+                        {
+                            "id": "creator-1",
+                            "channel_name": "Creator One",
+                            "current_subscribers": 1000,
+                            "current_view_count": 5000,
+                        }
+                    ],
+                    "global_top_size": 100,
+                    "global_top_page": 1,
+                    "global_top_page_size": 50,
+                    "global_top_has_next": True,
+                },
+            )
+        )
+
+        assert 'name="size"' in markup
+        assert 'value="100"' in markup
+        assert "Most Subscribed" in markup
+        assert "page=2" in markup
+
 
 # ============================================================
 # Test Class 2: URL Validation & Preview

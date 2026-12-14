@@ -4,6 +4,7 @@ Each tab is a different lens on the creators database.
 """
 
 import logging
+import json
 import pycountry
 from fasthtml.common import *
 from monsterui.all import *
@@ -74,6 +75,13 @@ LISTS_TABS = [
         "Top Rated",
         "star",
         "Creators with the highest quality scores — consistent upload cadence, strong engagement, and growing audiences.",
+        False,
+    ),
+    (
+        "global",
+        "Most Subscribed",
+        "users",
+        "All browseable creators ranked by subscriber count. Choose a top 50, 100, or 500 window.",
         False,
     ),
     (
@@ -663,6 +671,143 @@ def _render_top_rated_content(
         Div(
             *[_creator_row(creator, rank=i + 1) for i, creator in enumerate(creators)],
             cls="space-y-3",
+        ),
+        cls="min-h-64",
+    )
+
+
+def _render_global_top_content(
+    creators: list[dict],
+    description: str,
+    *,
+    selected_size: int,
+    page: int,
+    page_size: int,
+    has_next: bool,
+    cursor_history: list[list[int | str]] | None = None,
+    degraded: bool = False,
+    fav_keys: frozenset = frozenset(),
+    authenticated: bool = False,
+) -> Div:
+    """Render a subscriber-ranked slice of the complete browseable population."""
+    start_rank = (page - 1) * page_size + 1
+    end_rank = start_rank + len(creators) - 1
+    cursor_history = cursor_history or []
+
+    def _page_href(target_page: int, history: list[list[int | str]]) -> str:
+        params = {"tab": "global", "size": str(selected_size), "page": str(target_page)}
+        if history:
+            params["cursors"] = json.dumps(history, separators=(",", ":"))
+        return f"/lists?{urlencode(params)}"
+
+    next_history = list(cursor_history)
+    if creators and has_next:
+        try:
+            next_history.append(
+                [int(creators[-1].get("current_subscribers") or 0), str(creators[-1]["id"])]
+            )
+        except (KeyError, TypeError, ValueError):
+            has_next = False
+
+    return Div(
+        DivFullySpaced(
+            P(description, cls="text-sm text-muted-foreground max-w-xl"),
+            Div(
+                Form(
+                    Input(type="hidden", name="tab", value="global"),
+                    Label(
+                        "Top ",
+                        Select(
+                            *[
+                                Option(
+                                    str(size),
+                                    value=str(size),
+                                    selected=size == selected_size,
+                                )
+                                for size in (50, 100, 500)
+                            ],
+                            name="size",
+                            cls="rounded-md border border-border bg-background px-2 py-1.5 text-sm",
+                        ),
+                        cls="flex items-center gap-2 text-sm text-muted-foreground",
+                    ),
+                    Button(
+                        "Apply",
+                        type="submit",
+                        cls="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-accent",
+                    ),
+                    action="/lists",
+                    method="get",
+                    cls="flex items-center gap-2",
+                ),
+                _list_heart_btn(
+                    "global",
+                    "Most Subscribed",
+                    "/lists?tab=global",
+                    "global" in fav_keys,
+                    authenticated=authenticated,
+                ),
+                cls="flex items-center gap-3",
+            ),
+            cls="mb-6 gap-4 flex-col sm:flex-row items-start sm:items-center",
+        ),
+        (
+            Div(
+                UkIcon("alert-circle", cls="size-6 text-muted-foreground"),
+                P(
+                    "We couldn't load the subscriber ranking right now. Please try again.",
+                    cls="text-sm text-muted-foreground",
+                ),
+                cls="mt-6 py-12 flex items-center justify-center gap-3",
+            )
+            if degraded
+            else Div(
+                P(
+                    (
+                        f"Showing ranks {start_rank}–{end_rank} within the top {selected_size}."
+                        if creators
+                        else f"No eligible creators are available in the top {selected_size} yet."
+                    ),
+                    cls="text-xs text-muted-foreground mb-3",
+                ),
+                (
+                    Div(
+                        *[
+                            _creator_row(creator, rank=start_rank + i)
+                            for i, creator in enumerate(creators)
+                        ],
+                        cls="space-y-3",
+                    )
+                    if creators
+                    else _empty_detail_state("No creators are available for this ranking yet.")
+                ),
+            )
+        ),
+        (
+            Div(
+                (
+                    A(
+                        "Previous",
+                        href=_page_href(page - 1, cursor_history[:-1]),
+                        cls="text-sm font-medium text-primary hover:underline",
+                    )
+                    if page > 1
+                    else Span("Previous", cls="text-sm text-muted-foreground/50")
+                ),
+                Span(f"Page {page}", cls="text-sm text-muted-foreground"),
+                (
+                    A(
+                        "Next",
+                        href=_page_href(page + 1, next_history),
+                        cls="text-sm font-medium text-primary hover:underline",
+                    )
+                    if has_next
+                    else Span("Next", cls="text-sm text-muted-foreground/50")
+                ),
+                cls="flex items-center justify-between max-w-2xl mt-6",
+            )
+            if page > 1 or has_next
+            else None
         ),
         cls="min-h-64",
     )
@@ -1286,6 +1431,23 @@ def render_lists_page(
             creators = tab_data.get("top_rated", [])
             panel_items.append(
                 Li(_render_top_rated_content(creators, description, fav_keys, authenticated))
+            )
+        elif tab_id == "global":
+            panel_items.append(
+                Li(
+                    _render_global_top_content(
+                        tab_data.get("global_top", []),
+                        description,
+                        selected_size=tab_data.get("global_top_size", 50),
+                        page=tab_data.get("global_top_page", 1),
+                        page_size=tab_data.get("global_top_page_size", 50),
+                        has_next=tab_data.get("global_top_has_next", False),
+                        cursor_history=tab_data.get("global_top_cursor_history", []),
+                        degraded=tab_data.get("global_top_degraded", False),
+                        fav_keys=fav_keys,
+                        authenticated=authenticated,
+                    )
+                )
             )
         elif tab_id == "most-active":
             creators = tab_data.get("most_active", [])

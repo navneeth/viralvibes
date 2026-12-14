@@ -5690,8 +5690,7 @@ def render_creators_top_page(
                 h1,
                 cls=(
                     "text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight "
-                    "bg-gradient-to-r from-foreground to-foreground/70 "
-                    "bg-clip-text text-transparent mb-6"
+                    "text-foreground mb-6"
                 ),
             ),
             P(
