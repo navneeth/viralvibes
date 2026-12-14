@@ -4,6 +4,7 @@ Each tab is a different lens on the creators database.
 """
 
 import logging
+import json
 import pycountry
 from fasthtml.common import *
 from monsterui.all import *
@@ -80,7 +81,7 @@ LISTS_TABS = [
         "global",
         "Most Subscribed",
         "users",
-        "All tracked creators ranked by subscriber count. Choose a top 50, 100, or 500 window.",
+        "All browseable creators ranked by subscriber count. Choose a top 50, 100, or 500 window.",
         False,
     ),
     (
@@ -683,13 +684,30 @@ def _render_global_top_content(
     page: int,
     page_size: int,
     has_next: bool,
+    cursor_history: list[list[int | str]] | None = None,
+    degraded: bool = False,
     fav_keys: frozenset = frozenset(),
     authenticated: bool = False,
 ) -> Div:
     """Render a subscriber-ranked slice of the complete browseable population."""
     start_rank = (page - 1) * page_size + 1
     end_rank = start_rank + len(creators) - 1
-    page_query = f"&size={selected_size}"
+    cursor_history = cursor_history or []
+
+    def _page_href(target_page: int, history: list[list[int | str]]) -> str:
+        params = {"tab": "global", "size": str(selected_size), "page": str(target_page)}
+        if history:
+            params["cursors"] = json.dumps(history, separators=(",", ":"))
+        return f"/lists?{urlencode(params)}"
+
+    next_history = list(cursor_history)
+    if creators and has_next:
+        try:
+            next_history.append(
+                [int(creators[-1].get("current_subscribers") or 0), str(creators[-1]["id"])]
+            )
+        except (KeyError, TypeError, ValueError):
+            has_next = False
 
     return Div(
         DivFullySpaced(
@@ -733,28 +751,44 @@ def _render_global_top_content(
             ),
             cls="mb-6 gap-4 flex-col sm:flex-row items-start sm:items-center",
         ),
-        P(
-            (
-                f"Showing ranks {start_rank}–{end_rank} within the top {selected_size}."
-                if creators
-                else f"No eligible creators are available in the top {selected_size} yet."
-            ),
-            cls="text-xs text-muted-foreground mb-3",
-        ),
         (
             Div(
-                *[_creator_row(creator, rank=start_rank + i) for i, creator in enumerate(creators)],
-                cls="space-y-3",
+                UkIcon("alert-circle", cls="size-6 text-muted-foreground"),
+                P(
+                    "We couldn't load the subscriber ranking right now. Please try again.",
+                    cls="text-sm text-muted-foreground",
+                ),
+                cls="mt-6 py-12 flex items-center justify-center gap-3",
             )
-            if creators
-            else _empty_detail_state("No creators are available for this ranking yet.")
+            if degraded
+            else Div(
+                P(
+                    (
+                        f"Showing ranks {start_rank}–{end_rank} within the top {selected_size}."
+                        if creators
+                        else f"No eligible creators are available in the top {selected_size} yet."
+                    ),
+                    cls="text-xs text-muted-foreground mb-3",
+                ),
+                (
+                    Div(
+                        *[
+                            _creator_row(creator, rank=start_rank + i)
+                            for i, creator in enumerate(creators)
+                        ],
+                        cls="space-y-3",
+                    )
+                    if creators
+                    else _empty_detail_state("No creators are available for this ranking yet.")
+                ),
+            )
         ),
         (
             Div(
                 (
                     A(
                         "Previous",
-                        href=f"/lists?tab=global{page_query}&page={page - 1}",
+                        href=_page_href(page - 1, cursor_history[:-1]),
                         cls="text-sm font-medium text-primary hover:underline",
                     )
                     if page > 1
@@ -764,7 +798,7 @@ def _render_global_top_content(
                 (
                     A(
                         "Next",
-                        href=f"/lists?tab=global{page_query}&page={page + 1}",
+                        href=_page_href(page + 1, next_history),
                         cls="text-sm font-medium text-primary hover:underline",
                     )
                     if has_next
@@ -1408,6 +1442,8 @@ def render_lists_page(
                         page=tab_data.get("global_top_page", 1),
                         page_size=tab_data.get("global_top_page_size", 50),
                         has_next=tab_data.get("global_top_has_next", False),
+                        cursor_history=tab_data.get("global_top_cursor_history", []),
+                        degraded=tab_data.get("global_top_degraded", False),
                         fav_keys=fav_keys,
                         authenticated=authenticated,
                     )

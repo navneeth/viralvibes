@@ -3345,7 +3345,7 @@ _USER_FAVOURITE_LISTS_TABLE = USER_FAVOURITE_LISTS_TABLE
 
 # Allowlist of valid list_key formats (checked on write)
 _LIST_KEY_RE = re.compile(
-    r"^(top-rated|most-active|rising|veterans|new-channels|by-country|by-category|by-language"
+    r"^(top-rated|global|most-active|rising|veterans|new-channels|by-country|by-category|by-language"
     r"|country:[A-Z]{2}"
     r"|category:[^:]{1,80}"
     r"|language:[a-z]{2,10})$"
@@ -4569,11 +4569,18 @@ def get_creators(
 
         # Keyset/cursor pagination optimization
         if cursor_value is not None:
-            if descending:
+            if isinstance(cursor_value, tuple) and len(cursor_value) == 2:
+                cursor_sort_value, cursor_id = cursor_value
+                if sort_field != "current_subscribers" or not descending:
+                    raise ValueError("Compound creator cursors currently support subscriber sort")
+                query = query.or_(
+                    f"{sort_field}.lt.{int(cursor_sort_value)},"
+                    f"and({sort_field}.eq.{int(cursor_sort_value)},id.gt.{cursor_id})"
+                )
+            elif descending:
                 query = query.lt(sort_field, cursor_value)
             else:
                 query = query.gt(sort_field, cursor_value)
-            # Note: For compound keys (e.g., sort_field + id), extend this logic
         if sort == "recent":
             query = query.order(sort_field, desc=descending, nullsfirst=False)
         else:

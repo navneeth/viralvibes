@@ -311,6 +311,20 @@ class TestFavouritesDB:
         result = db.add_favourite_creator(FAKE_USER_ID, FAKE_CREATOR_UUID)
         assert result is True
 
+    def test_add_favourite_global_list_returns_true_on_success(self, monkeypatch):
+        import db
+
+        monkeypatch.setattr(db, "supabase_client", self._make_mock_supabase())
+        assert (
+            db.add_favourite_list(
+                FAKE_USER_ID,
+                "global",
+                "Most Subscribed",
+                "/lists?tab=global",
+            )
+            is True
+        )
+
     def test_add_favourite_creator_is_idempotent(self, monkeypatch):
         """add_favourite_creator called twice must not raise and must return True both times."""
         import db

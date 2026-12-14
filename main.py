@@ -168,6 +168,7 @@ from routes.lists import (
     lists_more_countries_route,
     lists_more_languages_route,
     lists_route,
+    ListsRouteResult,
     ranking_detail_more_route,
     ranking_detail_route,
 )
@@ -1841,7 +1842,9 @@ def lists(req, sess):
     """Creator Lists page - curated, pre-filtered creator rankings"""
 
     # Call the route handler
-    page_content = lists_route(req)
+    lists_result = lists_route(req)
+    global_top_degraded = isinstance(lists_result, ListsRouteResult) and lists_result.degraded
+    page_content = lists_result.body if isinstance(lists_result, ListsRouteResult) else lists_result
 
     _lists_title = "Top YouTube Creator Lists by Subscribers, Country & Category | ViralVibes"
     _lists_desc = (
@@ -1863,7 +1866,7 @@ def lists(req, sess):
     # The helper preserves that boundary with private, no-store for authenticated
     # pages and Cookie variation for session-dependent content. Vercel currently
     # bypasses such responses rather than storing separate cookie-based entries.
-    return _public_cached_response(sess, response, _CC_STD)
+    return _public_cached_response(sess, response, "no-store" if global_top_degraded else _CC_STD)
 
 
 @rt("/lists/global")
@@ -1871,7 +1874,9 @@ def lists_global(req):
     """Shortcut to the global subscriber ranking in the existing lists page."""
     from urllib.parse import urlencode
 
-    preserved = {key: req.query_params[key] for key in ("size", "page") if key in req.query_params}
+    preserved = {
+        key: req.query_params[key] for key in ("size", "page", "cursors") if key in req.query_params
+    }
     query = urlencode({"tab": "global", **preserved})
     return RedirectResponse(f"/lists?{query}", status_code=301)
 

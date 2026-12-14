@@ -526,11 +526,87 @@ def test_lists_route_fetches_global_top_window_with_bounded_pagination(monkeypat
         "grade_filter": "all",
         "limit": 51,
         "offset": 0,
+        "cursor_value": None,
     }
     assert result["tab_data"]["global_top"] == rows[:50]
     assert result["tab_data"]["global_top_size"] == 100
     assert result["tab_data"]["global_top_page"] == 1
     assert result["tab_data"]["global_top_has_next"] is True
+    assert result["tab_data"]["global_top_degraded"] is False
+
+
+def test_lists_route_isolates_global_ranking_failure(monkeypatch):
+    monkeypatch.setattr(
+        lists_routes,
+        "get_lists_meta",
+        lambda: {
+            "total_countries": 1,
+            "total_categories": 1,
+            "total_languages": 1,
+        },
+    )
+    for name in (
+        "get_top_rated_creators",
+        "get_most_active_creators",
+        "get_country_groups",
+        "get_category_groups",
+        "get_rising_creators",
+        "get_veteran_creators",
+        "get_new_channels",
+        "get_niche_heatmap_data",
+        "get_language_groups",
+    ):
+        monkeypatch.setattr(lists_routes, name, lambda *args, **kwargs: [])
+    monkeypatch.setattr(
+        lists_routes,
+        "get_creators",
+        MagicMock(side_effect=RuntimeError("ranking query failed")),
+    )
+    monkeypatch.setattr(lists_routes, "render_lists_page", lambda **kwargs: kwargs)
+
+    result = lists_routes.lists_route(_req(query_params={"tab": "top-rated"}))
+
+    assert isinstance(result, lists_routes.ListsRouteResult)
+    assert result.degraded is True
+    assert result.body["active_tab"] == "top-rated"
+    assert result.body["tab_data"]["global_top"] == []
+    assert result.body["tab_data"]["global_top_degraded"] is True
+
+
+def test_lists_route_preserves_degraded_status_before_slicing(monkeypatch):
+    monkeypatch.setattr(
+        lists_routes,
+        "get_lists_meta",
+        lambda: {
+            "total_countries": 1,
+            "total_categories": 1,
+            "total_languages": 1,
+        },
+    )
+    for name in (
+        "get_top_rated_creators",
+        "get_most_active_creators",
+        "get_country_groups",
+        "get_category_groups",
+        "get_rising_creators",
+        "get_veteran_creators",
+        "get_new_channels",
+        "get_niche_heatmap_data",
+        "get_language_groups",
+    ):
+        monkeypatch.setattr(lists_routes, name, lambda *args, **kwargs: [])
+
+    class DegradedRows(list):
+        degraded = True
+
+    monkeypatch.setattr(lists_routes, "get_creators", lambda **kwargs: DegradedRows())
+    monkeypatch.setattr(lists_routes, "render_lists_page", lambda **kwargs: kwargs)
+
+    result = lists_routes.lists_route(_req(query_params={"tab": "global"}))
+
+    assert isinstance(result, lists_routes.ListsRouteResult)
+    assert result.degraded is True
+    assert result.body["tab_data"]["global_top_degraded"] is True
 
 
 def test_global_top_selection_rejects_unsupported_size_and_caps_page():
@@ -542,6 +618,53 @@ def test_global_top_selection_rejects_unsupported_size_and_caps_page():
         500,
         10,
     )
+
+
+def test_lists_route_uses_composite_cursor_for_global_next_page(monkeypatch):
+    monkeypatch.setattr(
+        lists_routes,
+        "get_lists_meta",
+        lambda: {
+            "total_countries": 1,
+            "total_categories": 1,
+            "total_languages": 1,
+        },
+    )
+    for name in (
+        "get_top_rated_creators",
+        "get_most_active_creators",
+        "get_country_groups",
+        "get_category_groups",
+        "get_rising_creators",
+        "get_veteran_creators",
+        "get_new_channels",
+        "get_niche_heatmap_data",
+        "get_language_groups",
+    ):
+        monkeypatch.setattr(lists_routes, name, lambda *args, **kwargs: [])
+
+    cursor_id = "12345678-1234-4234-8234-123456789abc"
+    query = {}
+    monkeypatch.setattr(
+        lists_routes,
+        "get_creators",
+        lambda **kwargs: query.update(kwargs) or [],
+    )
+    monkeypatch.setattr(lists_routes, "render_lists_page", lambda **kwargs: kwargs)
+
+    lists_routes.lists_route(
+        _req(
+            query_params={
+                "tab": "global",
+                "size": "100",
+                "page": "2",
+                "cursors": f'[[125000,"{cursor_id}"]]',
+            }
+        )
+    )
+
+    assert query["offset"] == 0
+    assert query["cursor_value"] == (125000, cursor_id)
 
 
 def test_lists_more_categories_route_uses_meta_and_renders(monkeypatch):

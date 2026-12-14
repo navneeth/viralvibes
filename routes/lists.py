@@ -3,7 +3,10 @@ Lists route — curated creator list pages.
 """
 
 import logging
+import json
+import uuid
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from urllib.parse import unquote
 
 from fasthtml.common import A, Div
@@ -69,6 +72,12 @@ GLOBAL_TOP_PAGE_SIZE = 50
 GLOBAL_TOP_SIZES = (50, 100, 500)
 
 
+@dataclass(frozen=True)
+class ListsRouteResult:
+    body: object
+    degraded: bool = False
+
+
 def _global_top_selection(request) -> tuple[int, int]:
     """Return a validated leaderboard window size and 1-based page number."""
     try:
@@ -96,6 +105,25 @@ def lists_route(request):
     """
     active_tab = request.query_params.get("tab", "top-rated")
     global_top_size, global_top_page = _global_top_selection(request)
+    try:
+        raw_cursor_history = json.loads(request.query_params.get("cursors", "[]"))
+    except (TypeError, ValueError):
+        raw_cursor_history = []
+    cursor_history: list[list[int | str]] = []
+    if isinstance(raw_cursor_history, list):
+        for item in raw_cursor_history[: global_top_page - 1]:
+            if not isinstance(item, list) or len(item) != 2:
+                break
+            try:
+                subscriber_count = int(item[0])
+                creator_id = str(uuid.UUID(str(item[1])))
+            except (TypeError, ValueError, AttributeError):
+                break
+            cursor_history.append([subscriber_count, creator_id])
+    if len(cursor_history) != global_top_page - 1:
+        global_top_page = 1
+        cursor_history = []
+
     global_top_offset = (global_top_page - 1) * GLOBAL_TOP_PAGE_SIZE
     global_top_page_count = min(GLOBAL_TOP_PAGE_SIZE, global_top_size - global_top_offset)
     global_top_fetch_limit = global_top_page_count + int(
@@ -140,7 +168,8 @@ def lists_route(request):
             sort="subscribers",
             grade_filter="all",
             limit=global_top_fetch_limit,
-            offset=global_top_offset,
+            offset=0,
+            cursor_value=tuple(cursor_history[-1]) if cursor_history else None,
         )
 
         meta = f_meta.result()
@@ -157,7 +186,14 @@ def lists_route(request):
         new_channels = f_new_channels.result()
         heatmap = f_heatmap.result()
         language_rankings = f_language_rankings.result()
-        global_top_rows = f_global_top.result()
+        try:
+            global_top_result = f_global_top.result()
+            global_top_degraded = bool(getattr(global_top_result, "degraded", False))
+            global_top_rows = list(global_top_result)
+        except Exception:
+            logger.exception("Global subscriber ranking query failed")
+            global_top_rows = []
+            global_top_degraded = True
         total_languages_fallback = (
             f_total_languages.result() if f_total_languages is not None else 0
         )
@@ -171,7 +207,9 @@ def lists_route(request):
         "global_top_size": global_top_size,
         "global_top_page": global_top_page,
         "global_top_page_size": GLOBAL_TOP_PAGE_SIZE,
+        "global_top_cursor_history": cursor_history,
         "global_top_has_next": global_top_has_next,
+        "global_top_degraded": global_top_degraded,
         "most_active": most_active,
         "country_rankings": country_rankings,
         "total_countries": meta["total_countries"],
@@ -190,12 +228,13 @@ def lists_route(request):
         ),
     }
 
-    return render_lists_page(
+    body = render_lists_page(
         active_tab=active_tab,
         tab_data=tab_data,
         fav_keys=fav_keys,
         authenticated=authenticated,
     )
+    return ListsRouteResult(body=body, degraded=True) if global_top_degraded else body
 
 
 def lists_more_countries_route(request):
