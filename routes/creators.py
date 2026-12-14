@@ -1429,7 +1429,15 @@ def creators_top_route(request, *, category_slug: str | None = None):
         limit=TOP_PAGE_SIZE,
         offset=offset,
         return_count=True,
+        count_strategy="exact" if made_for_kids_only else "estimated",
     )
+    if getattr(result, "degraded", False):
+        return Response(
+            "Creator list temporarily unavailable",
+            status_code=503,
+            headers={"Cache-Control": "no-store"},
+        )
+
     creators = list(result.creators)
     total_count = int(result.total_count or 0)
     total_pages = max(1, (total_count + TOP_PAGE_SIZE - 1) // TOP_PAGE_SIZE)

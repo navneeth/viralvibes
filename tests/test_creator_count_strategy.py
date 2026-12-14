@@ -229,3 +229,14 @@ def test_made_for_kids_filter_uses_boolean_column(spy_supabase):
 
     assert spy_supabase.get("executed")
     assert ("eq", ("is_made_for_kids", True), {}) in spy_supabase["filters"]
+
+
+def test_made_for_kids_browse_orders_tied_subscribers_by_id(spy_supabase):
+    from db import get_creators
+
+    get_creators(made_for_kids_only=True, limit=50, offset=50)
+
+    assert spy_supabase["orders"] == [
+        ("current_subscribers", {"desc": True}),
+        ("id", {"desc": False}),
+    ]

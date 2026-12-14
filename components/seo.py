@@ -91,6 +91,7 @@ def JsonLd(data: dict[str, Any]) -> Script:
     and ``separators`` to keep the payload compact.
     """
     payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    payload = payload.replace("<", "\\u003c")
     return Script(payload, type="application/ld+json")
 
 
