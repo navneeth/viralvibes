@@ -427,6 +427,15 @@ def test_scheduled_bootstrap_batch_values_are_supported(monkeypatch, workflow_na
     assert bootstrap._parse_args().priority_batch == batch_size
 
 
+def test_category_percentile_refresh_is_weekly_only():
+    workflows = Path(__file__).parents[1] / ".github" / "workflows"
+    frequent = (workflows / "creator-bootstrap.yml").read_text(encoding="utf-8")
+    weekly = (workflows / "creator-bootstrap-weekly.yml").read_text(encoding="utf-8")
+
+    assert "--no-category-stats" in frequent
+    assert "--no-category-stats" not in weekly
+
+
 @pytest.mark.parametrize("preview", [False, True])
 @pytest.mark.parametrize("rpc_error", [False, True])
 def test_bootstrap_shared_scheduler_replaces_legacy_passes(monkeypatch, preview, rpc_error):
@@ -477,6 +486,36 @@ def test_priority_preview_skips_persistent_maintenance(monkeypatch):
     bootstrap.main()
 
     maintenance.assert_not_called()
+
+
+def test_no_category_stats_skips_only_category_refresh(monkeypatch):
+    client = MagicMock()
+    client.rpc.return_value.execute.return_value = SimpleNamespace(data=[])
+    category_refresh = MagicMock()
+    hero_refresh = MagicMock(return_value={"success": True, "materialized_views": []})
+    coverage_refresh = MagicMock()
+    monkeypatch.setattr(bootstrap, "init_supabase", lambda: client)
+    monkeypatch.setattr(bootstrap, "terminal_creator_auto_archive_enabled", lambda: False)
+    monkeypatch.setattr(bootstrap, "refresh_category_stats_cache", category_refresh)
+    monkeypatch.setattr(bootstrap, "refresh_hero_stats_cache", hero_refresh)
+    monkeypatch.setattr(bootstrap, "refresh_creator_sync_coverage", coverage_refresh)
+    monkeypatch.setattr(
+        bootstrap.sys,
+        "argv",
+        [
+            "bootstrap",
+            "--priority-batch",
+            "700",
+            "--no-category-stats",
+            "--no-categories",
+        ],
+    )
+
+    bootstrap.main()
+
+    category_refresh.assert_not_called()
+    hero_refresh.assert_called_once_with()
+    coverage_refresh.assert_called_once_with(client=client)
 
 
 def test_bootstrap_recovery_health_flag_requires_priority_scheduler(monkeypatch):

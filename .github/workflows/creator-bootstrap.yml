@@ -17,7 +17,7 @@ name: Creator Bootstrap
 #   - Up to 6,500 new jobs/run, with 10,000 pending/processing jobs total
 #   - Incomplete recovery health: fail visibly after 7 days or 3 partial writes
 #     after admitting work, so the independently scheduled worker can repair it
-#   - Category stats cache refresh (Pass 4)
+#   - Category stats cache refresh (Pass 4; weekly workflow only)
 #   - Hero stats materialized views refresh (Pass 5)
 #
 # Pass 6 (total_categories recount) is skipped here — it only needs to run
@@ -87,6 +87,7 @@ jobs:
             "${SNAPSHOT_ARGS[@]}" \
             --priority-batch "${BOOTSTRAP_PRIORITY_BATCH}" \
             --check-recovery-health \
+            --no-category-stats \
             --no-categories
 
           echo ""
