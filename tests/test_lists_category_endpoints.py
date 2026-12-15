@@ -301,6 +301,7 @@ def test_get_rising_creators_uses_ranked_rpc_and_preserves_order(monkeypatch):
     ranked_rows = [
         {
             "id": "fast-growth",
+            "current_subscribers": 1000,
             "baseline_subscribers": 1000,
             "subscribers_change_30d": 500,
             "growth_window_days": 30,
@@ -308,6 +309,7 @@ def test_get_rising_creators_uses_ranked_rpc_and_preserves_order(monkeypatch):
         },
         {
             "id": "steady-growth",
+            "current_subscribers": 12000,
             "baseline_subscribers": 10000,
             "subscribers_change_30d": 500,
             "growth_window_days": 30,
@@ -324,6 +326,8 @@ def test_get_rising_creators_uses_ranked_rpc_and_preserves_order(monkeypatch):
     assert [creator["id"] for creator in result] == ["fast-growth", "steady-growth"]
     assert result[0]["_growth_rate"] == 50
     assert result[1]["_growth_rate"] == 5
+    assert result[0]["current_subscribers"] == 1500
+    assert result[1]["current_subscribers"] == 12000
 
 
 def test_get_rising_creators_caps_rpc_limit(monkeypatch):
