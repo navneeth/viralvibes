@@ -1649,6 +1649,14 @@ def get_rising_creators(limit: int = 100) -> RisingCreatorsResult:
         # The RPC owns both the eligibility rules and normalized rate formula.
         for creator in creators:
             creator["_growth_rate"] = float(creator.get("growth_rate_30d") or 0)
+            try:
+                baseline = int(creator["baseline_subscribers"])
+                gain = int(creator["subscribers_change_30d"])
+                current = creator.get("current_subscribers")
+                if gain > 0 and current is None:
+                    creator["current_subscribers"] = baseline + gain
+            except (KeyError, TypeError, ValueError):
+                pass
 
         return RisingCreatorsResult(creators)
 
