@@ -1845,7 +1845,7 @@ def lists(req, sess):
 
     # Call the route handler
     lists_result = lists_route(req)
-    global_top_degraded = isinstance(lists_result, ListsRouteResult) and lists_result.degraded
+    lists_degraded = isinstance(lists_result, ListsRouteResult) and lists_result.degraded
     page_content = lists_result.body if isinstance(lists_result, ListsRouteResult) else lists_result
 
     _lists_title = "Top YouTube Creator Lists by Subscribers, Country & Category | ViralVibes"
@@ -1868,7 +1868,7 @@ def lists(req, sess):
     # The helper preserves that boundary with private, no-store for authenticated
     # pages and Cookie variation for session-dependent content. Vercel currently
     # bypasses such responses rather than storing separate cookie-based entries.
-    return _public_cached_response(sess, response, "no-store" if global_top_degraded else _CC_STD)
+    return _public_cached_response(sess, response, "no-store" if lists_degraded else _CC_STD)
 
 
 @rt("/lists/global")
@@ -1891,7 +1891,9 @@ def lists_global(req, sess):
 @rt("/lists/rising-stars")
 def lists_rising_stars(req, sess):
     """Canonical, standalone Rising Stars page."""
-    body = rising_stars_route(req)
+    result = rising_stars_route(req)
+    degraded = isinstance(result, ListsRouteResult) and result.degraded
+    body = result.body if isinstance(result, ListsRouteResult) else result
     title = "Fastest-Growing YouTube Channels | ViralVibes Rising Stars"
     description = (
         "Discover YouTube channels ranked by uncapped 30-day-equivalent subscriber growth "
@@ -1904,7 +1906,7 @@ def lists_rising_stars(req, sess):
         *page_seo_tags(title, description, "/lists/rising-stars"),
         footer(),
     )
-    return _public_cached_response(sess, page, _CC_STD)
+    return _public_cached_response(sess, page, "no-store" if degraded else _CC_STD)
 
 
 @rt("/lists/more-countries")

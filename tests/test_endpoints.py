@@ -407,6 +407,38 @@ class TestListPageTitleCounts:
             in rising_response.text
         )
 
+    def test_degraded_rising_stars_page_is_not_cached(self, client, monkeypatch):
+        from fasthtml.common import Div, H1
+
+        monkeypatch.setattr(main, "NavComponent", lambda *_args, **_kwargs: Div())
+        monkeypatch.setattr(
+            main,
+            "rising_stars_route",
+            lambda _req: main.ListsRouteResult(Div(H1("Rising Stars unavailable")), degraded=True),
+        )
+
+        response = client.get("/lists/rising-stars")
+
+        assert response.status_code == 200
+        assert "Rising Stars unavailable" in response.text
+        assert response.headers["cache-control"] == "no-store"
+
+    def test_degraded_lists_page_is_not_cached(self, client, monkeypatch):
+        from fasthtml.common import Div, H1
+
+        monkeypatch.setattr(main, "NavComponent", lambda *_args, **_kwargs: Div())
+        monkeypatch.setattr(
+            main,
+            "lists_route",
+            lambda _req: main.ListsRouteResult(Div(H1("Rising Stars unavailable")), degraded=True),
+        )
+
+        response = client.get("/lists")
+
+        assert response.status_code == 200
+        assert "Rising Stars unavailable" in response.text
+        assert response.headers["cache-control"] == "no-store"
+
     def test_creator_top_page_renders_only_the_template_h1(self, client, monkeypatch):
         from fasthtml.common import Div
         from views.creators import render_creators_top_page

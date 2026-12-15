@@ -103,6 +103,14 @@ def test_rising_stars_shows_database_rate_and_completed_measurement(monkeypatch)
     assert "at least 50,000 subscribers" in markup
 
 
+def test_rising_stars_shows_unavailable_state_on_database_failure(monkeypatch):
+    lists_view = _load_lists_view(monkeypatch)
+    markup = to_xml(lists_view.render_rising_stars_page([], degraded=True))
+
+    assert "Rising Stars is temporarily unavailable" in markup
+    assert "No creators found" not in markup
+
+
 def test_global_top_standalone_pagination_stays_on_canonical_path(monkeypatch):
     lists_view = _load_lists_view(monkeypatch)
     markup = to_xml(

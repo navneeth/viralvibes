@@ -13,7 +13,7 @@ COMMENT ON COLUMN public.creators.completed_growth_window_days IS
     'Observed days in the last completed growth measurement';
 
 UPDATE public.creators
-SET completed_growth_baseline_subscribers = prev_subscribers,
+SET completed_growth_baseline_subscribers = current_subscribers - subscribers_change_30d,
     completed_subscribers_change_30d = subscribers_change_30d,
     completed_growth_window_days = growth_window_days
 WHERE completed_growth_baseline_subscribers IS NULL
@@ -22,11 +22,12 @@ WHERE completed_growth_baseline_subscribers IS NULL
   AND sync_status = 'synced'
   AND archived_at IS NULL
   AND channel_name IS NOT NULL
+    AND hidden_subscriber_count = false
   AND current_subscribers >= 50000
-  AND prev_subscribers > 0
-  AND prev_snapshot_at <= statement_timestamp() - interval '30 days'
+    AND current_subscribers IS NOT NULL
   AND subscribers_change_30d IS NOT NULL
   AND subscribers_change_30d > 0
+    AND current_subscribers > subscribers_change_30d
   AND growth_window_days >= 30;
 
 CREATE INDEX IF NOT EXISTS idx_creators_rising_growth_rate_v115
@@ -42,6 +43,7 @@ ON public.creators (
 WHERE sync_status = 'synced'
   AND archived_at IS NULL
   AND channel_name IS NOT NULL
+  AND hidden_subscriber_count = false
   AND current_subscribers >= 50000
   AND completed_growth_baseline_subscribers > 0
   AND completed_subscribers_change_30d > 0
@@ -82,6 +84,7 @@ AS $$
     WHERE creator.sync_status = 'synced'
       AND creator.archived_at IS NULL
       AND creator.channel_name IS NOT NULL
+      AND creator.hidden_subscriber_count = false
       AND creator.current_subscribers >= 50000
       AND creator.completed_growth_baseline_subscribers > 0
       AND creator.completed_subscribers_change_30d IS NOT NULL

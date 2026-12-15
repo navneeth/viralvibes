@@ -1153,11 +1153,22 @@ def _render_rising_content(
     )
 
 
+def _rising_unavailable_content() -> Div:
+    return Div(
+        P(
+            "Rising Stars is temporarily unavailable. Please try again later.",
+            cls="text-sm text-muted-foreground",
+        ),
+        cls="min-h-64",
+    )
+
+
 def render_rising_stars_page(
     creators: list[dict],
     *,
     fav_keys: frozenset = frozenset(),
     authenticated: bool = False,
+    degraded: bool = False,
 ) -> Div:
     """Render the dedicated, signed-out-accessible Rising Stars ranking."""
     description = LISTS_TABS[6][3]
@@ -1171,13 +1182,17 @@ def render_rising_stars_page(
             "at least 30 days old. Eligible channels have at least 50,000 subscribers.",
             cls="text-sm text-muted-foreground max-w-2xl mt-2 mb-6",
         ),
-        _render_rising_content(
-            creators,
-            description,
-            fav_keys=fav_keys,
-            authenticated=authenticated,
-            favorite_url="/lists/rising-stars",
-            show_description=False,
+        (
+            _rising_unavailable_content()
+            if degraded
+            else _render_rising_content(
+                creators,
+                description,
+                fav_keys=fav_keys,
+                authenticated=authenticated,
+                favorite_url="/lists/rising-stars",
+                show_description=False,
+            )
         ),
     )
 
@@ -1592,7 +1607,11 @@ def render_lists_page(
         elif tab_id == "rising":
             creators = tab_data.get("rising", [])
             panel_items.append(
-                Li(_render_rising_content(creators, description, fav_keys, authenticated))
+                Li(
+                    _rising_unavailable_content()
+                    if tab_data.get("rising_degraded")
+                    else _render_rising_content(creators, description, fav_keys, authenticated)
+                )
             )
         elif tab_id == "veterans":
             creators = tab_data.get("veterans", [])

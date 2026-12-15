@@ -207,6 +207,7 @@ def lists_route(request):
         country_rankings = f_country_rankings.result()
         category_rankings = f_category_rankings.result()
         rising = f_rising.result()
+        rising_degraded = bool(getattr(rising, "degraded", False))
         veterans = f_veterans.result()
         new_channels = f_new_channels.result()
         heatmap = f_heatmap.result()
@@ -226,7 +227,8 @@ def lists_route(request):
         "total_countries": meta["total_countries"],
         "category_rankings": category_rankings,
         "total_categories": meta["total_categories"],
-        "rising": rising,
+        "rising": list(rising),
+        "rising_degraded": rising_degraded,
         "veterans": veterans,
         "new_channels": new_channels,
         "heatmap": heatmap,
@@ -245,7 +247,11 @@ def lists_route(request):
         fav_keys=fav_keys,
         authenticated=authenticated,
     )
-    return ListsRouteResult(body=body, degraded=True) if global_top_degraded else body
+    return (
+        ListsRouteResult(body=body, degraded=True)
+        if global_top_degraded or rising_degraded
+        else body
+    )
 
 
 def global_top_route(request):
@@ -269,11 +275,15 @@ def global_top_route(request):
 def rising_stars_route(request):
     """Render Rising Stars without loading the other /lists tab datasets."""
     _, authenticated, fav_keys = _auth_context(request)
-    return render_rising_stars_page(
-        get_rising_creators(RISING_CREATORS_LIMIT),
+    result = get_rising_creators(RISING_CREATORS_LIMIT)
+    degraded = bool(getattr(result, "degraded", False))
+    body = render_rising_stars_page(
+        list(result),
         fav_keys=fav_keys,
         authenticated=authenticated,
+        degraded=degraded,
     )
+    return ListsRouteResult(body=body, degraded=True) if degraded else body
 
 
 def lists_more_countries_route(request):

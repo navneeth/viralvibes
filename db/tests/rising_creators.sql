@@ -23,6 +23,7 @@ CREATE TABLE public.creators (
     primary_category text,
     default_language text,
     monthly_uploads numeric,
+    hidden_subscriber_count boolean NOT NULL DEFAULT false,
     sync_status text,
     archived_at timestamptz
 );
@@ -44,8 +45,17 @@ INSERT INTO public.creators (
     ('00000000-0000-0000-0000-000000000008', 'UCpending', 'Pending', 'https://example.com/pending', 100000, 50000, now() - interval '35 days', 30, 50000, 'Gaming', 'pending', NULL),
     ('00000000-0000-0000-0000-000000000009', 'UCunnamed', NULL, 'https://example.com/unnamed', 100000, 50000, now() - interval '35 days', 30, 50000, 'Gaming', 'synced', NULL),
     ('00000000-0000-0000-0000-000000000010', 'UCarchived', 'Archived', 'https://example.com/archived', 100000, 50000, now() - interval '35 days', 30, 50000, 'Gaming', 'synced', now()),
-    ('00000000-0000-0000-0000-000000000011', 'UClongwindow', 'Long measurement', 'https://example.com/long-window', 150000, 50000, now() - interval '60 days', 60, 100000, 'Gaming', 'synced', NULL),
-    ('00000000-0000-0000-0000-000000000012', 'UChidden', 'Hidden subscribers', 'https://example.com/hidden', 125000, 50000, now() - interval '35 days', 30, NULL, 'Gaming', 'synced', NULL);
+    ('00000000-0000-0000-0000-000000000011', 'UClongwindow', 'Long measurement', 'https://example.com/long-window', 110000, 50000, now() - interval '60 days', 60, 60000, 'Gaming', 'synced', NULL),
+    ('00000000-0000-0000-0000-000000000012', 'UChidden', 'Hidden subscribers', 'https://example.com/hidden', 125000, 50000, now() - interval '35 days', 30, 75000, 'Gaming', 'synced', NULL);
+
+UPDATE public.creators
+SET prev_subscribers = current_subscribers,
+    prev_snapshot_at = statement_timestamp()
+WHERE channel_id IN ('UCdouble', 'UChighgain', 'UClowgain', 'UClongwindow', 'UChidden');
+
+UPDATE public.creators
+SET hidden_subscriber_count = true
+WHERE channel_id = 'UChidden';
 
 \ir ../migrations/115_rising_creators_real_baseline.sql
 
@@ -57,6 +67,7 @@ DECLARE
     index_is_ready boolean;
     index_predicate text;
     top_creator jsonb;
+    long_window_creator jsonb;
 BEGIN
     SELECT array_agg((ranked.creator->>'id')::uuid ORDER BY ranked.ordinality)
     INTO ranked_ids
@@ -64,9 +75,9 @@ BEGIN
 
     IF ranked_ids IS DISTINCT FROM ARRAY[
         '00000000-0000-0000-0000-000000000001'::uuid,
-        '00000000-0000-0000-0000-000000000011'::uuid,
         '00000000-0000-0000-0000-000000000002'::uuid,
-        '00000000-0000-0000-0000-000000000003'::uuid
+        '00000000-0000-0000-0000-000000000003'::uuid,
+        '00000000-0000-0000-0000-000000000011'::uuid
     ] THEN
         RAISE EXCEPTION 'Unexpected Rising Stars order or eligibility: %', ranked_ids;
     END IF;
@@ -86,6 +97,24 @@ BEGIN
         RAISE EXCEPTION 'Rising Stars projection omitted creator fields: %', top_creator;
     END IF;
 
+    SELECT creator INTO long_window_creator
+    FROM public.get_rising_creators(100) AS creator
+    WHERE creator->>'channel_id' = 'UClongwindow';
+    IF long_window_creator->>'baseline_subscribers' IS DISTINCT FROM '50000'
+       OR long_window_creator->>'growth_window_days' IS DISTINCT FROM '60'
+       OR (long_window_creator->>'growth_rate_30d')::numeric IS DISTINCT FROM 60.0 THEN
+        RAISE EXCEPTION 'Long-window growth was not normalized: %', long_window_creator;
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+        FROM public.creators
+        WHERE channel_id = 'UChidden'
+          AND completed_growth_baseline_subscribers IS NOT NULL
+    ) THEN
+        RAISE EXCEPTION 'Hidden-subscriber creator was backfilled';
+    END IF;
+
     SELECT indisvalid, indisready, pg_get_expr(indpred, indrelid)
     INTO index_is_valid, index_is_ready, index_predicate
     FROM pg_index
@@ -96,7 +125,8 @@ BEGIN
     END IF;
     IF position('archived_at is null' IN lower(index_predicate)) = 0
        OR position('completed_growth_window_days >=' IN lower(index_predicate)) = 0
-       OR position('current_subscribers >=' IN lower(index_predicate)) = 0 THEN
+         OR position('current_subscribers >=' IN lower(index_predicate)) = 0
+         OR position('hidden_subscriber_count = false' IN lower(index_predicate)) = 0 THEN
         RAISE EXCEPTION 'Rising Stars index omits an eligibility predicate: %',
             index_predicate;
     END IF;
