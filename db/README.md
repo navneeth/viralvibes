@@ -2,6 +2,16 @@
 
 Sequential SQL migrations for the ViralVibes database schema.
 
+## Rising Stars Ranked RPC (114)
+
+Apply migration 114 in the Supabase Dashboard SQL Editor after migration 113
+and before deploying the application code. Its plain `CREATE INDEX` is
+compatible with the editor's transaction, but blocks writes to `creators` for
+the duration of the index build; run it during a low-traffic window. Confirm
+the final diagnostic query reports `indisvalid = true` and `indisready = true`.
+If an invalid index with this name already exists, drop it before rerunning the
+migration.
+
 ## Migration Naming Convention
 
 ```

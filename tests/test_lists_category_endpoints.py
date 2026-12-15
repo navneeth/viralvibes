@@ -294,6 +294,42 @@ def test_get_most_active_creators_uses_recent_cadence_and_recency(monkeypatch):
     )
 
 
+def test_get_rising_creators_uses_ranked_rpc_and_preserves_order(monkeypatch):
+    client = MagicMock()
+    ranked_rows = [
+        {
+            "id": "fast-growth",
+            "current_subscribers": 2000,
+            "subscribers_change_30d": 1000,
+        },
+        {
+            "id": "steady-growth",
+            "current_subscribers": 10000,
+            "subscribers_change_30d": 500,
+        },
+    ]
+    rpc = MagicMock(return_value=SimpleNamespace(data=ranked_rows))
+    monkeypatch.setattr(db_lists, "_get_supabase_client", lambda: client)
+    monkeypatch.setattr(db_lists, "_rpc_with_retry", rpc)
+
+    result = db_lists.get_rising_creators(limit=100)
+
+    rpc.assert_called_once_with(client, "get_rising_creators", {"p_limit": 100})
+    assert [creator["id"] for creator in result] == ["fast-growth", "steady-growth"]
+    assert result[0]["_growth_rate"] == 50
+    assert result[1]["_growth_rate"] == 5
+
+
+def test_get_rising_creators_caps_rpc_limit(monkeypatch):
+    client = MagicMock()
+    rpc = MagicMock(return_value=SimpleNamespace(data=[]))
+    monkeypatch.setattr(db_lists, "_get_supabase_client", lambda: client)
+    monkeypatch.setattr(db_lists, "_rpc_with_retry", rpc)
+
+    assert db_lists.get_rising_creators(limit=10000) == []
+    rpc.assert_called_once_with(client, "get_rising_creators", {"p_limit": 500})
+
+
 def test_get_top_creators_by_countries_falls_back_when_rpc_times_out(monkeypatch):
     client = MagicMock()
     rpc = MagicMock(side_effect=TimeoutError("RPC timed out"))
@@ -483,6 +519,38 @@ def test_lists_route_uses_language_count_fallback_when_meta_omits_field(monkeypa
     result = lists_routes.lists_route(_req())
 
     assert result["tab_data"]["total_languages"] == 7
+
+
+def test_lists_route_requests_top_100_rising_creators(monkeypatch):
+    monkeypatch.setattr(
+        lists_routes,
+        "get_lists_meta",
+        lambda: {
+            "total_countries": 1,
+            "total_categories": 1,
+            "total_languages": 1,
+        },
+    )
+    for name in (
+        "get_top_rated_creators",
+        "get_most_active_creators",
+        "get_country_groups",
+        "get_category_groups",
+        "get_veteran_creators",
+        "get_new_channels",
+        "get_niche_heatmap_data",
+        "get_language_groups",
+        "get_creators",
+    ):
+        monkeypatch.setattr(lists_routes, name, lambda *args, **kwargs: [])
+    rising = MagicMock(return_value=[])
+    monkeypatch.setattr(lists_routes, "get_rising_creators", rising)
+    monkeypatch.setattr(lists_routes, "render_lists_page", lambda **kwargs: kwargs)
+
+    result = lists_routes.lists_route(_req(query_params={"tab": "rising"}))
+
+    rising.assert_called_once_with(100)
+    assert result["tab_data"]["rising"] == []
 
 
 def test_lists_route_fetches_global_top_window_with_bounded_pagination(monkeypatch):

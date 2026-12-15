@@ -1609,7 +1609,7 @@ def get_language_groups(offset: int = 0, limit: int = 8, creators_per_group: int
     ]
 
 
-def get_rising_creators(limit: int = 20) -> list[dict]:
+def get_rising_creators(limit: int = 100) -> list[dict]:
     """
     Get fastest-growing creators by 30-day growth rate (percentage).
 
@@ -1621,51 +1621,43 @@ def get_rising_creators(limit: int = 20) -> list[dict]:
 
     Filters for creators with:
     - Positive subscriber growth
-    - At least 1000 subscribers (avoid noise from tiny channels)
+    - More than 1000 subscribers (avoid noise from tiny channels)
 
     Args:
-        limit: Maximum number of creators to return
+        limit: Maximum number of creators to return, capped at 500
 
     Returns:
         List of creator dicts sorted by growth rate (%) descending
     """
+    try:
+        normalized_limit = min(max(int(limit), 0), 500)
+    except (TypeError, ValueError):
+        normalized_limit = 100
+    if normalized_limit == 0:
+        return []
+
     supabase_client = _get_supabase_client()
     if not supabase_client:
         logger.warning("[Lists] No Supabase client - returning empty list")
         return []
 
     try:
-        # Fetch extra creators to ensure we have enough after calculating rates
-        response = (
-            supabase_client.table("creators")
-            .select("*")
-            .eq("sync_status", "synced")
-            .not_.is_("channel_name", "null")
-            .gt("current_subscribers", 1000)
-            .not_.is_("subscribers_change_30d", "null")
-            .gt("subscribers_change_30d", 0)
-            .limit(limit * 3)  # Fetch 3x to allow for rate calculation and sorting
-            .execute()
+        response = _rpc_with_retry(
+            supabase_client,
+            "get_rising_creators",
+            {"p_limit": normalized_limit},
         )
 
-        creators = response.data if response.data else []
+        creators = list(response.data or [])
 
-        # Calculate growth rate for each creator and attach it
+        # The RPC returns the complete candidate set in growth-rate order.
+        # Attach the display value without re-sorting a bounded sample.
         for creator in creators:
-            subs_change = creator.get("subscribers_change_30d", 0)
-            current_subs = creator.get("current_subscribers", 1)  # Avoid division by zero
+            subs_change = float(creator.get("subscribers_change_30d") or 0)
+            current_subs = float(creator.get("current_subscribers") or 0)
+            creator["_growth_rate"] = (subs_change / current_subs * 100) if current_subs else 0
 
-            if current_subs > 0:
-                # Growth rate as percentage
-                growth_rate = (subs_change / current_subs) * 100
-                creator["_growth_rate"] = growth_rate
-            else:
-                creator["_growth_rate"] = 0
-
-        # Sort by growth rate descending
-        creators.sort(key=lambda c: c.get("_growth_rate", 0), reverse=True)
-
-        return creators[:limit]
+        return creators
 
     except Exception as e:
         logger.exception(f"Error fetching rising creators: {e}")

@@ -68,6 +68,7 @@ def _auth_context(request) -> tuple[str | None, bool, frozenset]:
 INITIAL_GROUPS = 8  # country / category cards visible on first load
 LOAD_MORE_STEP = 8  # how many more to load per "Show more" click
 CREATORS_PER_GROUP = 5  # top creators shown inside each group card
+RISING_CREATORS_LIMIT = 100
 GLOBAL_TOP_PAGE_SIZE = 50
 GLOBAL_TOP_SIZES = (50, 100, 500)
 
@@ -151,7 +152,7 @@ def lists_route(request):
             get_category_groups, 0, INITIAL_GROUPS, CREATORS_PER_GROUP
         )
         # Rising Stars: fastest growth rate
-        f_rising = pool.submit(get_rising_creators, 20)
+        f_rising = pool.submit(get_rising_creators, RISING_CREATORS_LIMIT)
         # Veterans: 10+ year channels
         f_veterans = pool.submit(get_veteran_creators, 20)
         # New Channels: created within the last year, sorted by engagement
