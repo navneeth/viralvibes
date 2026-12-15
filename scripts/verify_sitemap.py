@@ -33,6 +33,19 @@ def main() -> None:
 
     root = tree.getroot()
     urls = root.findall(f"{{{NAMESPACE}}}url")
+    sitemap_paths = {
+        urlsplit(loc).path
+        for loc in (url.findtext(f"{{{NAMESPACE}}}loc", "") for url in urls)
+        if loc
+    }
+    missing_static_paths = {path for path, _freq, _priority in STATIC_ROUTES} - sitemap_paths
+    if missing_static_paths:
+        print(
+            "ERROR: sitemap is missing static route(s): " + ", ".join(sorted(missing_static_paths)),
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     creator_prefixes = ("/creator/", "/creators/@", "/creators/like/")
     creator_urls = [
         loc

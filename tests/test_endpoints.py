@@ -397,11 +397,13 @@ class TestListPageTitleCounts:
 
         assert global_response.status_code == 200
         assert "Global Top" in global_response.text
+        assert global_response.text.lower().count("<h1") == 1
         assert (
             'rel="canonical" href="https://www.viralvibes.fyi/lists/global"' in global_response.text
         )
         assert rising_response.status_code == 200
         assert "Rising Stars" in rising_response.text
+        assert rising_response.text.lower().count("<h1") == 1
         assert (
             'rel="canonical" href="https://www.viralvibes.fyi/lists/rising-stars"'
             in rising_response.text
@@ -421,6 +423,23 @@ class TestListPageTitleCounts:
 
         assert response.status_code == 200
         assert "Rising Stars unavailable" in response.text
+        assert response.headers["cache-control"] == "no-store"
+
+    def test_rising_stars_route_is_registered_without_database(self, client, monkeypatch):
+        from fasthtml.common import Div
+
+        import db_lists
+        import routes.lists as lists_routes
+
+        monkeypatch.setattr(main, "NavComponent", lambda *_args, **_kwargs: Div())
+        monkeypatch.setattr(lists_routes, "_auth_context", lambda _req: (None, False, frozenset()))
+        monkeypatch.setattr(db_lists, "_get_supabase_client", lambda: None)
+
+        response = client.get("/lists/rising-stars")
+
+        assert response.status_code == 200
+        assert "Rising Stars is temporarily unavailable" in response.text
+        assert response.text.lower().count("<h1") == 1
         assert response.headers["cache-control"] == "no-store"
 
     def test_degraded_lists_page_is_not_cached(self, client, monkeypatch):

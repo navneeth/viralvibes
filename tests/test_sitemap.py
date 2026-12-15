@@ -7,6 +7,7 @@ routes can still be generated without a live Supabase connection.
 
 import xml.etree.ElementTree as ET
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -83,6 +84,13 @@ class TestBuildSitemapXml:
         assert "/lists/global" in paths
         assert "/lists/rising-stars" in paths
 
+    def test_generated_sitemap_contains_global_and_rising_pages(self):
+        sitemap_path = Path(__file__).parents[1] / "public" / "sitemap.xml"
+        locs = _parse_locs(sitemap_path.read_text(encoding="utf-8"))
+
+        assert "https://www.viralvibes.fyi/lists/global" in locs
+        assert "https://www.viralvibes.fyi/lists/rising-stars" in locs
+
     def test_country_list_urls_include_all_hub_countries(self, monkeypatch):
         monkeypatch.setattr(
             "services.sitemap.get_top_countries_with_counts",
@@ -129,6 +137,8 @@ class TestBuildSitemapXml:
             "/vs/channel-crawler",
         ):
             assert locs.count(f"https://www.viralvibes.fyi{path}") == 1
+        assert "https://www.viralvibes.fyi/lists/global" in locs
+        assert "https://www.viralvibes.fyi/lists/rising-stars" in locs
 
     def test_live_sitemap_route_includes_comparison_pages(self, monkeypatch):
         from starlette.testclient import TestClient

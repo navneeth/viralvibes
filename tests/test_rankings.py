@@ -111,6 +111,29 @@ def test_rising_stars_shows_unavailable_state_on_database_failure(monkeypatch):
     assert "No creators found" not in markup
 
 
+def test_global_top_and_rising_stars_show_current_subscriber_totals(monkeypatch):
+    lists_view = _load_lists_view(monkeypatch)
+    creator = {
+        "id": "creator-1",
+        "channel_name": "Visible Count Creator",
+        "channel_url": "https://example.com/channel",
+        "current_subscribers": 50000,
+    }
+    global_top_markup = to_xml(
+        lists_view.render_global_top_page(
+            [creator],
+            selected_size=50,
+            page=1,
+            page_size=50,
+            has_next=False,
+        )
+    )
+    rising_stars_markup = to_xml(lists_view.render_rising_stars_page([creator]))
+
+    assert "50.0K subscribers" in global_top_markup
+    assert "50.0K subscribers" in rising_stars_markup
+
+
 def test_global_top_standalone_pagination_stays_on_canonical_path(monkeypatch):
     lists_view = _load_lists_view(monkeypatch)
     markup = to_xml(
