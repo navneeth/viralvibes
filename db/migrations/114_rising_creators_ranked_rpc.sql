@@ -8,6 +8,7 @@ ON public.creators (
     id ASC
 )
 WHERE sync_status = 'synced'
+  AND archived_at IS NULL
   AND channel_name IS NOT NULL
   AND current_subscribers > 1000
   AND subscribers_change_30d > 0;
@@ -21,6 +22,7 @@ SET search_path = pg_catalog, public, pg_temp
 AS $$
     SELECT jsonb_build_object(
         'id', creator.id,
+      'channel_id', creator.channel_id,
         'channel_name', creator.channel_name,
         'channel_url', creator.channel_url,
         'custom_url', creator.custom_url,
@@ -29,12 +31,14 @@ AS $$
         'current_view_count', creator.current_view_count,
         'current_video_count', creator.current_video_count,
         'country_code', creator.country_code,
+        'primary_category', creator.primary_category,
         'default_language', creator.default_language,
         'subscribers_change_30d', creator.subscribers_change_30d,
         'monthly_uploads', creator.monthly_uploads
     )
     FROM public.creators AS creator
     WHERE creator.sync_status = 'synced'
+      AND creator.archived_at IS NULL
       AND creator.channel_name IS NOT NULL
       AND creator.current_subscribers > 1000
       AND creator.subscribers_change_30d IS NOT NULL
