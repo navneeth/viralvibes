@@ -46,6 +46,8 @@ from views.lists import (
     render_language_detail_page,
     render_languages_explorer_page,
     render_lists_page,
+    render_global_top_page,
+    render_rising_stars_page,
     render_more_categories,
     render_more_countries,
     render_more_languages,
@@ -96,15 +98,8 @@ def _global_top_selection(request) -> tuple[int, int]:
     return size, page
 
 
-def lists_route(request):
-    """
-    GET /lists — Curated creator lists page.
-
-    Loads all tab data upfront to support UIkit's client-side tab switcher.
-    Also fetches live meta (country + category counts) to drive dynamic
-    tab badges and load-more controls.
-    """
-    active_tab = request.query_params.get("tab", "top-rated")
+def _global_top_data(request) -> dict:
+    """Fetch one bounded Global Top page without loading unrelated list tabs."""
     global_top_size, global_top_page = _global_top_selection(request)
     try:
         raw_cursor_history = json.loads(request.query_params.get("cursors", "[]"))
@@ -125,11 +120,47 @@ def lists_route(request):
         global_top_page = 1
         cursor_history = []
 
-    global_top_offset = (global_top_page - 1) * GLOBAL_TOP_PAGE_SIZE
-    global_top_page_count = min(GLOBAL_TOP_PAGE_SIZE, global_top_size - global_top_offset)
-    global_top_fetch_limit = global_top_page_count + int(
+    global_top_page_size = GLOBAL_TOP_PAGE_SIZE
+    global_top_offset = (global_top_page - 1) * global_top_page_size
+    global_top_page_count = min(global_top_page_size, global_top_size - global_top_offset)
+    fetch_limit = global_top_page_count + int(
         global_top_offset + global_top_page_count < global_top_size
     )
+    try:
+        result = get_creators(
+            sort="subscribers",
+            grade_filter="all",
+            limit=fetch_limit,
+            offset=0,
+            cursor_value=tuple(cursor_history[-1]) if cursor_history else None,
+        )
+        degraded = bool(getattr(result, "degraded", False))
+        rows = list(result)
+    except Exception:
+        logger.exception("Global subscriber ranking query failed")
+        rows = []
+        degraded = True
+
+    return {
+        "global_top": rows[:global_top_page_count],
+        "global_top_size": global_top_size,
+        "global_top_page": global_top_page,
+        "global_top_page_size": global_top_page_size,
+        "global_top_cursor_history": cursor_history,
+        "global_top_has_next": len(rows) > global_top_page_count,
+        "global_top_degraded": degraded,
+    }
+
+
+def lists_route(request):
+    """
+    GET /lists — Curated creator lists page.
+
+    Loads all tab data upfront to support UIkit's client-side tab switcher.
+    Also fetches live meta (country + category counts) to drive dynamic
+    tab badges and load-more controls.
+    """
+    active_tab = request.query_params.get("tab", "top-rated")
 
     # Auth context for heart buttons
     user_id, authenticated, fav_keys = _auth_context(request)
@@ -164,14 +195,7 @@ def lists_route(request):
             get_language_groups, 0, INITIAL_GROUPS, CREATORS_PER_GROUP
         )
         # Global: all browseable creators, ordered by subscriber count.
-        f_global_top = pool.submit(
-            get_creators,
-            sort="subscribers",
-            grade_filter="all",
-            limit=global_top_fetch_limit,
-            offset=0,
-            cursor_value=tuple(cursor_history[-1]) if cursor_history else None,
-        )
+        f_global_top = pool.submit(_global_top_data, request)
 
         meta = f_meta.result()
         # A zero is a valid count; only older RPCs that omit the field need a fallback.
@@ -183,40 +207,28 @@ def lists_route(request):
         country_rankings = f_country_rankings.result()
         category_rankings = f_category_rankings.result()
         rising = f_rising.result()
+        rising_degraded = bool(getattr(rising, "degraded", False))
         veterans = f_veterans.result()
         new_channels = f_new_channels.result()
         heatmap = f_heatmap.result()
         language_rankings = f_language_rankings.result()
-        try:
-            global_top_result = f_global_top.result()
-            global_top_degraded = bool(getattr(global_top_result, "degraded", False))
-            global_top_rows = list(global_top_result)
-        except Exception:
-            logger.exception("Global subscriber ranking query failed")
-            global_top_rows = []
-            global_top_degraded = True
+        global_top_data = f_global_top.result()
+        global_top_degraded = global_top_data["global_top_degraded"]
         total_languages_fallback = (
             f_total_languages.result() if f_total_languages is not None else 0
         )
 
-    global_top_has_next = len(global_top_rows) > global_top_page_count
-
     # ── Assemble tab_data from parallel results ──────────────────────────────
     tab_data = {
         "top_rated": top_rated,
-        "global_top": global_top_rows[:global_top_page_count],
-        "global_top_size": global_top_size,
-        "global_top_page": global_top_page,
-        "global_top_page_size": GLOBAL_TOP_PAGE_SIZE,
-        "global_top_cursor_history": cursor_history,
-        "global_top_has_next": global_top_has_next,
-        "global_top_degraded": global_top_degraded,
+        **global_top_data,
         "most_active": most_active,
         "country_rankings": country_rankings,
         "total_countries": meta["total_countries"],
         "category_rankings": category_rankings,
         "total_categories": meta["total_categories"],
-        "rising": rising,
+        "rising": list(rising),
+        "rising_degraded": rising_degraded,
         "veterans": veterans,
         "new_channels": new_channels,
         "heatmap": heatmap,
@@ -235,7 +247,43 @@ def lists_route(request):
         fav_keys=fav_keys,
         authenticated=authenticated,
     )
-    return ListsRouteResult(body=body, degraded=True) if global_top_degraded else body
+    return (
+        ListsRouteResult(body=body, degraded=True)
+        if global_top_degraded or rising_degraded
+        else body
+    )
+
+
+def global_top_route(request):
+    """Render the focused, canonical Global Top page."""
+    _, authenticated, fav_keys = _auth_context(request)
+    data = _global_top_data(request)
+    body = render_global_top_page(
+        data["global_top"],
+        selected_size=data["global_top_size"],
+        page=data["global_top_page"],
+        page_size=data["global_top_page_size"],
+        has_next=data["global_top_has_next"],
+        cursor_history=data["global_top_cursor_history"],
+        degraded=data["global_top_degraded"],
+        fav_keys=fav_keys,
+        authenticated=authenticated,
+    )
+    return ListsRouteResult(body=body, degraded=True) if data["global_top_degraded"] else body
+
+
+def rising_stars_route(request):
+    """Render Rising Stars without loading the other /lists tab datasets."""
+    _, authenticated, fav_keys = _auth_context(request)
+    result = get_rising_creators(RISING_CREATORS_LIMIT)
+    degraded = bool(getattr(result, "degraded", False))
+    body = render_rising_stars_page(
+        list(result),
+        fav_keys=fav_keys,
+        authenticated=authenticated,
+        degraded=degraded,
+    )
+    return ListsRouteResult(body=body, degraded=True) if degraded else body
 
 
 def lists_more_countries_route(request):

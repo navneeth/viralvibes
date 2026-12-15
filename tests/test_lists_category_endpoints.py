@@ -51,6 +51,8 @@ for _name in [
     "render_language_creators_rows",
     "render_ranking_detail_page",
     "render_ranking_creators_rows",
+    "render_global_top_page",
+    "render_rising_stars_page",
 ]:
     setattr(views_lists_stub, _name, lambda *args, **kwargs: None)
 views_lists_stub._unslugify = lambda slug: slug.replace("-", " ").title()
@@ -299,13 +301,17 @@ def test_get_rising_creators_uses_ranked_rpc_and_preserves_order(monkeypatch):
     ranked_rows = [
         {
             "id": "fast-growth",
-            "current_subscribers": 2000,
-            "subscribers_change_30d": 1000,
+            "baseline_subscribers": 1000,
+            "subscribers_change_30d": 500,
+            "growth_window_days": 30,
+            "growth_rate_30d": 50,
         },
         {
             "id": "steady-growth",
-            "current_subscribers": 10000,
+            "baseline_subscribers": 10000,
             "subscribers_change_30d": 500,
+            "growth_window_days": 30,
+            "growth_rate_30d": 5,
         },
     ]
     rpc = MagicMock(return_value=SimpleNamespace(data=ranked_rows))
@@ -328,6 +334,30 @@ def test_get_rising_creators_caps_rpc_limit(monkeypatch):
 
     assert db_lists.get_rising_creators(limit=10000) == []
     rpc.assert_called_once_with(client, "get_rising_creators", {"p_limit": 500})
+
+
+def test_get_rising_creators_marks_missing_client_degraded(monkeypatch):
+    monkeypatch.setattr(db_lists, "_get_supabase_client", lambda: None)
+
+    result = db_lists.get_rising_creators()
+
+    assert result == []
+    assert result.degraded is True
+
+
+def test_get_rising_creators_marks_rpc_failure_degraded(monkeypatch):
+    client = MagicMock()
+    monkeypatch.setattr(db_lists, "_get_supabase_client", lambda: client)
+    monkeypatch.setattr(
+        db_lists,
+        "_rpc_with_retry",
+        MagicMock(side_effect=TimeoutError("RPC timed out")),
+    )
+
+    result = db_lists.get_rising_creators()
+
+    assert result == []
+    assert result.degraded is True
 
 
 def test_get_top_creators_by_countries_falls_back_when_rpc_times_out(monkeypatch):
@@ -603,6 +633,64 @@ def test_lists_route_fetches_global_top_window_with_bounded_pagination(monkeypat
     assert result["tab_data"]["global_top_degraded"] is False
 
 
+def test_global_top_route_uses_focused_loader(monkeypatch):
+    rows = [{"id": "creator-1", "current_subscribers": 1000000}]
+    query = {}
+    monkeypatch.setattr(
+        lists_routes,
+        "get_creators",
+        lambda **kwargs: query.update(kwargs) or rows,
+    )
+    monkeypatch.setattr(
+        lists_routes,
+        "render_global_top_page",
+        lambda creators, **kwargs: {"creators": creators, **kwargs},
+    )
+
+    result = lists_routes.global_top_route(_req(query_params={"size": "100"}))
+
+    assert result["creators"] == rows
+    assert query["limit"] == 51
+    assert query["sort"] == "subscribers"
+    assert query["grade_filter"] == "all"
+
+
+def test_rising_stars_route_uses_focused_loader(monkeypatch):
+    rows = [{"id": "creator-1", "growth_rate_30d": 75.0}]
+    rising_fetch = MagicMock(return_value=rows)
+    monkeypatch.setattr(lists_routes, "get_rising_creators", rising_fetch)
+    monkeypatch.setattr(
+        lists_routes,
+        "render_rising_stars_page",
+        lambda creators, **kwargs: {"creators": creators, **kwargs},
+    )
+
+    result = lists_routes.rising_stars_route(_req())
+
+    rising_fetch.assert_called_once_with(100)
+    assert result["creators"] == rows
+
+
+def test_rising_stars_route_preserves_degraded_status(monkeypatch):
+    class DegradedRows(list):
+        degraded = True
+
+    rendered = {}
+    monkeypatch.setattr(lists_routes, "get_rising_creators", lambda _limit: DegradedRows())
+    monkeypatch.setattr(
+        lists_routes,
+        "render_rising_stars_page",
+        lambda creators, **kwargs: rendered.update(creators=creators, **kwargs),
+    )
+
+    result = lists_routes.rising_stars_route(_req())
+
+    assert isinstance(result, lists_routes.ListsRouteResult)
+    assert result.degraded is True
+    assert rendered["creators"] == []
+    assert rendered["degraded"] is True
+
+
 def test_lists_route_isolates_global_ranking_failure(monkeypatch):
     monkeypatch.setattr(
         lists_routes,
@@ -639,6 +727,39 @@ def test_lists_route_isolates_global_ranking_failure(monkeypatch):
     assert result.body["active_tab"] == "top-rated"
     assert result.body["tab_data"]["global_top"] == []
     assert result.body["tab_data"]["global_top_degraded"] is True
+
+
+def test_lists_route_preserves_rising_failure_status(monkeypatch):
+    monkeypatch.setattr(
+        lists_routes,
+        "get_lists_meta",
+        lambda: {"total_countries": 1, "total_categories": 1, "total_languages": 1},
+    )
+    for name in (
+        "get_top_rated_creators",
+        "get_most_active_creators",
+        "get_country_groups",
+        "get_category_groups",
+        "get_veteran_creators",
+        "get_new_channels",
+        "get_niche_heatmap_data",
+        "get_language_groups",
+    ):
+        monkeypatch.setattr(lists_routes, name, lambda *args, **kwargs: [])
+
+    class DegradedRows(list):
+        degraded = True
+
+    monkeypatch.setattr(lists_routes, "get_rising_creators", lambda _limit: DegradedRows())
+    monkeypatch.setattr(lists_routes, "get_creators", lambda **kwargs: [])
+    monkeypatch.setattr(lists_routes, "render_lists_page", lambda **kwargs: kwargs)
+
+    result = lists_routes.lists_route(_req())
+
+    assert isinstance(result, lists_routes.ListsRouteResult)
+    assert result.degraded is True
+    assert result.body["tab_data"]["rising"] == []
+    assert result.body["tab_data"]["rising_degraded"] is True
 
 
 def test_lists_route_preserves_degraded_status_before_slicing(monkeypatch):

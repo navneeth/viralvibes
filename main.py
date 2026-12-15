@@ -167,8 +167,10 @@ from routes.lists import (
     lists_more_categories_route,
     lists_more_countries_route,
     lists_more_languages_route,
+    global_top_route,
     lists_route,
     ListsRouteResult,
+    rising_stars_route,
     ranking_detail_more_route,
     ranking_detail_route,
 )
@@ -1843,7 +1845,7 @@ def lists(req, sess):
 
     # Call the route handler
     lists_result = lists_route(req)
-    global_top_degraded = isinstance(lists_result, ListsRouteResult) and lists_result.degraded
+    lists_degraded = isinstance(lists_result, ListsRouteResult) and lists_result.degraded
     page_content = lists_result.body if isinstance(lists_result, ListsRouteResult) else lists_result
 
     _lists_title = "Top YouTube Creator Lists by Subscribers, Country & Category | ViralVibes"
@@ -1866,19 +1868,45 @@ def lists(req, sess):
     # The helper preserves that boundary with private, no-store for authenticated
     # pages and Cookie variation for session-dependent content. Vercel currently
     # bypasses such responses rather than storing separate cookie-based entries.
-    return _public_cached_response(sess, response, "no-store" if global_top_degraded else _CC_STD)
+    return _public_cached_response(sess, response, "no-store" if lists_degraded else _CC_STD)
 
 
 @rt("/lists/global")
-def lists_global(req):
-    """Shortcut to the global subscriber ranking in the existing lists page."""
-    from urllib.parse import urlencode
+def lists_global(req, sess):
+    """Canonical, standalone Global Top page."""
+    result = global_top_route(req)
+    degraded = isinstance(result, ListsRouteResult) and result.degraded
+    body = result.body if isinstance(result, ListsRouteResult) else result
+    title = "Global Top YouTube Channels by Subscribers | ViralVibes"
+    description = "Browse the top 50, 100, or 500 YouTube channels ranked by subscriber count."
+    page = Titled(
+        title,
+        Container(NavComponent(oauth, req, sess), body),
+        *page_seo_tags(title, description, "/lists/global"),
+        footer(),
+    )
+    return _public_cached_response(sess, page, "no-store" if degraded else _CC_STD)
 
-    preserved = {
-        key: req.query_params[key] for key in ("size", "page", "cursors") if key in req.query_params
-    }
-    query = urlencode({"tab": "global", **preserved})
-    return RedirectResponse(f"/lists?{query}", status_code=301)
+
+@rt("/lists/rising-stars")
+def lists_rising_stars(req, sess):
+    """Canonical, standalone Rising Stars page."""
+    result = rising_stars_route(req)
+    degraded = isinstance(result, ListsRouteResult) and result.degraded
+    body = result.body if isinstance(result, ListsRouteResult) else result
+    title = "Fastest-Growing YouTube Channels | ViralVibes Rising Stars"
+    description = (
+        "Discover YouTube channels ranked by uncapped 30-day-equivalent subscriber growth "
+        "from a measured baseline at least 30 days old. Eligible channels have at least "
+        "50,000 subscribers."
+    )
+    page = Titled(
+        title,
+        Container(NavComponent(oauth, req, sess), body),
+        *page_seo_tags(title, description, "/lists/rising-stars"),
+        footer(),
+    )
+    return _public_cached_response(sess, page, "no-store" if degraded else _CC_STD)
 
 
 @rt("/lists/more-countries")

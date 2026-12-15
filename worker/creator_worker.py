@@ -2401,11 +2401,24 @@ async def handle_sync_job(
 
         # Update snapshot if enough time has passed
         if should_update_snapshot and not is_invalid and not hidden_subscriber_count:
+            if (
+                prev_subs > 0
+                and subs_change_30d is not None
+                and growth_window_days is not None
+                and growth_window_days >= 30
+            ):
+                full_payload["completed_growth_baseline_subscribers"] = prev_subs
+                full_payload["completed_subscribers_change_30d"] = subs_change_30d
+                full_payload["completed_growth_window_days"] = growth_window_days
             full_payload["prev_subscribers"] = subs
             full_payload["prev_view_count"] = views
             full_payload["prev_video_count"] = videos
             full_payload["prev_snapshot_at"] = now.isoformat()
             logger.debug(f"{job_tag} Updating snapshot baseline")
+        elif hidden_subscriber_count:
+            full_payload["completed_growth_baseline_subscribers"] = None
+            full_payload["completed_subscribers_change_30d"] = None
+            full_payload["completed_growth_window_days"] = None
 
         # Only write category fields when freshly fetched — avoids overwriting
         # the histogram on every routine stats sync.

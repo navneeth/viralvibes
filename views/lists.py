@@ -16,7 +16,6 @@ from utils.creator_metrics import (
     get_country_name,
     get_language_emoji,
     get_language_name,
-    calculate_growth_rate,
     format_channel_age,
 )
 from services.rankings import ranking_category_search_terms
@@ -116,7 +115,7 @@ LISTS_TABS = [
         "rising",
         "Rising Stars",
         "trending-up",
-        "Fastest positive 30-day subscriber growth rate among channels with more than 1,000 subscribers.",
+        "Channels with at least 50,000 subscribers, ranked by measured growth over a 30-day-or-longer baseline.",
         False,
     ),
     (
@@ -182,15 +181,27 @@ def _creator_row(
     subs_change = safe_get_value(creator, "subscribers_change_30d", 0)
     monthly_uploads = safe_get_value(creator, "monthly_uploads", 0)
 
-    # Calculate growth rate if showing growth
+    # The database rate uses the completed baseline and normalizes longer windows.
     growth_rate = 0
-    if show_growth and subs_change and current_subs:
-        growth_rate = calculate_growth_rate(subs_change, current_subs)
+    if show_growth:
+        try:
+            growth_rate = float(safe_get_value(creator, "growth_rate_30d", 0) or 0)
+        except (TypeError, ValueError):
+            growth_rate = 0
 
     # Determine what metric to show in stats column
     if show_growth:
         stat_value = f"{growth_rate:+.1f}%"
-        stat_label = "30d growth rate"
+        baseline = safe_get_value(creator, "baseline_subscribers")
+        window_days = safe_get_value(creator, "growth_window_days")
+        try:
+            window_label = f"{float(window_days):g}d"
+            stat_label = (
+                f"+{format_number(subs_change)} over {window_label} · "
+                f"base {format_number(baseline)}"
+            )
+        except (TypeError, ValueError):
+            stat_label = "completed baseline unavailable"
     elif show_recent_cadence:
         interval_days = safe_get_value(creator, "avg_days_between_uploads", None)
         try:
@@ -272,10 +283,21 @@ def _creator_row(
         Div(
             Div(
                 Span(stat_value, cls="text-sm font-medium text-foreground"),
-                Span(stat_label, cls="text-xs text-muted-foreground"),
+                Span(
+                    stat_label,
+                    cls=(
+                        "text-xs text-muted-foreground whitespace-normal break-words max-w-40"
+                        if show_growth
+                        else "text-xs text-muted-foreground"
+                    ),
+                ),
                 cls="flex flex-col items-end",
             ),
-            cls="hidden md:block shrink-0 w-24 text-right",
+            cls=(
+                "shrink-0 w-40 text-right"
+                if show_growth
+                else "hidden md:block shrink-0 w-24 text-right"
+            ),
         ),
         cls="flex items-center gap-3 p-3 rounded-xl border border-border bg-background hover:bg-accent transition-colors",
     )
@@ -688,6 +710,7 @@ def _render_global_top_content(
     degraded: bool = False,
     fav_keys: frozenset = frozenset(),
     authenticated: bool = False,
+    base_path: str = "/lists",
 ) -> Div:
     """Render a subscriber-ranked slice of the complete browseable population."""
     start_rank = (page - 1) * page_size + 1
@@ -695,10 +718,12 @@ def _render_global_top_content(
     cursor_history = cursor_history or []
 
     def _page_href(target_page: int, history: list[list[int | str]]) -> str:
-        params = {"tab": "global", "size": str(selected_size), "page": str(target_page)}
+        params = {"size": str(selected_size), "page": str(target_page)}
+        if base_path == "/lists":
+            params["tab"] = "global"
         if history:
             params["cursors"] = json.dumps(history, separators=(",", ":"))
-        return f"/lists?{urlencode(params)}"
+        return f"{base_path}?{urlencode(params)}"
 
     next_history = list(cursor_history)
     if creators and has_next:
@@ -714,7 +739,11 @@ def _render_global_top_content(
             P(description, cls="text-sm text-muted-foreground max-w-xl"),
             Div(
                 Form(
-                    Input(type="hidden", name="tab", value="global"),
+                    (
+                        Input(type="hidden", name="tab", value="global")
+                        if base_path == "/lists"
+                        else None
+                    ),
                     Label(
                         "Top ",
                         Select(
@@ -736,14 +765,14 @@ def _render_global_top_content(
                         type="submit",
                         cls="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-accent",
                     ),
-                    action="/lists",
+                    action=base_path,
                     method="get",
                     cls="flex items-center gap-2",
                 ),
                 _list_heart_btn(
                     "global",
                     "Most Subscribed",
-                    "/lists?tab=global",
+                    f"{base_path}?tab=global" if base_path == "/lists" else base_path,
                     "global" in fav_keys,
                     authenticated=authenticated,
                 ),
@@ -810,6 +839,38 @@ def _render_global_top_content(
             else None
         ),
         cls="min-h-64",
+    )
+
+
+def render_global_top_page(
+    creators: list[dict],
+    *,
+    selected_size: int,
+    page: int,
+    page_size: int,
+    has_next: bool,
+    cursor_history: list[list[int | str]] | None = None,
+    degraded: bool = False,
+    fav_keys: frozenset = frozenset(),
+    authenticated: bool = False,
+) -> Div:
+    """Render the canonical, independently paginated Global Top page."""
+    description = LISTS_TABS[1][3]
+    return Div(
+        H1("Global Top YouTube Channels", cls="text-3xl font-bold text-foreground pt-8"),
+        _render_global_top_content(
+            creators,
+            description,
+            selected_size=selected_size,
+            page=page,
+            page_size=page_size,
+            has_next=has_next,
+            cursor_history=cursor_history,
+            degraded=degraded,
+            fav_keys=fav_keys,
+            authenticated=authenticated,
+            base_path="/lists/global",
+        ),
     )
 
 
@@ -1051,6 +1112,8 @@ def _render_rising_content(
     description: str,
     fav_keys: frozenset = frozenset(),
     authenticated: bool = False,
+    favorite_url: str = "/lists?tab=rising",
+    show_description: bool = True,
 ) -> Div:
     """Renders Rising Stars tab with growth metrics."""
     if not creators:
@@ -1058,7 +1121,11 @@ def _render_rising_content(
 
     return Div(
         DivFullySpaced(
-            P(description, cls="text-sm text-muted-foreground max-w-xl"),
+            (
+                P(description, cls="text-sm text-muted-foreground max-w-xl")
+                if show_description
+                else None
+            ),
             Div(
                 Span(
                     f"{len(creators)} creators",
@@ -1067,7 +1134,7 @@ def _render_rising_content(
                 _list_heart_btn(
                     "rising",
                     "🚀 Rising Stars",
-                    "/lists?tab=rising",
+                    favorite_url,
                     "rising" in fav_keys,
                     authenticated=authenticated,
                 ),
@@ -1083,6 +1150,50 @@ def _render_rising_content(
             cls="space-y-3",
         ),
         cls="min-h-64",
+    )
+
+
+def _rising_unavailable_content() -> Div:
+    return Div(
+        P(
+            "Rising Stars is temporarily unavailable. Please try again later.",
+            cls="text-sm text-muted-foreground",
+        ),
+        cls="min-h-64",
+    )
+
+
+def render_rising_stars_page(
+    creators: list[dict],
+    *,
+    fav_keys: frozenset = frozenset(),
+    authenticated: bool = False,
+    degraded: bool = False,
+) -> Div:
+    """Render the dedicated, signed-out-accessible Rising Stars ranking."""
+    description = LISTS_TABS[6][3]
+    return Div(
+        H1(
+            "Rising Stars: Fastest-Growing YouTube Channels",
+            cls="text-3xl font-bold text-foreground pt-8",
+        ),
+        P(
+            "Ranked by subscriber growth normalized to 30 days from a measured baseline "
+            "at least 30 days old. Eligible channels have at least 50,000 subscribers.",
+            cls="text-sm text-muted-foreground max-w-2xl mt-2 mb-6",
+        ),
+        (
+            _rising_unavailable_content()
+            if degraded
+            else _render_rising_content(
+                creators,
+                description,
+                fav_keys=fav_keys,
+                authenticated=authenticated,
+                favorite_url="/lists/rising-stars",
+                show_description=False,
+            )
+        ),
     )
 
 
@@ -1496,7 +1607,11 @@ def render_lists_page(
         elif tab_id == "rising":
             creators = tab_data.get("rising", [])
             panel_items.append(
-                Li(_render_rising_content(creators, description, fav_keys, authenticated))
+                Li(
+                    _rising_unavailable_content()
+                    if tab_data.get("rising_degraded")
+                    else _render_rising_content(creators, description, fav_keys, authenticated)
+                )
             )
         elif tab_id == "veterans":
             creators = tab_data.get("veterans", [])

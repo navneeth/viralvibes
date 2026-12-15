@@ -240,6 +240,12 @@ class CountryPageResult(NamedTuple):
     degraded: bool = False
 
 
+class RisingCreatorsResult(list[dict]):
+    def __init__(self, creators=(), *, degraded: bool = False):
+        super().__init__(creators)
+        self.degraded = degraded
+
+
 # ---------------------------------------------------------------------------
 # Per-key TTL cache for category creator listings.
 # Key: (category_label, limit, offset, return_count)
@@ -1609,19 +1615,9 @@ def get_language_groups(offset: int = 0, limit: int = 8, creators_per_group: int
     ]
 
 
-def get_rising_creators(limit: int = 100) -> list[dict]:
+def get_rising_creators(limit: int = 100) -> RisingCreatorsResult:
     """
-    Get fastest-growing creators by 30-day growth rate (percentage).
-
-    Growth rate = (subscribers_change_30d / current_subscribers) * 100
-
-    This favors channels with explosive percentage growth regardless of size,
-    so a 10k channel doubling (+10k, 100% growth) ranks higher than a 10M
-    channel gaining 50k (+50k, 0.5% growth).
-
-    Filters for creators with:
-    - Positive subscriber growth
-    - More than 1000 subscribers (avoid noise from tiny channels)
+    Get creators ranked by completed, 30-day-equivalent subscriber growth.
 
     Args:
         limit: Maximum number of creators to return, capped at 500
@@ -1634,12 +1630,12 @@ def get_rising_creators(limit: int = 100) -> list[dict]:
     except (TypeError, ValueError):
         normalized_limit = 100
     if normalized_limit == 0:
-        return []
+        return RisingCreatorsResult()
 
     supabase_client = _get_supabase_client()
     if not supabase_client:
         logger.warning("[Lists] No Supabase client - returning empty list")
-        return []
+        return RisingCreatorsResult(degraded=True)
 
     try:
         response = _rpc_with_retry(
@@ -1650,18 +1646,15 @@ def get_rising_creators(limit: int = 100) -> list[dict]:
 
         creators = list(response.data or [])
 
-        # The RPC returns the complete candidate set in growth-rate order.
-        # Attach the display value without re-sorting a bounded sample.
+        # The RPC owns both the eligibility rules and normalized rate formula.
         for creator in creators:
-            subs_change = float(creator.get("subscribers_change_30d") or 0)
-            current_subs = float(creator.get("current_subscribers") or 0)
-            creator["_growth_rate"] = (subs_change / current_subs * 100) if current_subs else 0
+            creator["_growth_rate"] = float(creator.get("growth_rate_30d") or 0)
 
-        return creators
+        return RisingCreatorsResult(creators)
 
     except Exception as e:
         logger.exception(f"Error fetching rising creators: {e}")
-        return []
+        return RisingCreatorsResult(degraded=True)
 
 
 def get_veteran_creators(limit: int = 20) -> list[dict]:
