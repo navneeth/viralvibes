@@ -52,6 +52,10 @@ jobs:
         run: |
           createdb creator_search_suggestions
           psql --dbname=creator_search_suggestions -v ON_ERROR_STOP=1 -f db/tests/creator_search_suggestions.sql
+      - name: Test Rising Stars ranking RPC
+        run: |
+          createdb rising_creators
+          psql --dbname=rising_creators -v ON_ERROR_STOP=1 -f db/tests/rising_creators.sql
 
   run-tests:
     runs-on: ubuntu-latest

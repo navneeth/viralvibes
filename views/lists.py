@@ -116,7 +116,7 @@ LISTS_TABS = [
         "rising",
         "Rising Stars",
         "trending-up",
-        "Channels with the fastest subscriber and view growth over the past 30 days.",
+        "Fastest positive 30-day subscriber growth rate among channels with more than 1,000 subscribers.",
         False,
     ),
     (
