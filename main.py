@@ -1878,8 +1878,9 @@ def lists_rising_stars(req, sess):
     page_content = lists_result.body if isinstance(lists_result, ListsRouteResult) else lists_result
     title = "Fastest-Growing YouTube Channels | ViralVibes Rising Stars"
     description = (
-        "Discover YouTube channels ranked by uncapped subscriber growth from a measured "
-        "30-day baseline. Eligible channels have at least 50,000 subscribers."
+        "Discover YouTube channels ranked by uncapped 30-day-equivalent subscriber growth "
+        "from a measured baseline at least 30 days old. Eligible channels have at least "
+        "50,000 subscribers."
     )
     response = Titled(
         title,

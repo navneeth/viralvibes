@@ -31,18 +31,22 @@ CREATE TABLE public.creators (
 INSERT INTO public.creators (
     id, channel_id, channel_name, channel_url, current_subscribers,
     prev_subscribers, growth_window_days, subscribers_change_30d,
+    completed_growth_baseline_subscribers, completed_subscribers_change_30d,
+    completed_growth_window_days,
     primary_category, sync_status, archived_at
 ) VALUES
-    ('00000000-0000-0000-0000-000000000001', 'UCdouble', 'Real 100 percent growth', 'https://example.com/double', 100000, 50000, 30, 50000, 'Gaming', 'synced', NULL),
-    ('00000000-0000-0000-0000-000000000002', 'UChighgain', 'Higher absolute gain', 'https://example.com/high-gain', 150000, 100000, 30, 50000, 'Humour', 'synced', NULL),
-    ('00000000-0000-0000-0000-000000000003', 'UClowgain', 'Lower absolute gain', 'https://example.com/low-gain', 75000, 50000, 30, 25000, 'Education', 'synced', NULL),
-    ('00000000-0000-0000-0000-000000000004', 'UCunderfloor', 'Under subscriber floor', 'https://example.com/under-floor', 9900, 5000, 30, 4900, 'Gaming', 'synced', NULL),
-    ('00000000-0000-0000-0000-000000000005', 'UCmissing', 'Missing baseline', 'https://example.com/missing', 100000, NULL, NULL, 100000, 'Gaming', 'synced', NULL),
-    ('00000000-0000-0000-0000-000000000006', 'UCshort', 'Short baseline', 'https://example.com/short', 100000, 50000, 29, 50000, 'Gaming', 'synced', NULL),
-    ('00000000-0000-0000-0000-000000000007', 'UCzero', 'Zero baseline', 'https://example.com/zero', 100000, 0, 30, 100000, 'Gaming', 'synced', NULL),
-    ('00000000-0000-0000-0000-000000000008', 'UCpending', 'Pending', 'https://example.com/pending', 100000, 50000, 30, 50000, 'Gaming', 'pending', NULL),
-    ('00000000-0000-0000-0000-000000000009', 'UCunnamed', NULL, 'https://example.com/unnamed', 100000, 50000, 30, 50000, 'Gaming', 'synced', NULL),
-    ('00000000-0000-0000-0000-000000000010', 'UCarchived', 'Archived', 'https://example.com/archived', 100000, 50000, 30, 50000, 'Gaming', 'synced', now());
+    ('00000000-0000-0000-0000-000000000001', 'UCdouble', 'Real 200 percent growth', 'https://example.com/double', 150000, 50000, 30, 100000, 50000, 100000, 30, 'Gaming', 'synced', NULL),
+    ('00000000-0000-0000-0000-000000000002', 'UChighgain', 'Higher absolute gain', 'https://example.com/high-gain', 150000, 100000, 30, 50000, 100000, 50000, 30, 'Humour', 'synced', NULL),
+    ('00000000-0000-0000-0000-000000000003', 'UClowgain', 'Lower absolute gain', 'https://example.com/low-gain', 75000, 50000, 30, 25000, 50000, 25000, 30, 'Education', 'synced', NULL),
+    ('00000000-0000-0000-0000-000000000004', 'UCunderfloor', 'Under subscriber floor', 'https://example.com/under-floor', 9900, 5000, 30, 4900, 5000, 4900, 30, 'Gaming', 'synced', NULL),
+    ('00000000-0000-0000-0000-000000000005', 'UCmissing', 'Missing baseline', 'https://example.com/missing', 100000, NULL, NULL, 100000, NULL, NULL, NULL, 'Gaming', 'synced', NULL),
+    ('00000000-0000-0000-0000-000000000006', 'UCshort', 'Short baseline', 'https://example.com/short', 100000, 50000, 29, 50000, 50000, 50000, 29, 'Gaming', 'synced', NULL),
+    ('00000000-0000-0000-0000-000000000007', 'UCzero', 'Zero growth', 'https://example.com/zero', 100000, 100000, 30, 0, 100000, 0, 30, 'Gaming', 'synced', NULL),
+    ('00000000-0000-0000-0000-000000000008', 'UCpending', 'Pending', 'https://example.com/pending', 100000, 50000, 30, 50000, 50000, 50000, 30, 'Gaming', 'pending', NULL),
+    ('00000000-0000-0000-0000-000000000009', 'UCunnamed', NULL, 'https://example.com/unnamed', 100000, 50000, 30, 50000, 50000, 50000, 30, 'Gaming', 'synced', NULL),
+    ('00000000-0000-0000-0000-000000000010', 'UCarchived', 'Archived', 'https://example.com/archived', 100000, 50000, 30, 50000, 50000, 50000, 30, 'Gaming', 'synced', now()),
+    ('00000000-0000-0000-0000-000000000011', 'UClongwindow', 'Long measurement', 'https://example.com/long-window', 200000, 100000, 60, 100000, 100000, 100000, 60, 'Gaming', 'synced', NULL),
+    ('00000000-0000-0000-0000-000000000012', 'UChidden', 'Hidden subscribers', 'https://example.com/hidden', 125000, 100000, 30, NULL, 50000, NULL, 30, 'Gaming', 'synced', NULL);
 
 DO $$
 DECLARE
@@ -59,6 +63,7 @@ BEGIN
 
     IF ranked_ids IS DISTINCT FROM ARRAY[
         '00000000-0000-0000-0000-000000000001'::uuid,
+        '00000000-0000-0000-0000-000000000011'::uuid,
         '00000000-0000-0000-0000-000000000002'::uuid,
         '00000000-0000-0000-0000-000000000003'::uuid
     ] THEN
@@ -72,24 +77,24 @@ BEGIN
 
     SELECT creator INTO top_creator
     FROM public.get_rising_creators(1) AS creator;
-     IF top_creator->>'channel_id' IS DISTINCT FROM 'UCdouble'
+        IF top_creator->>'channel_id' IS DISTINCT FROM 'UCdouble'
          OR top_creator->>'baseline_subscribers' IS DISTINCT FROM '50000'
-         OR top_creator->>'subscribers_change_30d' IS DISTINCT FROM '50000'
+             OR top_creator->>'subscribers_change_30d' IS DISTINCT FROM '100000'
          OR top_creator->>'growth_window_days' IS DISTINCT FROM '30'
-         OR (top_creator->>'growth_rate_30d')::numeric IS DISTINCT FROM 100.0 THEN
+             OR (top_creator->>'growth_rate_30d')::numeric IS DISTINCT FROM 200.0 THEN
         RAISE EXCEPTION 'Rising Stars projection omitted creator fields: %', top_creator;
     END IF;
 
     SELECT indisvalid, indisready, pg_get_expr(indpred, indrelid)
     INTO index_is_valid, index_is_ready, index_predicate
     FROM pg_index
-    WHERE indexrelid = 'public.idx_creators_rising_growth_rate'::regclass;
+    WHERE indexrelid = 'public.idx_creators_rising_growth_rate_v115'::regclass;
     IF index_is_valid IS DISTINCT FROM true OR index_is_ready IS DISTINCT FROM true THEN
         RAISE EXCEPTION 'Rising Stars index is not valid and ready: % / %',
             index_is_valid, index_is_ready;
     END IF;
     IF position('archived_at is null' IN lower(index_predicate)) = 0
-       OR position('growth_window_days >=' IN lower(index_predicate)) = 0
+         OR position('completed_growth_window_days >=' IN lower(index_predicate)) = 0
        OR position('current_subscribers >=' IN lower(index_predicate)) = 0 THEN
         RAISE EXCEPTION 'Rising Stars index omits an eligibility predicate: %',
             index_predicate;

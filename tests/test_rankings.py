@@ -74,6 +74,10 @@ def test_rising_stars_displays_uncapped_rate_and_absolute_gain(monkeypatch):
     spec.loader.exec_module(lists_view)
     lists_view.UkIcon = lambda *_args, **_kwargs: lists_view.Span()
 
+    rising_tab = to_xml(lists_view._tab_li("rising", "Rising Stars", "trending-up", True))
+    assert 'href="/lists/rising-stars"' in rising_tab
+    assert 'data-lists-tab="rising"' in rising_tab
+
     row_html = to_xml(
         lists_view._creator_row(
             {
@@ -81,21 +85,23 @@ def test_rising_stars_displays_uncapped_rate_and_absolute_gain(monkeypatch):
                 "channel_name": "Baseline creator",
                 "channel_url": "https://example.com/channel",
                 "current_subscribers": 150000,
-                "subscribers_change_30d": 50000,
-                "baseline_subscribers": 100000,
-                "growth_rate_30d": 50.125,
+                "subscribers_change_30d": 100000,
+                "baseline_subscribers": 50000,
+                "growth_window_days": 30,
+                "growth_rate_30d": 200.125,
             },
             rank=1,
             show_growth=True,
         )
     )
 
-    assert "+50.12%" in row_html
-    assert "+50.0K subs" in row_html
+    assert "+200.12%" in row_html
+    assert "+100.0K over 30d" in row_html
+    assert "base 50.0K" in row_html
 
     description = next(tab[3] for tab in lists_view.LISTS_TABS if tab[0] == "rising")
     assert "50,000" in description
-    assert "30-day baseline" in description
+    assert "baseline at least 30 days old" in description
     assert "absolute subscriber gain" in description
 
     degraded_html = to_xml(lists_view._render_rising_content([], description, degraded=True))

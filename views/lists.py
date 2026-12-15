@@ -115,7 +115,7 @@ LISTS_TABS = [
         "rising",
         "Rising Stars",
         "trending-up",
-        "Ranked by uncapped subscriber growth from a measured 30-day baseline. Channels need at least 50,000 subscribers; ties break by absolute subscriber gain.",
+        "Ranked by uncapped 30-day-equivalent subscriber growth from a measured baseline at least 30 days old. Channels need at least 50,000 subscribers; ties break by absolute subscriber gain.",
         False,
     ),
     (
@@ -182,15 +182,28 @@ def _creator_row(
     monthly_uploads = safe_get_value(creator, "monthly_uploads", 0)
 
     growth_rate = safe_get_value(creator, "growth_rate_30d", 0)
+    growth_baseline = safe_get_value(creator, "baseline_subscribers", 0)
+    growth_window_days = safe_get_value(creator, "growth_window_days", 0)
     try:
         growth_rate = float(growth_rate)
     except (TypeError, ValueError):
         growth_rate = 0
+    try:
+        growth_baseline = int(growth_baseline)
+    except (TypeError, ValueError):
+        growth_baseline = 0
+    try:
+        growth_window_days = float(growth_window_days)
+    except (TypeError, ValueError):
+        growth_window_days = 0
 
     # Determine what metric to show in stats column
     if show_growth:
         stat_value = f"{growth_rate:+.2f}%"
-        stat_label = f"+{format_number(subs_change)} subs"
+        stat_label = (
+            f"+{format_number(subs_change)} over {growth_window_days:g}d"
+            f" · base {format_number(growth_baseline)}"
+        )
     elif show_recent_cadence:
         interval_days = safe_get_value(creator, "avg_days_between_uploads", None)
         try:
@@ -272,10 +285,17 @@ def _creator_row(
         Div(
             Div(
                 Span(stat_value, cls="text-sm font-medium text-foreground"),
-                Span(stat_label, cls="text-xs text-muted-foreground"),
+                Span(
+                    stat_label,
+                    cls="text-xs text-muted-foreground whitespace-normal break-words max-w-40",
+                ),
                 cls="flex flex-col items-end",
             ),
-            cls="hidden md:block shrink-0 w-24 text-right",
+            cls=(
+                "hidden md:block shrink-0 w-40 text-right"
+                if show_growth
+                else "hidden md:block shrink-0 w-24 text-right"
+            ),
         ),
         cls="flex items-center gap-3 p-3 rounded-xl border border-border bg-background hover:bg-accent transition-colors",
     )
@@ -1280,6 +1300,7 @@ def _tab_li(tab_id: str, label: str, icon: str, is_active: bool, badge: str = ""
             cls="flex items-center gap-1.5 text-sm font-medium",
         ),
         cls=active_cls,
+        data_lists_tab=tab_id,
     )
 
 
@@ -1537,19 +1558,11 @@ def render_lists_page(
         # ── Page header ────────────────────────────────────────────────────────
         Div(
             H1(
-                (
-                    "Rising Stars: Fastest-Growing YouTube Channels"
-                    if normalized_active_tab == "rising"
-                    else "Creator Lists"
-                ),
+                "Creator Lists",
                 cls="text-2xl sm:text-3xl font-bold text-foreground",
             ),
             P(
-                (
-                    "Measured subscriber growth, with a genuine 30-day baseline and a 50,000-subscriber minimum."
-                    if normalized_active_tab == "rising"
-                    else "Curated rankings of YouTube creators across different dimensions."
-                ),
+                "Curated rankings of YouTube creators across different dimensions.",
                 cls="text-muted-foreground mt-1 text-sm sm:text-base",
             ),
             cls="mb-6 pt-6",
@@ -1589,6 +1602,16 @@ def render_lists_page(
                 cls="flex-nowrap overflow-x-auto",
             ),
             cls="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0",
+        ),
+        Script(
+            """
+            document.addEventListener("click", (event) => {
+                const link = event.target.closest('[data-lists-tab="rising"] > a');
+                if (!link) return;
+                event.preventDefault();
+                window.location.assign(link.href);
+            }, true);
+            """
         ),
         # ── Tab panels ─────────────────────────────────────────────────────────
         Ul(

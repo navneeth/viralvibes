@@ -1622,8 +1622,7 @@ def get_rising_creators(limit: int = 100) -> RisingCreatorsResult:
     Growth rate is computed by the database from the current and baseline counts.
 
     This favors channels with explosive percentage growth regardless of size,
-    so a 10k channel doubling (+10k, 100% growth) ranks higher than a 10M
-    channel gaining 50k (+50k, 0.5% growth).
+    so a 50k channel doubling ranks higher than a 10M channel gaining 50k.
 
     Filters for creators with:
     - Positive subscriber growth
