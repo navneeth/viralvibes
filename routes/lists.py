@@ -96,7 +96,7 @@ def _global_top_selection(request) -> tuple[int, int]:
     return size, page
 
 
-def lists_route(request):
+def lists_route(request, *, active_tab_override: str | None = None):
     """
     GET /lists — Curated creator lists page.
 
@@ -104,7 +104,7 @@ def lists_route(request):
     Also fetches live meta (country + category counts) to drive dynamic
     tab badges and load-more controls.
     """
-    active_tab = request.query_params.get("tab", "top-rated")
+    active_tab = active_tab_override or request.query_params.get("tab", "top-rated")
     global_top_size, global_top_page = _global_top_selection(request)
     try:
         raw_cursor_history = json.loads(request.query_params.get("cursors", "[]"))
@@ -183,6 +183,7 @@ def lists_route(request):
         country_rankings = f_country_rankings.result()
         category_rankings = f_category_rankings.result()
         rising = f_rising.result()
+        rising_degraded = bool(getattr(rising, "degraded", False))
         veterans = f_veterans.result()
         new_channels = f_new_channels.result()
         heatmap = f_heatmap.result()
@@ -217,6 +218,7 @@ def lists_route(request):
         "category_rankings": category_rankings,
         "total_categories": meta["total_categories"],
         "rising": rising,
+        "rising_degraded": rising_degraded,
         "veterans": veterans,
         "new_channels": new_channels,
         "heatmap": heatmap,
@@ -235,7 +237,16 @@ def lists_route(request):
         fav_keys=fav_keys,
         authenticated=authenticated,
     )
-    return ListsRouteResult(body=body, degraded=True) if global_top_degraded else body
+    return (
+        ListsRouteResult(body=body, degraded=True)
+        if global_top_degraded or rising_degraded
+        else body
+    )
+
+
+def rising_stars_route(request):
+    """GET /lists/rising-stars — stable, linkable Rising Stars landing page."""
+    return lists_route(request, active_tab_override="rising")
 
 
 def lists_more_countries_route(request):

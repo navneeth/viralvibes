@@ -12,6 +12,17 @@ the final diagnostic query reports `indisvalid = true` and `indisready = true`.
 If an invalid index with this name already exists, drop it before rerunning the
 migration.
 
+## Rising Stars Real Baseline (115)
+
+Apply migration 115 after 114 and before deploying the matching application
+code. It replaces the Rising Stars RPC and rebuilds its partial ranking index
+to require a positive stored subscriber baseline, a measured growth window of
+at least 30 days, and at least 50,000 current subscribers. The plain index
+build blocks writes to `creators`; schedule it for a low-traffic window and
+verify the final diagnostic reports `indisvalid = true` and `indisready = true`.
+If the index build fails or leaves an invalid index, inspect it and drop it
+before retrying the migration.
+
 ## Migration Naming Convention
 
 ```

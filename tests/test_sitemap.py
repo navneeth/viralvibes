@@ -78,6 +78,10 @@ class TestBuildSitemapXml:
         paths = {path for path, _freq, _priority in STATIC_ROUTES}
         assert "/creators/top/made-for-kids" in paths
 
+    def test_rising_stars_page_is_included(self):
+        paths = {path for path, _freq, _priority in STATIC_ROUTES}
+        assert "/lists/rising-stars" in paths
+
     def test_country_list_urls_include_all_hub_countries(self, monkeypatch):
         monkeypatch.setattr(
             "services.sitemap.get_top_countries_with_counts",
