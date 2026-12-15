@@ -51,6 +51,8 @@ for _name in [
     "render_language_creators_rows",
     "render_ranking_detail_page",
     "render_ranking_creators_rows",
+    "render_global_top_page",
+    "render_rising_stars_page",
 ]:
     setattr(views_lists_stub, _name, lambda *args, **kwargs: None)
 views_lists_stub._unslugify = lambda slug: slug.replace("-", " ").title()
@@ -299,13 +301,17 @@ def test_get_rising_creators_uses_ranked_rpc_and_preserves_order(monkeypatch):
     ranked_rows = [
         {
             "id": "fast-growth",
-            "current_subscribers": 2000,
-            "subscribers_change_30d": 1000,
+            "baseline_subscribers": 1000,
+            "subscribers_change_30d": 500,
+            "growth_window_days": 30,
+            "growth_rate_30d": 50,
         },
         {
             "id": "steady-growth",
-            "current_subscribers": 10000,
+            "baseline_subscribers": 10000,
             "subscribers_change_30d": 500,
+            "growth_window_days": 30,
+            "growth_rate_30d": 5,
         },
     ]
     rpc = MagicMock(return_value=SimpleNamespace(data=ranked_rows))
@@ -601,6 +607,44 @@ def test_lists_route_fetches_global_top_window_with_bounded_pagination(monkeypat
     assert result["tab_data"]["global_top_page"] == 1
     assert result["tab_data"]["global_top_has_next"] is True
     assert result["tab_data"]["global_top_degraded"] is False
+
+
+def test_global_top_route_uses_focused_loader(monkeypatch):
+    rows = [{"id": "creator-1", "current_subscribers": 1000000}]
+    query = {}
+    monkeypatch.setattr(
+        lists_routes,
+        "get_creators",
+        lambda **kwargs: query.update(kwargs) or rows,
+    )
+    monkeypatch.setattr(
+        lists_routes,
+        "render_global_top_page",
+        lambda creators, **kwargs: {"creators": creators, **kwargs},
+    )
+
+    result = lists_routes.global_top_route(_req(query_params={"size": "100"}))
+
+    assert result["creators"] == rows
+    assert query["limit"] == 51
+    assert query["sort"] == "subscribers"
+    assert query["grade_filter"] == "all"
+
+
+def test_rising_stars_route_uses_focused_loader(monkeypatch):
+    rows = [{"id": "creator-1", "growth_rate_30d": 75.0}]
+    rising_fetch = MagicMock(return_value=rows)
+    monkeypatch.setattr(lists_routes, "get_rising_creators", rising_fetch)
+    monkeypatch.setattr(
+        lists_routes,
+        "render_rising_stars_page",
+        lambda creators, **kwargs: {"creators": creators, **kwargs},
+    )
+
+    result = lists_routes.rising_stars_route(_req())
+
+    rising_fetch.assert_called_once_with(100)
+    assert result["creators"] == rows
 
 
 def test_lists_route_isolates_global_ranking_failure(monkeypatch):

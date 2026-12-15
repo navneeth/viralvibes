@@ -385,14 +385,27 @@ class TestListPageTitleCounts:
         )
         category_route.assert_not_called()
 
-    def test_lists_global_shortcut_redirects_into_global_tab(self, client):
-        response = client.get(
-            "/lists/global?size=100&page=2",
-            follow_redirects=False,
-        )
+    def test_global_and_rising_pages_are_signed_out_canonical_pages(self, client, monkeypatch):
+        from fasthtml.common import Div, H1
 
-        assert response.status_code == 301
-        assert response.headers["location"] == "/lists?tab=global&size=100&page=2"
+        monkeypatch.setattr(main, "NavComponent", lambda *_args, **_kwargs: Div())
+        monkeypatch.setattr(main, "global_top_route", lambda _req: Div(H1("Global Top")))
+        monkeypatch.setattr(main, "rising_stars_route", lambda _req: Div(H1("Rising Stars")))
+
+        global_response = client.get("/lists/global?size=100&page=2")
+        rising_response = client.get("/lists/rising-stars")
+
+        assert global_response.status_code == 200
+        assert "Global Top" in global_response.text
+        assert (
+            'rel="canonical" href="https://www.viralvibes.fyi/lists/global"' in global_response.text
+        )
+        assert rising_response.status_code == 200
+        assert "Rising Stars" in rising_response.text
+        assert (
+            'rel="canonical" href="https://www.viralvibes.fyi/lists/rising-stars"'
+            in rising_response.text
+        )
 
     def test_creator_top_page_renders_only_the_template_h1(self, client, monkeypatch):
         from fasthtml.common import Div
@@ -424,6 +437,23 @@ class TestListPageTitleCounts:
         assert response.status_code == 200
         assert response.text.lower().count("<h1") == 1
         assert "text-transparent" not in response.text
+
+    def test_creator_top_landing_links_to_global_top(self):
+        from fasthtml.common import to_xml
+        from views.creators import render_creators_top_page
+
+        markup = to_xml(
+            render_creators_top_page(
+                creators=[],
+                category_slug=None,
+                category_label=None,
+                total_count=0,
+                page=1,
+                page_size=50,
+            )
+        )
+
+        assert 'href="/lists/global"' in markup
 
     def test_global_lists_tab_renders_size_selector_and_pagination(self, monkeypatch):
         from fasthtml.common import Div, to_xml

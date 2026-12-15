@@ -5728,13 +5728,18 @@ def render_creators_top_page(
         body = Div(*body_content)
 
     kids_list_link = (
-        A(
-            "Browse Top Made for Kids Creators →",
-            href="/creators/top/made-for-kids",
-            cls=(
-                "inline-flex items-center mb-8 text-sm font-medium "
-                "text-primary hover:underline no-underline"
+        Div(
+            A(
+                "Browse Top Made for Kids Creators →",
+                href="/creators/top/made-for-kids",
+                cls="text-sm font-medium text-primary hover:underline no-underline",
             ),
+            A(
+                "Browse Global Top Channels →",
+                href="/lists/global",
+                cls="text-sm font-medium text-primary hover:underline no-underline",
+            ),
+            cls="flex flex-wrap gap-x-6 gap-y-2 mb-8",
         )
         if category_slug is None
         else None

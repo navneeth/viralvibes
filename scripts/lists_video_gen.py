@@ -84,7 +84,7 @@ class ListSpec:
 LISTS: dict[str, ListSpec] = {
     "top-rated": ListSpec("top-rated", "Top Rated Creators", "ENG RATE", "engagement_score", "pct"),
     "rising-stars": ListSpec(
-        "rising-stars", "Rising Stars — 30-Day Growth", "GROWTH %", "_growth_rate", "pct"
+        "rising-stars", "Rising Stars — 30-Day Growth", "GROWTH %", "growth_rate_30d", "pct"
     ),
     "most-active": ListSpec(
         "most-active", "Most Active Creators", "AVG GAP", "avg_days_between_uploads", "interval"

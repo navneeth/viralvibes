@@ -60,3 +60,68 @@ def test_category_explorer_search_terms_include_approved_aliases():
         "video-games",
         "video games",
     )
+
+
+def _load_lists_view(monkeypatch):
+    creators_view_stub = ModuleType("views.creators")
+    creators_view_stub.get_topic_category_emoji = lambda _: "icon"
+    monkeypatch.setitem(sys.modules, "views.creators", creators_view_stub)
+
+    view_path = Path(__file__).parents[1] / "views" / "lists.py"
+    spec = importlib.util.spec_from_file_location("_lists_view_for_rising_test", view_path)
+    assert spec is not None and spec.loader is not None
+    lists_view = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lists_view)
+    lists_view.UkIcon = lambda *_args, **_kwargs: lists_view.Span()
+    lists_view.DivFullySpaced = lambda *items, **kwargs: lists_view.Div(*items, **kwargs)
+    return lists_view
+
+
+def test_rising_stars_shows_database_rate_and_completed_measurement(monkeypatch):
+    lists_view = _load_lists_view(monkeypatch)
+    markup = to_xml(
+        lists_view.render_rising_stars_page(
+            [
+                {
+                    "id": "creator-1",
+                    "channel_name": "Baseline creator",
+                    "channel_url": "https://example.com/channel",
+                    "current_subscribers": 150000,
+                    "subscribers_change_30d": 100000,
+                    "baseline_subscribers": 50000,
+                    "growth_window_days": 30,
+                    "growth_rate_30d": 200,
+                }
+            ]
+        )
+    )
+
+    assert markup.lower().count("<h1") == 1
+    assert "+200.0%" in markup
+    assert "+100.0K over 30d" in markup
+    assert "base 50.0K" in markup
+    assert "at least 50,000 subscribers" in markup
+
+
+def test_global_top_standalone_pagination_stays_on_canonical_path(monkeypatch):
+    lists_view = _load_lists_view(monkeypatch)
+    markup = to_xml(
+        lists_view.render_global_top_page(
+            [
+                {
+                    "id": "creator-1",
+                    "channel_name": "Creator",
+                    "channel_url": "https://example.com/channel",
+                    "current_subscribers": 1000000,
+                }
+            ],
+            selected_size=100,
+            page=1,
+            page_size=50,
+            has_next=True,
+        )
+    )
+
+    assert markup.lower().count("<h1") == 1
+    assert 'action="/lists/global"' in markup
+    assert 'href="/lists/global?size=100' in markup

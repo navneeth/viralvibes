@@ -2,15 +2,17 @@
 
 Sequential SQL migrations for the ViralVibes database schema.
 
-## Rising Stars Ranked RPC (114)
+## Rising Stars Completed Growth RPC (115)
 
-Apply migration 114 in the Supabase Dashboard SQL Editor after migration 113
-and before deploying the application code. Its plain `CREATE INDEX` is
-compatible with the editor's transaction, but blocks writes to `creators` for
-the duration of the index build; run it during a low-traffic window. Confirm
-the final diagnostic query reports `indisvalid = true` and `indisready = true`.
-If an invalid index with this name already exists, drop it before rerunning the
-migration.
+Apply migration 115 after migration 114 and before deploying the matching
+application code. It backfills only legacy measurements with a positive stored
+baseline and growth interval of at least 30 days, then ranks using the completed
+measurement rather than the next interval's seed. The worker stores each new
+completed measurement separately at rollover. The replacement index is built
+before the old index is dropped. Its plain `CREATE INDEX` blocks writes to
+`creators` while building; run it during a low-traffic window. Confirm the final
+diagnostic query reports `indisvalid = true` and `indisready = true`. If an
+invalid replacement index exists, inspect and drop it before retrying.
 
 ## Migration Naming Convention
 

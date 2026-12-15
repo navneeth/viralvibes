@@ -944,6 +944,9 @@ def test_sync_rollover_stores_fresh_counts_only_for_valid_stats(
         if hidden_subscriber_count:
             assert captured["current_subscribers"] == creator["current_subscribers"]
             assert captured["subscribers_change_30d"] is None
+            assert captured["completed_growth_baseline_subscribers"] is None
+            assert captured["completed_subscribers_change_30d"] is None
+            assert captured["completed_growth_window_days"] is None
             assert not any(
                 field in captured
                 for field in (
@@ -955,6 +958,9 @@ def test_sync_rollover_stores_fresh_counts_only_for_valid_stats(
             )
         else:
             assert captured["subscribers_change_30d"] == fresh_subscribers - 1000
+            assert captured["completed_growth_baseline_subscribers"] == 1000
+            assert captured["completed_subscribers_change_30d"] == fresh_subscribers - 1000
+            assert captured["completed_growth_window_days"] >= 30
         assert captured["views_change_30d"] == fresh_views - 10_000
         assert captured["videos_change_30d"] == fresh_videos - 100
         assert captured["hidden_subscriber_count"] is hidden_subscriber_count
@@ -980,6 +986,14 @@ def test_sync_rollover_stores_fresh_counts_only_for_valid_stats(
         assert not failed_jobs
     else:
         assert result is False
+        assert not any(
+            field in captured
+            for field in (
+                "completed_growth_baseline_subscribers",
+                "completed_subscribers_change_30d",
+                "completed_growth_window_days",
+            )
+        )
         assert not any(
             field in captured
             for field in (
