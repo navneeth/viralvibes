@@ -2393,6 +2393,13 @@ async def handle_sync_job(
             "topic_categories": topic_categories,  # Store cleaned category names
             "primary_category": primary_category,
         }
+        if hidden_subscriber_count:
+            full_payload["completed_subscribers_change_30d"] = None
+        elif should_update_snapshot and has_valid_baseline and not is_invalid:
+            full_payload["completed_growth_baseline_subscribers"] = prev_subs
+            full_payload["completed_subscribers_change_30d"] = subs_change_30d
+            full_payload["completed_growth_window_days"] = growth_window_days
+
         if video_intel.get("recent_uploads_90d_checked_at"):
             full_payload["recent_uploads_90d_count"] = video_intel["recent_uploads_90d_count"]
             full_payload["recent_uploads_90d_checked_at"] = video_intel[

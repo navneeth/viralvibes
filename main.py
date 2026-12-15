@@ -168,6 +168,7 @@ from routes.lists import (
     lists_more_countries_route,
     lists_more_languages_route,
     lists_route,
+    rising_stars_route,
     ListsRouteResult,
     ranking_detail_more_route,
     ranking_detail_route,
@@ -1867,6 +1868,27 @@ def lists(req, sess):
     # pages and Cookie variation for session-dependent content. Vercel currently
     # bypasses such responses rather than storing separate cookie-based entries.
     return _public_cached_response(sess, response, "no-store" if global_top_degraded else _CC_STD)
+
+
+@rt("/lists/rising-stars")
+def lists_rising_stars(req, sess):
+    """Stable, indexable landing URL for the Rising Stars ranking."""
+    lists_result = rising_stars_route(req)
+    degraded = isinstance(lists_result, ListsRouteResult) and lists_result.degraded
+    page_content = lists_result.body if isinstance(lists_result, ListsRouteResult) else lists_result
+    title = "Fastest-Growing YouTube Channels | ViralVibes Rising Stars"
+    description = (
+        "Discover YouTube channels ranked by uncapped 30-day-equivalent subscriber growth "
+        "from a measured baseline at least 30 days old. Eligible channels have at least "
+        "50,000 subscribers."
+    )
+    response = Titled(
+        title,
+        Container(NavComponent(oauth, req, sess), page_content),
+        *page_seo_tags(title, description, "/lists/rising-stars"),
+        footer(),
+    )
+    return _public_cached_response(sess, response, "no-store" if degraded else _CC_STD)
 
 
 @rt("/lists/global")

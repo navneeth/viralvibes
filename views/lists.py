@@ -16,7 +16,6 @@ from utils.creator_metrics import (
     get_country_name,
     get_language_emoji,
     get_language_name,
-    calculate_growth_rate,
     format_channel_age,
 )
 from services.rankings import ranking_category_search_terms
@@ -116,7 +115,7 @@ LISTS_TABS = [
         "rising",
         "Rising Stars",
         "trending-up",
-        "Fastest positive 30-day subscriber growth rate among channels with more than 1,000 subscribers.",
+        "Ranked by uncapped 30-day-equivalent subscriber growth from a measured baseline at least 30 days old. Channels need at least 50,000 subscribers; ties break by absolute subscriber gain.",
         False,
     ),
     (
@@ -182,15 +181,29 @@ def _creator_row(
     subs_change = safe_get_value(creator, "subscribers_change_30d", 0)
     monthly_uploads = safe_get_value(creator, "monthly_uploads", 0)
 
-    # Calculate growth rate if showing growth
-    growth_rate = 0
-    if show_growth and subs_change and current_subs:
-        growth_rate = calculate_growth_rate(subs_change, current_subs)
+    growth_rate = safe_get_value(creator, "growth_rate_30d", 0)
+    growth_baseline = safe_get_value(creator, "baseline_subscribers", 0)
+    growth_window_days = safe_get_value(creator, "growth_window_days", 0)
+    try:
+        growth_rate = float(growth_rate)
+    except (TypeError, ValueError):
+        growth_rate = 0
+    try:
+        growth_baseline = int(growth_baseline)
+    except (TypeError, ValueError):
+        growth_baseline = 0
+    try:
+        growth_window_days = float(growth_window_days)
+    except (TypeError, ValueError):
+        growth_window_days = 0
 
     # Determine what metric to show in stats column
     if show_growth:
-        stat_value = f"{growth_rate:+.1f}%"
-        stat_label = "30d growth rate"
+        stat_value = f"{growth_rate:+.2f}%"
+        stat_label = (
+            f"+{format_number(subs_change)} over {growth_window_days:g}d"
+            f" · base {format_number(growth_baseline)}"
+        )
     elif show_recent_cadence:
         interval_days = safe_get_value(creator, "avg_days_between_uploads", None)
         try:
@@ -272,10 +285,17 @@ def _creator_row(
         Div(
             Div(
                 Span(stat_value, cls="text-sm font-medium text-foreground"),
-                Span(stat_label, cls="text-xs text-muted-foreground"),
+                Span(
+                    stat_label,
+                    cls="text-xs text-muted-foreground whitespace-normal break-words max-w-40",
+                ),
                 cls="flex flex-col items-end",
             ),
-            cls="hidden md:block shrink-0 w-24 text-right",
+            cls=(
+                "hidden md:block shrink-0 w-40 text-right"
+                if show_growth
+                else "hidden md:block shrink-0 w-24 text-right"
+            ),
         ),
         cls="flex items-center gap-3 p-3 rounded-xl border border-border bg-background hover:bg-accent transition-colors",
     )
@@ -1051,8 +1071,20 @@ def _render_rising_content(
     description: str,
     fav_keys: frozenset = frozenset(),
     authenticated: bool = False,
+    degraded: bool = False,
 ) -> Div:
     """Renders Rising Stars tab with growth metrics."""
+    if degraded:
+        return Div(
+            UkIcon("alert-circle", cls="size-10 text-muted-foreground mb-3"),
+            P("We couldn't load Rising Stars right now.", cls="text-sm text-muted-foreground"),
+            A(
+                "Try again",
+                href="/lists/rising-stars",
+                cls="mt-3 text-sm text-primary hover:underline",
+            ),
+            cls="min-h-64 py-16 flex flex-col items-center justify-center text-center",
+        )
     if not creators:
         return _placeholder_content(description, coming_soon=False)
 
@@ -1067,7 +1099,7 @@ def _render_rising_content(
                 _list_heart_btn(
                     "rising",
                     "🚀 Rising Stars",
-                    "/lists?tab=rising",
+                    "/lists/rising-stars",
                     "rising" in fav_keys,
                     authenticated=authenticated,
                 ),
@@ -1264,10 +1296,11 @@ def _tab_li(tab_id: str, label: str, icon: str, is_active: bool, badge: str = ""
                 if badge
                 else None
             ),
-            href="#",
+            href="/lists/rising-stars" if tab_id == "rising" else "#",
             cls="flex items-center gap-1.5 text-sm font-medium",
         ),
         cls=active_cls,
+        data_lists_tab=tab_id,
     )
 
 
@@ -1496,7 +1529,15 @@ def render_lists_page(
         elif tab_id == "rising":
             creators = tab_data.get("rising", [])
             panel_items.append(
-                Li(_render_rising_content(creators, description, fav_keys, authenticated))
+                Li(
+                    _render_rising_content(
+                        creators,
+                        description,
+                        fav_keys,
+                        authenticated,
+                        degraded=tab_data.get("rising_degraded", False),
+                    )
+                )
             )
         elif tab_id == "veterans":
             creators = tab_data.get("veterans", [])
@@ -1561,6 +1602,16 @@ def render_lists_page(
                 cls="flex-nowrap overflow-x-auto",
             ),
             cls="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0",
+        ),
+        Script(
+            """
+            document.addEventListener("click", (event) => {
+                const link = event.target.closest('[data-lists-tab="rising"] > a');
+                if (!link) return;
+                event.preventDefault();
+                window.location.assign(link.href);
+            }, true);
+            """
         ),
         # ── Tab panels ─────────────────────────────────────────────────────────
         Ul(

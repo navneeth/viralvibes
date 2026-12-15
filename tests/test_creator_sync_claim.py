@@ -800,6 +800,7 @@ def test_channel_fetch_failure_preserves_creator_and_uses_bounded_retries(
 @pytest.mark.parametrize("enrolled", [False, True])
 @pytest.mark.parametrize("source", [None, "video_snapshot_refresh"])
 @pytest.mark.parametrize("fetch_succeeded", [False, True])
+@pytest.mark.parametrize("snapshot_age_days", [35, 10])
 def test_sync_rollover_stores_fresh_counts_only_for_valid_stats(
     monkeypatch,
     fresh_subscribers,
@@ -811,10 +812,11 @@ def test_sync_rollover_stores_fresh_counts_only_for_valid_stats(
     enrolled,
     source,
     fetch_succeeded,
+    snapshot_age_days,
 ):
     import worker.creator_worker as creator_worker
 
-    old_snapshot_at = datetime.now(timezone.utc) - timedelta(days=35)
+    old_snapshot_at = datetime.now(timezone.utc) - timedelta(days=snapshot_age_days)
     creator = {
         "channel_id": "UCcreator",
         "channel_name": "Creator",
@@ -944,6 +946,7 @@ def test_sync_rollover_stores_fresh_counts_only_for_valid_stats(
         if hidden_subscriber_count:
             assert captured["current_subscribers"] == creator["current_subscribers"]
             assert captured["subscribers_change_30d"] is None
+            assert captured["completed_subscribers_change_30d"] is None
             assert not any(
                 field in captured
                 for field in (
@@ -955,17 +958,40 @@ def test_sync_rollover_stores_fresh_counts_only_for_valid_stats(
             )
         else:
             assert captured["subscribers_change_30d"] == fresh_subscribers - 1000
+            if snapshot_age_days >= 30:
+                assert captured["completed_growth_baseline_subscribers"] == 1000
+                assert captured["completed_subscribers_change_30d"] == fresh_subscribers - 1000
+                assert captured["completed_growth_window_days"] >= 35
+            else:
+                assert not any(
+                    field in captured
+                    for field in (
+                        "completed_growth_baseline_subscribers",
+                        "completed_subscribers_change_30d",
+                        "completed_growth_window_days",
+                    )
+                )
         assert captured["views_change_30d"] == fresh_views - 10_000
         assert captured["videos_change_30d"] == fresh_videos - 100
         assert captured["hidden_subscriber_count"] is hidden_subscriber_count
         assert captured["recent_uploads_90d_count"] == 2
         assert captured["recent_uploads_90d_checked_at"] == "2026-12-03T00:00:00+00:00"
-        if not hidden_subscriber_count:
+        if not hidden_subscriber_count and snapshot_age_days >= 30:
             assert (
                 captured["prev_subscribers"] == captured["current_subscribers"] == fresh_subscribers
             )
             assert captured["prev_view_count"] == captured["current_view_count"] == fresh_views
             assert captured["prev_video_count"] == captured["current_video_count"] == fresh_videos
+        elif not hidden_subscriber_count:
+            assert not any(
+                field in captured
+                for field in (
+                    "prev_subscribers",
+                    "prev_view_count",
+                    "prev_video_count",
+                    "prev_snapshot_at",
+                )
+            )
         else:
             assert captured["current_view_count"] == fresh_views
             assert captured["current_video_count"] == fresh_videos
