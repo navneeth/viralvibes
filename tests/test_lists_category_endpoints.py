@@ -300,7 +300,7 @@ def test_get_rising_creators_uses_ranked_rpc_and_preserves_order(monkeypatch):
     client = MagicMock()
     ranked_rows = [
         {
-            "id": "fast-growth",
+            "id": "baseline-equal-current",
             "current_subscribers": 1000,
             "baseline_subscribers": 1000,
             "subscribers_change_30d": 500,
@@ -308,12 +308,19 @@ def test_get_rising_creators_uses_ranked_rpc_and_preserves_order(monkeypatch):
             "growth_rate_30d": 50,
         },
         {
-            "id": "steady-growth",
+            "id": "higher-current",
             "current_subscribers": 12000,
             "baseline_subscribers": 10000,
             "subscribers_change_30d": 500,
             "growth_window_days": 30,
             "growth_rate_30d": 5,
+        },
+        {
+            "id": "missing-current",
+            "baseline_subscribers": 3000,
+            "subscribers_change_30d": 900,
+            "growth_window_days": 30,
+            "growth_rate_30d": 30,
         },
     ]
     rpc = MagicMock(return_value=SimpleNamespace(data=ranked_rows))
@@ -323,11 +330,16 @@ def test_get_rising_creators_uses_ranked_rpc_and_preserves_order(monkeypatch):
     result = db_lists.get_rising_creators(limit=100)
 
     rpc.assert_called_once_with(client, "get_rising_creators", {"p_limit": 100})
-    assert [creator["id"] for creator in result] == ["fast-growth", "steady-growth"]
+    assert [creator["id"] for creator in result] == [
+        "baseline-equal-current",
+        "higher-current",
+        "missing-current",
+    ]
     assert result[0]["_growth_rate"] == 50
     assert result[1]["_growth_rate"] == 5
-    assert result[0]["current_subscribers"] == 1500
+    assert result[0]["current_subscribers"] == 1000
     assert result[1]["current_subscribers"] == 12000
+    assert result[2]["current_subscribers"] == 3900
 
 
 def test_get_rising_creators_caps_rpc_limit(monkeypatch):

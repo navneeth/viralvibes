@@ -1653,7 +1653,7 @@ def get_rising_creators(limit: int = 100) -> RisingCreatorsResult:
                 baseline = int(creator["baseline_subscribers"])
                 gain = int(creator["subscribers_change_30d"])
                 current = creator.get("current_subscribers")
-                if gain > 0 and (current is None or int(current) == baseline):
+                if gain > 0 and current is None:
                     creator["current_subscribers"] = baseline + gain
             except (KeyError, TypeError, ValueError):
                 pass
