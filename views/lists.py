@@ -265,19 +265,11 @@ def _creator_row(
                 ),
                 cls="flex items-center gap-1",
             ),
-            cls="flex-1 min-w-0",
-        ),
-        # Subscribers (always show)
-        Div(
-            Div(
-                Span(
-                    format_number(current_subs),
-                    cls="text-sm font-semibold text-foreground",
-                ),
-                Span("subscribers", cls="text-xs text-muted-foreground"),
-                cls="flex flex-col items-end",
+            Span(
+                f"{format_number(current_subs)} subscribers",
+                cls="text-xs text-muted-foreground",
             ),
-            cls="hidden sm:block shrink-0 w-20 text-right",
+            cls="flex-1 min-w-0 flex flex-col",
         ),
         # Metric column (views/growth/activity)
         Div(

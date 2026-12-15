@@ -1879,10 +1879,10 @@ def lists_global(req, sess):
     body = result.body if isinstance(result, ListsRouteResult) else result
     title = "Global Top YouTube Channels by Subscribers | ViralVibes"
     description = "Browse the top 50, 100, or 500 YouTube channels ranked by subscriber count."
-    page = Titled(
-        title,
-        Container(NavComponent(oauth, req, sess), body),
+    page = (
+        Title(title),
         *page_seo_tags(title, description, "/lists/global"),
+        Container(NavComponent(oauth, req, sess), body),
         footer(),
     )
     return _public_cached_response(sess, page, "no-store" if degraded else _CC_STD)
@@ -1900,10 +1900,10 @@ def lists_rising_stars(req, sess):
         "from a measured baseline at least 30 days old. Eligible channels have at least "
         "50,000 subscribers."
     )
-    page = Titled(
-        title,
-        Container(NavComponent(oauth, req, sess), body),
+    page = (
+        Title(title),
         *page_seo_tags(title, description, "/lists/rising-stars"),
+        Container(NavComponent(oauth, req, sess), body),
         footer(),
     )
     return _public_cached_response(sess, page, "no-store" if degraded else _CC_STD)
