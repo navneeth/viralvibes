@@ -86,17 +86,38 @@ class TestPublicEndpoints:
         assert r.status_code == 200
         assert "ViralVibes" in r.text or "Decode YouTube virality" in r.text
 
+    def test_root_favicon_serves_branded_ico(self, client):
+        response = client.get("/favicon.ico")
+
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("image/vnd.microsoft.icon")
+        assert response.content[:4] == b"\x00\x00\x01\x00"
+
     def test_index_includes_brand_site_and_organization_json_ld(self, client):
         response = client.get("/")
+        head, body = response.text.split("</head>", 1)
         json_ld_blocks = re.findall(
             r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>',
-            response.text,
+            head,
             re.DOTALL,
         )
         structured_data = [json.loads(block) for block in json_ld_blocks]
         website = next(item for item in structured_data if item.get("@type") == "WebSite")
         organization = next(item for item in structured_data if item.get("@type") == "Organization")
 
+        assert response.text.count("<h1") == 1
+        assert 'rel="canonical"' in head
+        assert 'name="description"' in head
+        assert 'property="og:title"' in head
+        assert 'name="twitter:card"' in head
+        assert head.count('type="application/ld+json"') == 2
+        assert "application/ld+json" not in body
+        assert re.search(r'<link\b(?=[^>]*rel="icon")(?=[^>]*href="/favicon\.ico")[^>]*>', head)
+        assert re.search(
+            r'<link\b(?=[^>]*rel="icon")(?=[^>]*href="/static/ViralVibes_Logo\.png")[^>]*>',
+            head,
+        )
+        assert 'rel="apple-touch-icon"' in head
         assert website["name"] == "ViralVibes"
         assert website["url"] == f"{main.SITE_BASE_URL}/"
         assert organization["logo"]["url"] == (f"{main.SITE_BASE_URL}/static/ViralVibes_Logo.png")

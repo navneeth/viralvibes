@@ -30,7 +30,7 @@ from fasthtml.common import RedirectResponse, Response
 from fasthtml.core import HtmxHeaders
 from monsterui.all import *
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.responses import HTMLResponse, StreamingResponse
+from starlette.responses import FileResponse, HTMLResponse, StreamingResponse
 from starlette.responses import Response as StarletteResponse
 
 from auth.auth_service import (
@@ -255,6 +255,9 @@ _APP_META = (
     Meta(name="viewport", content="width=device-width, initial-scale=1.0"),
 )
 _APP_HEAD_LINKS = (
+    Link(rel="icon", href="/favicon.ico"),
+    Link(rel="icon", type="image/png", href="/static/ViralVibes_Logo.png"),
+    Link(rel="apple-touch-icon", href="/static/ViralVibes_Logo.png"),
     Script(
         src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.7/dist/htmx.js",
         integrity="sha384-yWakaGAFicqusuwOYEmoRjLNOC+6OFsdmwC2lbGQaRELtuVEqNzt11c2J711DeCZ",
@@ -612,8 +615,8 @@ _app, rt = fast_app(
     before=_bware,
     title="ViralVibes - YouTube Trends, Decoded",
     static_dir="static",
-    favicon="/static/favicon.ico",
-    apple_touch_icon="/static/favicon.jpeg",
+    favicon="/favicon.ico",
+    apple_touch_icon="/static/ViralVibes_Logo.png",
     meta=[
         {"charset": "UTF-8"},
         {"name": "viewport", "content": "width=device-width, initial-scale=1.0"},
@@ -634,7 +637,7 @@ app = _app  # Vercel will now find 'app' as a FastHTML object, not a tuple
 
 
 # Set the favicon
-app.favicon = "/static/favicon.ico"
+app.favicon = "/favicon.ico"
 
 # ============================================================================
 # STEP 4: Initialize OAuth with the app instance
@@ -682,16 +685,8 @@ def index(req, sess):
         "Discover and vet YouTube creators at scale. Filter by engagement rate, niche, "
         "country and audience quality. Built for brands and agencies."
     )
-    response = Titled(
-        _homepage_title,
-        Container(
-            TopAlertBar(),
-            NavComponent(oauth, req, sess),
-            Container(
-                *sections,
-                cls=f"{ContainerT.xl} uk-container-expand",
-            ),
-        ),
+    response = (
+        Title(_homepage_title),
         Canonical("/"),
         MetaDescription(_homepage_desc),
         *OgTags(title=_homepage_title, description=_homepage_desc, path="/"),
@@ -725,7 +720,18 @@ def index(req, sess):
                 },
             }
         ),
-        footer(),
+        Main(
+            Container(
+                TopAlertBar(),
+                NavComponent(oauth, req, sess),
+                Container(
+                    *sections,
+                    cls=f"{ContainerT.xl} uk-container-expand",
+                ),
+            ),
+            footer(),
+            cls="container",
+        ),
     )
 
     # Cache at the CDN edge for anonymous visitors only.
@@ -3301,6 +3307,18 @@ def admin_outreach_export(req, sess):
 # Static routes are imported from services.sitemap (single source of truth shared
 # with scripts/generate_sitemap.py and verified by scripts/verify_sitemap.py).
 # ============================================================================
+
+
+@rt("/favicon.ico")
+def favicon_ico():
+    return FileResponse("public/favicon.ico", media_type="image/vnd.microsoft.icon")
+
+
+_favicon_route = next(
+    route for route in app.router.routes if getattr(route, "path", None) == "/favicon.ico"
+)
+app.router.routes.remove(_favicon_route)
+app.router.routes.insert(0, _favicon_route)
 
 _SITEMAP_CACHE: dict = {"xml": None, "generated_at": None}
 _SITEMAP_CACHE_TTL = 21_600  # 6 hours — aligns with worker cycle
