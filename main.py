@@ -69,6 +69,7 @@ from constants import (
     CONTACT_EMAIL,
     PLAYLIST_STATS_TABLE,
     PLAYLIST_STEPS_CONFIG,
+    SOCIALS,
     SECTION_BASE,
     SIGNUPS_TABLE,
     SITE_BASE_URL,
@@ -697,12 +698,21 @@ def index(req, sess):
         JsonLd(
             {
                 "@context": "https://schema.org",
+                "@type": "WebSite",
+                "name": "ViralVibes",
+                "url": f"{SITE_BASE_URL}/",
+            }
+        ),
+        JsonLd(
+            {
+                "@context": "https://schema.org",
                 "@type": "Organization",
                 "name": "ViralVibes",
                 "url": SITE_BASE_URL,
+                "sameAs": list(SOCIALS.values()),
                 "logo": {
                     "@type": "ImageObject",
-                    "url": f"{SITE_BASE_URL}/static/favicon.jpeg",
+                    "url": f"{SITE_BASE_URL}/static/ViralVibes_Logo.png",
                 },
                 "description": (
                     "YouTube creator intelligence platform — discover, analyse and rank "
