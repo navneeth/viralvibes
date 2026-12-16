@@ -4270,6 +4270,7 @@ def get_creators(
     *,
     made_for_kids_only: bool = False,
     _include_growth_window: bool = True,
+    language_filter_values: list[str] | None = None,
 ) -> list[dict] | CreatorsResult:
     """
     Fetch creators for frontend display with comprehensive filtering and sorting.
@@ -4292,6 +4293,8 @@ def get_creators(
             - oldest_channel: Oldest/veteran channels (published_at ASC)
         grade_filter: Filter by quality grade (all, A+, A, B+, B, C)
         language_filter: Filter by content language (all, en, ja, es, ko, zh, etc)
+        language_filter_values: Exact default_language values for one language family.
+            When provided, this overrides language_filter with an IN filter.
         activity_filter: Filter by upload frequency
             - all: All creators
             - active: Very active (>5 videos/month)
@@ -4358,6 +4361,7 @@ def get_creators(
         no_extra_filters = (
             grade_filter == "all"
             and language_filter == "all"
+            and not language_filter_values
             and activity_filter == "all"
             and age_filter == "all"
             and country_filter == "all"
@@ -4403,6 +4407,7 @@ def get_creators(
             and not search
             and grade_filter == "all"
             and language_filter == "all"
+            and not language_filter_values
             and activity_filter == "all"
             and age_filter == "all"
             and country_filter == "all"
@@ -4497,7 +4502,9 @@ def get_creators(
             query = query.eq("quality_grade", grade_filter)
 
         # Apply language filter
-        if language_filter and language_filter != "all":
+        if language_filter_values:
+            query = query.in_("default_language", list(dict.fromkeys(language_filter_values)))
+        elif language_filter and language_filter != "all":
             query = query.eq("default_language", language_filter)
 
         # Apply activity filter
@@ -4615,6 +4622,7 @@ def get_creators(
                     sort=sort,
                     grade_filter=grade_filter,
                     language_filter=language_filter,
+                    language_filter_values=language_filter_values,
                     activity_filter=activity_filter,
                     age_filter=age_filter,
                     country_filter=country_filter,

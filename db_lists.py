@@ -1037,6 +1037,20 @@ def merge_language_variants(
     return sorted(merged.items(), key=lambda x: x[1], reverse=True)
 
 
+def get_language_family_codes(language_code: str) -> list[str]:
+    """Return raw language tags that the explorer merges into one base code."""
+    normalized_code = _normalize_language_tag(language_code)
+    if not normalized_code:
+        return []
+
+    codes = dict.fromkeys(
+        str(code).strip()
+        for code, _count in get_top_languages_with_counts(limit=500)
+        if code and _normalize_language_tag(str(code)) == normalized_code
+    )
+    return list(codes) or [str(language_code).strip()]
+
+
 def _count_distinct_languages() -> int:
     """
     Return the cached language count, falling back to a bounded creator scan.

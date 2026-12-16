@@ -164,6 +164,18 @@ class TestBuildSitemapXml:
             entry.find(f"{{{_NS}}}lastmod") is None for entry in root.findall(f"{{{_NS}}}url")
         )
 
+    def test_language_family_codes_match_hub_normalization(self, monkeypatch):
+        import db_lists
+
+        monkeypatch.setattr(
+            db_lists,
+            "get_top_languages_with_counts",
+            lambda *, limit: [("en", 10), ("en-GB", 5), ("iw", 2), ("fr-CA", 1)],
+        )
+
+        assert db_lists.get_language_family_codes("en") == ["en", "en-GB"]
+        assert db_lists.get_language_family_codes("he") == ["iw"]
+
     def test_programmatic_ranking_urls_included(self):
         locs = _parse_locs(build_sitemap_xml())
         assert "https://www.viralvibes.fyi/rankings/gaming/united-states" in locs
@@ -211,9 +223,14 @@ class TestBuildSitemapXml:
 
     def test_sitemap_verifier_accepts_generated_inventory(self, monkeypatch, tmp_path):
         from scripts import verify_sitemap
+        from db_lists import YOUTUBE_TOPIC_CATEGORY_LABELS
 
         sitemap_path = tmp_path / "sitemap.xml"
         robots_path = tmp_path / "robots.txt"
+        monkeypatch.setattr(
+            "services.sitemap.get_top_categories_with_counts",
+            lambda **kwargs: [(category, 1) for category in YOUTUBE_TOPIC_CATEGORY_LABELS],
+        )
         sitemap_path.write_text(build_sitemap_xml(), encoding="utf-8")
         robots_path.write_text(
             "Sitemap: https://www.viralvibes.fyi/sitemap.xml\n",
@@ -223,6 +240,20 @@ class TestBuildSitemapXml:
         monkeypatch.setattr(verify_sitemap, "ROBOTS_PATH", robots_path)
 
         verify_sitemap.main()
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/lists/category/Humour",
+            "/lists/category/humour/",
+            "/lists/language/en/",
+            "/%61nalysis",
+        ],
+    )
+    def test_sitemap_verifier_rejects_noncanonical_paths(self, path):
+        from scripts.verify_sitemap import _is_canonical_path
+
+        assert not _is_canonical_path(path)
 
     def test_standalone_generator_initializes_supabase_before_building(self, monkeypatch, tmp_path):
         from scripts import generate_sitemap
@@ -242,3 +273,26 @@ class TestBuildSitemapXml:
 
         assert generate_sitemap.generate_sitemap() is True
         assert calls == ["init_supabase", "build_sitemap"]
+
+    def test_standalone_generator_rejects_oversized_sitemap_before_write(
+        self, monkeypatch, tmp_path
+    ):
+        from scripts import generate_sitemap
+        import services.sitemap
+
+        monkeypatch.setattr(generate_sitemap, "init_supabase", lambda: object())
+        monkeypatch.setattr(
+            generate_sitemap,
+            "build_sitemap_xml",
+            lambda: (
+                '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                "<url><loc>https://www.viralvibes.fyi/</loc></url></urlset>"
+            ),
+        )
+        monkeypatch.setattr(generate_sitemap, "_PROJECT_ROOT", str(tmp_path))
+        monkeypatch.setattr(services.sitemap, "SITEMAP_MAX_URLS", 0)
+
+        with pytest.raises(ValueError, match="exceeds 0 URLs"):
+            generate_sitemap.generate_sitemap()
+
+        assert not (tmp_path / "public" / "sitemap.xml").exists()

@@ -23,6 +23,8 @@ from services.rankings import iter_ranking_sitemap_paths
 from utils.blog import get_posts
 
 BASE_URL = SITE_BASE_URL
+SITEMAP_MAX_URLS = 50_000
+SITEMAP_MAX_BYTES = 50 * 1024 * 1024
 
 # (path, changefreq, priority)
 STATIC_ROUTES: list[tuple[str, str, str]] = [
@@ -59,6 +61,14 @@ STATIC_ROUTES: list[tuple[str, str, str]] = [
 def _prettify(elem: ET.Element) -> str:
     rough = ET.tostring(elem, "utf-8")
     return minidom.parseString(rough).toprettyxml(indent="  ")
+
+
+def validate_sitemap_limits(url_count: int, xml_size_bytes: int) -> None:
+    """Raise when a generated sitemap exceeds the protocol's single-file limits."""
+    if url_count > SITEMAP_MAX_URLS:
+        raise ValueError(f"Sitemap exceeds {SITEMAP_MAX_URLS} URLs")
+    if xml_size_bytes > SITEMAP_MAX_BYTES:
+        raise ValueError(f"Sitemap exceeds {SITEMAP_MAX_BYTES} bytes")
 
 
 def iter_category_sitemap_paths() -> list[str]:

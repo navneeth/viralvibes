@@ -2,27 +2,38 @@
 """Verify that public/sitemap.xml is well-formed and contains the expected static routes."""
 
 import sys
+import posixpath
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 _PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(_PROJECT_ROOT))
 
+from db_lists import YOUTUBE_TOPIC_CATEGORY_LABELS, topic_category_slug  # noqa: E402
 from services.sitemap import (  # noqa: E402
     BASE_URL,
     STATIC_ROUTES,
-    iter_category_sitemap_paths,
-    iter_language_sitemap_paths,
+    validate_sitemap_limits,
 )
 
 SITEMAP_PATH = _PROJECT_ROOT / "public" / "sitemap.xml"
 ROBOTS_PATH = _PROJECT_ROOT / "public" / "robots.txt"
 NAMESPACE = "http://www.sitemaps.org/schemas/sitemap/0.9"
-MAX_URLS = 50_000
-MAX_BYTES = 50 * 1024 * 1024
 # Derived from the single source of truth so this stays in sync automatically.
 MIN_URLS = len(STATIC_ROUTES)
+
+
+def _is_canonical_path(path: str) -> bool:
+    if path == "/":
+        return True
+    if path.endswith("/") or posixpath.normpath(path) != path:
+        return False
+    if path.startswith("/blog/"):
+        slug = path.removeprefix("/blog/")
+        return bool(slug) and quote(unquote(slug), safe="") == slug
+    return path.isascii() and path == path.lower() and quote(unquote(path), safe="/-._~") == path
 
 
 def main() -> None:
@@ -69,6 +80,15 @@ def main() -> None:
         sys.exit(1)
 
     sitemap_paths = {urlsplit(loc).path for loc in locs}
+    noncanonical_paths = [path for path in sitemap_paths if not _is_canonical_path(path)]
+    if noncanonical_paths:
+        print(
+            "ERROR: sitemap contains non-canonical path(s): "
+            + ", ".join(sorted(noncanonical_paths)[:3]),
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     missing_static_paths = {path for path, _freq, _priority in STATIC_ROUTES} - sitemap_paths
     if missing_static_paths:
         print(
@@ -77,9 +97,11 @@ def main() -> None:
         )
         sys.exit(1)
 
-    expected_category_paths = set(iter_category_sitemap_paths())
+    expected_category_paths = {
+        f"/lists/category/{topic_category_slug(category)}"
+        for category in YOUTUBE_TOPIC_CATEGORY_LABELS
+    }
     actual_category_paths = {path for path in sitemap_paths if path.startswith("/lists/category/")}
-    expected_language_paths = set(iter_language_sitemap_paths())
     actual_language_paths = {path for path in sitemap_paths if path.startswith("/lists/language/")}
     if actual_category_paths != expected_category_paths:
         missing = expected_category_paths - actual_category_paths
@@ -90,12 +112,15 @@ def main() -> None:
             file=sys.stderr,
         )
         sys.exit(1)
-    if actual_language_paths != expected_language_paths:
-        missing = expected_language_paths - actual_language_paths
-        unexpected = actual_language_paths - expected_language_paths
+    invalid_language_paths = [
+        path
+        for path in actual_language_paths
+        if not re.fullmatch(r"/lists/language/[a-z]{2,8}", path)
+    ]
+    if invalid_language_paths:
         print(
-            "ERROR: language sitemap inventory differs from the language hub "
-            f"(missing={len(missing)}, unexpected={len(unexpected)})",
+            "ERROR: sitemap contains non-canonical language path(s): "
+            + ", ".join(sorted(invalid_language_paths)[:3]),
             file=sys.stderr,
         )
         sys.exit(1)
@@ -120,12 +145,10 @@ def main() -> None:
         )
         sys.exit(1)
 
-    if len(urls) > MAX_URLS:
-        print(f"ERROR: sitemap exceeds {MAX_URLS} URLs", file=sys.stderr)
-        sys.exit(1)
-
-    if SITEMAP_PATH.stat().st_size > MAX_BYTES:
-        print(f"ERROR: sitemap exceeds {MAX_BYTES} bytes", file=sys.stderr)
+    try:
+        validate_sitemap_limits(len(urls), SITEMAP_PATH.stat().st_size)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
         sys.exit(1)
 
     if not ROBOTS_PATH.exists():

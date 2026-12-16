@@ -18,6 +18,7 @@ from db_lists import (
     get_country_creators,
     get_country_groups,
     get_language_groups,
+    get_language_family_codes,
     get_lists_meta,
     get_most_active_creators,
     get_new_channels,
@@ -739,6 +740,7 @@ def _fetch_language_page(language_code: str, page: int) -> tuple[list, int, int]
     """
     result = get_creators(
         language_filter=language_code,
+        language_filter_values=get_language_family_codes(language_code),
         sort="subscribers",
         limit=DETAIL_PAGE_LIMIT,
         offset=(page - 1) * DETAIL_PAGE_LIMIT,
