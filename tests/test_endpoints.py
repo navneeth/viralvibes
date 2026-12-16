@@ -9,6 +9,7 @@ Test Organization:
 5. Dashboard (/d/{id})
 """
 
+import json
 import re
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -84,6 +85,22 @@ class TestPublicEndpoints:
         r = client.get("/")
         assert r.status_code == 200
         assert "ViralVibes" in r.text or "Decode YouTube virality" in r.text
+
+    def test_index_includes_brand_site_and_organization_json_ld(self, client):
+        response = client.get("/")
+        json_ld_blocks = re.findall(
+            r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>',
+            response.text,
+            re.DOTALL,
+        )
+        structured_data = [json.loads(block) for block in json_ld_blocks]
+        website = next(item for item in structured_data if item.get("@type") == "WebSite")
+        organization = next(item for item in structured_data if item.get("@type") == "Organization")
+
+        assert website["name"] == "ViralVibes"
+        assert website["url"] == f"{main.SITE_BASE_URL}/"
+        assert organization["logo"]["url"] == (f"{main.SITE_BASE_URL}/static/ViralVibes_Logo.png")
+        assert set(organization["sameAs"]) == set(main.SOCIALS.values())
 
     def test_analysis_page_has_factual_title_and_sign_in_expectation(self, client):
         response = client.get("/analysis")
