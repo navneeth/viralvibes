@@ -22,6 +22,8 @@ _NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
 def isolate_sitemap_sources(monkeypatch):
     monkeypatch.setattr("services.sitemap.get_posts", lambda **kwargs: [])
     monkeypatch.setattr("services.sitemap.get_top_countries_with_counts", lambda **kwargs: [])
+    monkeypatch.setattr("services.sitemap.get_top_categories_with_counts", lambda **kwargs: [])
+    monkeypatch.setattr("services.sitemap.get_top_languages_with_counts", lambda **kwargs: [])
 
 
 def _parse_locs(xml: str) -> list[str]:
@@ -119,6 +121,49 @@ class TestBuildSitemapXml:
 
         assert locs.count("https://www.viralvibes.fyi/lists/country/us") == 1
 
+    def test_category_and_language_list_urls_use_hub_canonicals(self, monkeypatch):
+        monkeypatch.setattr(
+            "services.sitemap.get_top_categories_with_counts",
+            lambda **kwargs: [
+                ("Video game culture", 10),
+                ("Humour", 8),
+                ("Fashion", 6),
+                ("Knowledge", 4),
+                ("Humour", 2),
+            ],
+        )
+        monkeypatch.setattr(
+            "services.sitemap.get_top_languages_with_counts",
+            lambda **kwargs: [("en", 10), ("en-GB", 5), ("iw", 2), ("fr-CA", 1)],
+        )
+
+        locs = _parse_locs(build_sitemap_xml())
+
+        assert {
+            "https://www.viralvibes.fyi/lists/category/video-game-culture",
+            "https://www.viralvibes.fyi/lists/category/humour",
+            "https://www.viralvibes.fyi/lists/category/fashion",
+            "https://www.viralvibes.fyi/lists/category/knowledge",
+        }.issubset(locs)
+        assert all(
+            f"https://www.viralvibes.fyi/lists/category/{alias}" not in locs
+            for alias in ("gaming", "comedy", "beauty", "education")
+        )
+        assert {
+            "https://www.viralvibes.fyi/lists/language/en",
+            "https://www.viralvibes.fyi/lists/language/he",
+            "https://www.viralvibes.fyi/lists/language/fr",
+        }.issubset(locs)
+        assert locs.count("https://www.viralvibes.fyi/lists/category/humour") == 1
+        assert locs.count("https://www.viralvibes.fyi/lists/language/en") == 1
+
+    def test_generated_entries_omit_unverified_lastmod(self):
+        root = ET.fromstring(build_sitemap_xml())
+
+        assert all(
+            entry.find(f"{{{_NS}}}lastmod") is None for entry in root.findall(f"{{{_NS}}}url")
+        )
+
     def test_programmatic_ranking_urls_included(self):
         locs = _parse_locs(build_sitemap_xml())
         assert "https://www.viralvibes.fyi/rankings/gaming/united-states" in locs
@@ -163,6 +208,21 @@ class TestBuildSitemapXml:
 
     def test_output_is_valid_xml(self):
         ET.fromstring(build_sitemap_xml())
+
+    def test_sitemap_verifier_accepts_generated_inventory(self, monkeypatch, tmp_path):
+        from scripts import verify_sitemap
+
+        sitemap_path = tmp_path / "sitemap.xml"
+        robots_path = tmp_path / "robots.txt"
+        sitemap_path.write_text(build_sitemap_xml(), encoding="utf-8")
+        robots_path.write_text(
+            "Sitemap: https://www.viralvibes.fyi/sitemap.xml\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(verify_sitemap, "SITEMAP_PATH", sitemap_path)
+        monkeypatch.setattr(verify_sitemap, "ROBOTS_PATH", robots_path)
+
+        verify_sitemap.main()
 
     def test_standalone_generator_initializes_supabase_before_building(self, monkeypatch, tmp_path):
         from scripts import generate_sitemap

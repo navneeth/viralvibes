@@ -9,10 +9,18 @@ from urllib.parse import urlsplit
 _PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(_PROJECT_ROOT))
 
-from services.sitemap import STATIC_ROUTES  # noqa: E402
+from services.sitemap import (  # noqa: E402
+    BASE_URL,
+    STATIC_ROUTES,
+    iter_category_sitemap_paths,
+    iter_language_sitemap_paths,
+)
 
 SITEMAP_PATH = _PROJECT_ROOT / "public" / "sitemap.xml"
+ROBOTS_PATH = _PROJECT_ROOT / "public" / "robots.txt"
 NAMESPACE = "http://www.sitemaps.org/schemas/sitemap/0.9"
+MAX_URLS = 50_000
+MAX_BYTES = 50 * 1024 * 1024
 # Derived from the single source of truth so this stays in sync automatically.
 MIN_URLS = len(STATIC_ROUTES)
 
@@ -33,15 +41,61 @@ def main() -> None:
 
     root = tree.getroot()
     urls = root.findall(f"{{{NAMESPACE}}}url")
-    sitemap_paths = {
-        urlsplit(loc).path
-        for loc in (url.findtext(f"{{{NAMESPACE}}}loc", "") for url in urls)
-        if loc
-    }
+    locs = [url.findtext(f"{{{NAMESPACE}}}loc", "").strip() for url in urls]
+    if any(not loc for loc in locs):
+        print("ERROR: sitemap contains a URL entry without a loc", file=sys.stderr)
+        sys.exit(1)
+
+    if len(locs) != len(set(locs)):
+        print("ERROR: sitemap contains duplicate loc entries", file=sys.stderr)
+        sys.exit(1)
+
+    invalid_locs = [
+        loc
+        for loc in locs
+        if (
+            urlsplit(loc).scheme != "https"
+            or urlsplit(loc).netloc != "www.viralvibes.fyi"
+            or urlsplit(loc).query
+            or urlsplit(loc).fragment
+        )
+    ]
+    if invalid_locs:
+        print(
+            "ERROR: sitemap contains non-canonical or parameterized URL(s): "
+            + ", ".join(invalid_locs[:3]),
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    sitemap_paths = {urlsplit(loc).path for loc in locs}
     missing_static_paths = {path for path, _freq, _priority in STATIC_ROUTES} - sitemap_paths
     if missing_static_paths:
         print(
             "ERROR: sitemap is missing static route(s): " + ", ".join(sorted(missing_static_paths)),
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    expected_category_paths = set(iter_category_sitemap_paths())
+    actual_category_paths = {path for path in sitemap_paths if path.startswith("/lists/category/")}
+    expected_language_paths = set(iter_language_sitemap_paths())
+    actual_language_paths = {path for path in sitemap_paths if path.startswith("/lists/language/")}
+    if actual_category_paths != expected_category_paths:
+        missing = expected_category_paths - actual_category_paths
+        unexpected = actual_category_paths - expected_category_paths
+        print(
+            "ERROR: category sitemap inventory differs from the category hub "
+            f"(missing={len(missing)}, unexpected={len(unexpected)})",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    if actual_language_paths != expected_language_paths:
+        missing = expected_language_paths - actual_language_paths
+        unexpected = actual_language_paths - expected_language_paths
+        print(
+            "ERROR: language sitemap inventory differs from the language hub "
+            f"(missing={len(missing)}, unexpected={len(unexpected)})",
             file=sys.stderr,
         )
         sys.exit(1)
@@ -62,6 +116,25 @@ def main() -> None:
     if len(urls) < MIN_URLS:
         print(
             f"ERROR: expected at least {MIN_URLS} URLs, got {len(urls)}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    if len(urls) > MAX_URLS:
+        print(f"ERROR: sitemap exceeds {MAX_URLS} URLs", file=sys.stderr)
+        sys.exit(1)
+
+    if SITEMAP_PATH.stat().st_size > MAX_BYTES:
+        print(f"ERROR: sitemap exceeds {MAX_BYTES} bytes", file=sys.stderr)
+        sys.exit(1)
+
+    if not ROBOTS_PATH.exists():
+        print(f"ERROR: {ROBOTS_PATH} not found", file=sys.stderr)
+        sys.exit(1)
+    sitemap_directive = f"Sitemap: {BASE_URL}/sitemap.xml"
+    if sitemap_directive not in ROBOTS_PATH.read_text(encoding="utf-8").splitlines():
+        print(
+            f"ERROR: robots.txt is missing {sitemap_directive}",
             file=sys.stderr,
         )
         sys.exit(1)
