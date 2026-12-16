@@ -2,19 +2,38 @@
 """Verify that public/sitemap.xml is well-formed and contains the expected static routes."""
 
 import sys
+import posixpath
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 _PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(_PROJECT_ROOT))
 
-from services.sitemap import STATIC_ROUTES  # noqa: E402
+from db_lists import YOUTUBE_TOPIC_CATEGORY_LABELS, topic_category_slug  # noqa: E402
+from services.sitemap import (  # noqa: E402
+    BASE_URL,
+    STATIC_ROUTES,
+    validate_sitemap_limits,
+)
 
 SITEMAP_PATH = _PROJECT_ROOT / "public" / "sitemap.xml"
+ROBOTS_PATH = _PROJECT_ROOT / "public" / "robots.txt"
 NAMESPACE = "http://www.sitemaps.org/schemas/sitemap/0.9"
 # Derived from the single source of truth so this stays in sync automatically.
 MIN_URLS = len(STATIC_ROUTES)
+
+
+def _is_canonical_path(path: str) -> bool:
+    if path == "/":
+        return True
+    if path.endswith("/") or posixpath.normpath(path) != path:
+        return False
+    if path.startswith("/blog/"):
+        slug = path.removeprefix("/blog/")
+        return bool(slug) and quote(unquote(slug), safe="") == slug
+    return path.isascii() and path == path.lower() and quote(unquote(path), safe="/-._~") == path
 
 
 def main() -> None:
@@ -33,15 +52,75 @@ def main() -> None:
 
     root = tree.getroot()
     urls = root.findall(f"{{{NAMESPACE}}}url")
-    sitemap_paths = {
-        urlsplit(loc).path
-        for loc in (url.findtext(f"{{{NAMESPACE}}}loc", "") for url in urls)
-        if loc
-    }
+    locs = [url.findtext(f"{{{NAMESPACE}}}loc", "").strip() for url in urls]
+    if any(not loc for loc in locs):
+        print("ERROR: sitemap contains a URL entry without a loc", file=sys.stderr)
+        sys.exit(1)
+
+    if len(locs) != len(set(locs)):
+        print("ERROR: sitemap contains duplicate loc entries", file=sys.stderr)
+        sys.exit(1)
+
+    invalid_locs = [
+        loc
+        for loc in locs
+        if (
+            urlsplit(loc).scheme != "https"
+            or urlsplit(loc).netloc != "www.viralvibes.fyi"
+            or urlsplit(loc).query
+            or urlsplit(loc).fragment
+        )
+    ]
+    if invalid_locs:
+        print(
+            "ERROR: sitemap contains non-canonical or parameterized URL(s): "
+            + ", ".join(invalid_locs[:3]),
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    sitemap_paths = {urlsplit(loc).path for loc in locs}
+    noncanonical_paths = [path for path in sitemap_paths if not _is_canonical_path(path)]
+    if noncanonical_paths:
+        print(
+            "ERROR: sitemap contains non-canonical path(s): "
+            + ", ".join(sorted(noncanonical_paths)[:3]),
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     missing_static_paths = {path for path, _freq, _priority in STATIC_ROUTES} - sitemap_paths
     if missing_static_paths:
         print(
             "ERROR: sitemap is missing static route(s): " + ", ".join(sorted(missing_static_paths)),
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    expected_category_paths = {
+        f"/lists/category/{topic_category_slug(category)}"
+        for category in YOUTUBE_TOPIC_CATEGORY_LABELS
+    }
+    actual_category_paths = {path for path in sitemap_paths if path.startswith("/lists/category/")}
+    actual_language_paths = {path for path in sitemap_paths if path.startswith("/lists/language/")}
+    if actual_category_paths != expected_category_paths:
+        missing = expected_category_paths - actual_category_paths
+        unexpected = actual_category_paths - expected_category_paths
+        print(
+            "ERROR: category sitemap inventory differs from the category hub "
+            f"(missing={len(missing)}, unexpected={len(unexpected)})",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    invalid_language_paths = [
+        path
+        for path in actual_language_paths
+        if not re.fullmatch(r"/lists/language/[a-z]{2,8}", path)
+    ]
+    if invalid_language_paths:
+        print(
+            "ERROR: sitemap contains non-canonical language path(s): "
+            + ", ".join(sorted(invalid_language_paths)[:3]),
             file=sys.stderr,
         )
         sys.exit(1)
@@ -62,6 +141,23 @@ def main() -> None:
     if len(urls) < MIN_URLS:
         print(
             f"ERROR: expected at least {MIN_URLS} URLs, got {len(urls)}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    try:
+        validate_sitemap_limits(len(urls), SITEMAP_PATH.stat().st_size)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+    if not ROBOTS_PATH.exists():
+        print(f"ERROR: {ROBOTS_PATH} not found", file=sys.stderr)
+        sys.exit(1)
+    sitemap_directive = f"Sitemap: {BASE_URL}/sitemap.xml"
+    if sitemap_directive not in ROBOTS_PATH.read_text(encoding="utf-8").splitlines():
+        print(
+            f"ERROR: robots.txt is missing {sitemap_directive}",
             file=sys.stderr,
         )
         sys.exit(1)

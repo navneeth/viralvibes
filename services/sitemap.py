@@ -8,16 +8,23 @@ they are serialised to XML. Consumed by:
 """
 
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
 from urllib.parse import quote, urljoin
 from xml.dom import minidom
 
 from constants import SITE_BASE_URL
-from db_lists import get_top_countries_with_counts
+from db_lists import (
+    get_top_categories_with_counts,
+    get_top_countries_with_counts,
+    get_top_languages_with_counts,
+    merge_language_variants,
+    topic_category_slug,
+)
 from services.rankings import iter_ranking_sitemap_paths
 from utils.blog import get_posts
 
 BASE_URL = SITE_BASE_URL
+SITEMAP_MAX_URLS = 50_000
+SITEMAP_MAX_BYTES = 50 * 1024 * 1024
 
 # (path, changefreq, priority)
 STATIC_ROUTES: list[tuple[str, str, str]] = [
@@ -56,6 +63,35 @@ def _prettify(elem: ET.Element) -> str:
     return minidom.parseString(rough).toprettyxml(indent="  ")
 
 
+def validate_sitemap_limits(url_count: int, xml_size_bytes: int) -> None:
+    """Raise when a generated sitemap exceeds the protocol's single-file limits."""
+    if url_count > SITEMAP_MAX_URLS:
+        raise ValueError(f"Sitemap exceeds {SITEMAP_MAX_URLS} URLs")
+    if xml_size_bytes > SITEMAP_MAX_BYTES:
+        raise ValueError(f"Sitemap exceeds {SITEMAP_MAX_BYTES} bytes")
+
+
+def iter_category_sitemap_paths() -> list[str]:
+    """Return canonical category detail paths linked from the category hub."""
+    paths = dict.fromkeys(
+        f"/lists/category/{slug}"
+        for category, _count in get_top_categories_with_counts(limit=2000)
+        if (slug := topic_category_slug(category))
+    )
+    return list(paths)
+
+
+def iter_language_sitemap_paths() -> list[str]:
+    """Return normalized language detail paths linked from the language hub."""
+    languages = merge_language_variants(get_top_languages_with_counts(limit=500))
+    paths = dict.fromkeys(
+        f"/lists/language/{language_code.lower()}"
+        for language_code, _count in languages
+        if language_code and language_code.strip()
+    )
+    return list(paths)
+
+
 def build_sitemap_xml() -> str:
     """Build and return the complete sitemap XML string.
 
@@ -65,13 +101,11 @@ def build_sitemap_xml() -> str:
     currently lead guests to authentication, so creator URLs stay out until
     public profile access is restored.
     """
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     urlset = ET.Element("urlset", xmlns="http://www.sitemaps.org/schemas/sitemap/0.9")
 
     for path, changefreq, priority in STATIC_ROUTES:
         url_el = ET.SubElement(urlset, "url")
         ET.SubElement(url_el, "loc").text = urljoin(BASE_URL, path)
-        ET.SubElement(url_el, "lastmod").text = today
         ET.SubElement(url_el, "changefreq").text = changefreq
         ET.SubElement(url_el, "priority").text = priority
 
@@ -83,7 +117,12 @@ def build_sitemap_xml() -> str:
     for country_code in country_codes:
         url_el = ET.SubElement(urlset, "url")
         ET.SubElement(url_el, "loc").text = urljoin(BASE_URL, f"/lists/country/{country_code}")
-        ET.SubElement(url_el, "lastmod").text = today
+        ET.SubElement(url_el, "changefreq").text = "weekly"
+        ET.SubElement(url_el, "priority").text = "0.6"
+
+    for path in (*iter_category_sitemap_paths(), *iter_language_sitemap_paths()):
+        url_el = ET.SubElement(urlset, "url")
+        ET.SubElement(url_el, "loc").text = urljoin(BASE_URL, path)
         ET.SubElement(url_el, "changefreq").text = "weekly"
         ET.SubElement(url_el, "priority").text = "0.6"
 
@@ -96,7 +135,6 @@ def build_sitemap_xml() -> str:
     for path in iter_ranking_sitemap_paths():
         url_el = ET.SubElement(urlset, "url")
         ET.SubElement(url_el, "loc").text = urljoin(BASE_URL, path)
-        ET.SubElement(url_el, "lastmod").text = today
         ET.SubElement(url_el, "changefreq").text = "weekly"
         ET.SubElement(url_el, "priority").text = "0.7"
 

@@ -80,6 +80,29 @@ def _ranking_req(*, query_params=None, session=None, category_slug=None, country
     return req
 
 
+def test_language_detail_fetch_includes_regional_language_codes(monkeypatch):
+    captured = {}
+
+    monkeypatch.setattr(
+        lists_routes,
+        "get_language_family_codes",
+        lambda language_code: [language_code, f"{language_code}-GB"],
+    )
+
+    def fake_get_creators(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(creators=[{"id": "creator-1"}], total_count=21)
+
+    monkeypatch.setattr(lists_routes, "get_creators", fake_get_creators)
+
+    creators, total_count, total_pages = lists_routes._fetch_language_page("en", 2)
+
+    assert creators == [{"id": "creator-1"}]
+    assert total_count == 21
+    assert total_pages == 2
+    assert captured["language_filter_values"] == ["en", "en-GB"]
+
+
 def test_get_top_categories_with_counts_projects_onto_fixed_taxonomy(monkeypatch):
     monkeypatch.setattr(db_lists, "_top_categories_cache", None)  # bypass process-level cache
     monkeypatch.setattr(

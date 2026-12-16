@@ -55,7 +55,7 @@ class _SpyQuery:
             return self
 
         def _fluent(*_a, **_kw):
-            if name == "eq":
+            if name in {"eq", "in_"}:
                 self._spy.setdefault("filters", []).append((name, _a, _kw))
             return self
 
@@ -220,6 +220,66 @@ def test_added_filters_do_not_regress_default(spy_supabase):
 
     assert spy_supabase.get("executed")
     assert spy_supabase["count"] == "estimated"
+
+
+def test_language_family_filter_uses_exact_in_values(spy_supabase):
+    from db import get_creators
+
+    get_creators(
+        language_filter="en",
+        language_filter_values=["en", "en-GB", "en-IN"],
+        limit=50,
+    )
+
+    assert (
+        "in_",
+        ("default_language", ["en", "en-GB", "en-IN"]),
+        {},
+    ) in spy_supabase["filters"]
+
+
+def test_language_family_filter_disables_unfiltered_search_shortcut(spy_supabase, monkeypatch):
+    from db import get_creators
+
+    ranked_search_calls = []
+    monkeypatch.setattr(
+        "db._get_ranked_creator_search",
+        lambda **kwargs: ranked_search_calls.append(kwargs) or (False, None),
+    )
+
+    get_creators(
+        search="music",
+        language_filter="all",
+        language_filter_values=["en", "en-GB"],
+        limit=50,
+    )
+
+    assert not ranked_search_calls
+    assert (
+        "in_",
+        ("default_language", ["en", "en-GB"]),
+        {},
+    ) in spy_supabase["filters"]
+
+
+def test_language_family_filter_disables_category_count_shortcut(spy_supabase, monkeypatch):
+    from db import get_creators
+
+    mv_count_calls = []
+    monkeypatch.setattr(
+        "db._get_category_count_from_mv",
+        lambda category: mv_count_calls.append(category) or 10,
+    )
+
+    get_creators(
+        return_count=True,
+        category_filter="Music",
+        language_filter="all",
+        language_filter_values=["en", "en-GB"],
+        limit=50,
+    )
+
+    assert not mv_count_calls
 
 
 def test_made_for_kids_filter_uses_boolean_column(spy_supabase):
