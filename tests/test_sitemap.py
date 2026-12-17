@@ -183,6 +183,7 @@ class TestBuildSitemapXml:
     def test_earnings_methodology_url_is_included(self):
         locs = _parse_locs(build_sitemap_xml())
         assert "https://www.viralvibes.fyi/methodology" in locs
+        assert "https://www.viralvibes.fyi/sponsor-rates" in locs
 
     def test_comparison_pages_are_included_once(self):
         locs = _parse_locs(build_sitemap_xml())
@@ -196,6 +197,12 @@ class TestBuildSitemapXml:
             assert locs.count(f"https://www.viralvibes.fyi{path}") == 1
         assert "https://www.viralvibes.fyi/lists/global" in locs
         assert "https://www.viralvibes.fyi/lists/rising-stars" in locs
+
+    def test_generated_sitemap_contains_sponsor_rates(self):
+        sitemap_path = Path(__file__).parents[1] / "public" / "sitemap.xml"
+        locs = _parse_locs(sitemap_path.read_text(encoding="utf-8"))
+
+        assert "https://www.viralvibes.fyi/sponsor-rates" in locs
 
     def test_live_sitemap_route_includes_comparison_pages(self, monkeypatch):
         from starlette.testclient import TestClient

@@ -69,6 +69,7 @@ AUTH_SKIP_ROUTE_PATTERNS: list[str] = [
     r"/creators/@",
     "/lists",
     r"/lists/.*",
+    "/sponsor-rates",
     "/analysis",
     "/about",
     "/contact",

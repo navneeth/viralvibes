@@ -164,7 +164,12 @@ def test_comparison_pages_are_session_independent_and_cacheable(path):
     assert f'/login?return_url={quote(path, safe="")}' in anonymous.text
     assert f'/signup?return_url={quote(path, safe="")}' in anonymous.text
     assert f'rel="canonical" href="https://www.viralvibes.fyi{path}"' in anonymous.text
-    assert "coming soon" in anonymous.text.lower()
+    if path in {"/vs/modash", "/vs/channel-crawler"}:
+        assert "coming soon" not in anonymous.text.lower()
+        assert 'name="robots" content="index, follow"' in anonymous.text
+        assert 'type="application/ld+json"' in anonymous.text
+    else:
+        assert "coming soon" in anonymous.text.lower()
     assert 'src="/static/lists_shots_so.png"' in anonymous.text
     assert 'alt="ViralVibes creator lists"' in anonymous.text
     assert "noindex" not in anonymous.headers.get("x-robots-tag", "").lower()
