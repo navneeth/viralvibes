@@ -218,6 +218,7 @@ from views.monetization_checker import (
     monetization_pending,
     monetization_result,
 )
+from views.sponsor_rates import sponsor_rates_content
 from services.monetization_checker import (
     MonetizationLookupError,
     StudioMetrics,
@@ -1875,6 +1876,24 @@ def lists(req, sess):
         Container(
             NavComponent(oauth, req, sess),
             page_content,
+            Section(
+                H2("Creator campaign research", cls="text-xl font-semibold text-foreground mb-2"),
+                P(
+                    "Review creator asking-rate data or compare creator-research platforms.",
+                    cls="text-sm text-muted-foreground mb-4",
+                ),
+                Div(
+                    A("Sponsor rates", href="/sponsor-rates", cls="text-primary underline"),
+                    A("ViralVibes vs Modash", href="/vs/modash", cls="text-primary underline"),
+                    A(
+                        "ViralVibes vs ChannelCrawler",
+                        href="/vs/channel-crawler",
+                        cls="text-primary underline",
+                    ),
+                    cls="flex flex-wrap gap-x-5 gap-y-2",
+                ),
+                cls="max-w-5xl mx-auto px-4 py-8 border-t border-border",
+            ),
         ),
         *page_seo_tags(_lists_title, _lists_desc, "/lists"),
         footer(),
@@ -2787,6 +2806,59 @@ def pricing(req, sess):
     return _public_cached_response(sess, page, _CC_STD)
 
 
+@rt("/sponsor-rates")
+def sponsor_rates(req, sess):
+    """Static, public sponsor-rate reference page."""
+    title = "YouTube Creator Sponsorship Rates | ViralVibes"
+    description = (
+        "Review USD asking-rate medians by YouTube creator tier from a supplied snapshot. "
+        "Figures are asking rates, not closed prices."
+    )
+    page = (
+        Title(title),
+        *page_seo_tags(title, description, "/sponsor-rates"),
+        Meta(name="robots", content="index, follow"),
+        JsonLd(
+            {
+                "@context": "https://schema.org",
+                "@type": "WebPage",
+                "name": title,
+                "description": description,
+                "url": f"{SITE_BASE_URL}/sponsor-rates",
+            }
+        ),
+        JsonLd(
+            {
+                "@context": "https://schema.org",
+                "@type": "Dataset",
+                "name": "ViralVibes YouTube creator sponsorship asking-rate benchmark",
+                "description": (
+                    "A summary of reported YouTube creator sponsorship asking rates by creator "
+                    "size and niche. Values shown are a November 2026 snapshot; source data "
+                    "and some aggregates are pending verification."
+                ),
+                "url": f"{SITE_BASE_URL}/sponsor-rates",
+                "temporalCoverage": "2026-11",
+                "variableMeasured": [
+                    "Asking median in USD by creator size",
+                    "Asking rate by niche",
+                    "Closed-price observations",
+                ],
+            }
+        ),
+        Container(
+            NavComponent(oauth, req, sess),
+            sponsor_rates_content(),
+            cls=ContainerT.xl,
+        ),
+        footer(responsive=True),
+    )
+    response = HTMLResponse(_render_page(page, include_landing_script=False))
+    response.headers["Cache-Control"] = "private, no-store" if _is_authenticated(sess) else _CC_BLOG
+    response.headers["Vary"] = "Cookie"
+    return response
+
+
 @rt("/terms")
 def terms(req, sess):
     """Terms of Service — public route."""
@@ -3072,9 +3144,27 @@ def _comparison_page(slug: str, canonical_path: str, req, sess):
     if post is None:
         return _branded_not_found_response(req, sess)
     title = f"{post.title} | ViralVibes"
+    is_published_comparison = slug in {"modash", "channel-crawler"}
+    indexable_tags = (
+        (
+            Meta(name="robots", content="index, follow"),
+            JsonLd(
+                {
+                    "@context": "https://schema.org",
+                    "@type": "WebPage",
+                    "name": title,
+                    "description": post.excerpt,
+                    "url": f"{SITE_BASE_URL}{canonical_path}",
+                }
+            ),
+        )
+        if is_published_comparison
+        else ()
+    )
     page = (
         Title(title),
         *page_seo_tags(title, post.excerpt, canonical_path),
+        *indexable_tags,
         Main(
             Container(
                 NavComponent(oauth, return_url=canonical_path),
@@ -3094,7 +3184,21 @@ def _comparison_page(slug: str, canonical_path: str, req, sess):
                         if post.excerpt
                         else None
                     ),
-                    from_md(post.content),
+                    Div(from_md(post.content), cls="max-w-full overflow-x-auto"),
+                    (
+                        A(
+                            "View ViralVibes pricing",
+                            href="/pricing",
+                            cls=(
+                                "inline-flex min-h-11 items-center justify-center rounded-md "
+                                "bg-red-600 px-5 py-3 text-sm font-semibold text-white "
+                                "hover:bg-red-700 focus-visible:outline focus-visible:outline-2 "
+                                "focus-visible:outline-offset-2 focus-visible:outline-red-600 mt-5"
+                            ),
+                        )
+                        if is_published_comparison
+                        else None
+                    ),
                     cls="max-w-3xl mx-auto px-4 py-10",
                 ),
                 cls=ContainerT.xl,

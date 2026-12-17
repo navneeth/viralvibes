@@ -1,3 +1,5 @@
+import json
+import re
 from datetime import datetime, timezone
 from unittest.mock import Mock
 
@@ -76,6 +78,69 @@ def test_comparison_content_can_be_replaced_and_unknown_slugs_are_not_published(
     assert 'src="/static/comparison-example.webp"' in response.text
     assert client.get("/vs/alternatives").status_code == 404
     assert client.get("/vs/social-blade").status_code == 404
+
+
+@pytest.mark.parametrize("path", ["/vs/modash", "/vs/channel-crawler"])
+def test_published_comparisons_are_sourced_and_indexable(path):
+    response = TestClient(main.app).get(path, follow_redirects=False)
+
+    assert response.status_code == 200
+    assert "coming soon" not in response.text.lower()
+    assert response.text.count("<h1") == 1
+    assert f'rel="canonical" href="https://www.viralvibes.fyi{path}"' in response.text
+    assert 'name="robots" content="index, follow"' in response.text
+    assert 'type="application/ld+json"' in response.text
+    assert 'src="/static/lists_shots_so.png"' in response.text
+    scripts = re.findall(
+        r'<script type="application/ld\+json">(.*?)</script>', response.text, flags=re.DOTALL
+    )
+    assert any(json.loads(script)["@type"] == "WebPage" for script in scripts)
+    assert "https://www.modash.io/pricing" in response.text or path == "/vs/channel-crawler"
+    assert "https://channelcrawler.com/pricing" in response.text or path == "/vs/modash"
+    assert 'href="/methodology"' in response.text
+    assert 'href="/pricing"' in response.text
+    assert "min-h-11" in response.text
+
+
+def test_sponsor_rates_is_static_public_and_indexable():
+    response = TestClient(main.app).get("/sponsor-rates", follow_redirects=False)
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == main._CC_BLOG
+    assert response.text.count("<h1") == 1
+    assert 'rel="canonical" href="https://www.viralvibes.fyi/sponsor-rates"' in response.text
+    assert 'name="robots" content="index, follow"' in response.text
+    assert "YouTube creator sponsorship asking rates" in response.text
+    assert "556" in response.text and "386" in response.text and "16" in response.text
+    assert "530 asking + 6 closed = 536" in response.text
+    assert "20 cards are not explained by that split" in response.text
+    assert response.text.count("Pending") >= 10
+    assert "Asking rates are not closed prices" in response.text
+    assert all(f"${rate:,}" in response.text for rate in (365, 1500, 2000, 5000, 6250))
+    assert 'href="/contact"' in response.text
+    assert "stripe.com" not in response.text.lower()
+    assert 'src="/js/index.js"' not in response.text
+    scripts = re.findall(
+        r'<script type="application/ld\+json">(.*?)</script>', response.text, flags=re.DOTALL
+    )
+    webpage = next(json.loads(script) for script in scripts if '"@type":"WebPage"' in script)
+    assert webpage["url"] == "https://www.viralvibes.fyi/sponsor-rates"
+    dataset = next(json.loads(script) for script in scripts if '"@type":"Dataset"' in script)
+    assert dataset["temporalCoverage"] == "2026-11"
+    assert 'href="/alternatives"' in response.text
+    assert 'href="/vs/modash"' not in response.text
+    assert 'href="/vs/channel-crawler"' not in response.text
+
+
+def test_lists_links_to_marketing_pages(monkeypatch):
+    from fasthtml.common import P
+
+    monkeypatch.setattr(main, "lists_route", lambda req: P("Lists content"))
+    response = TestClient(main.app).get("/lists")
+
+    assert response.status_code == 200
+    for path in ("/sponsor-rates", "/vs/modash", "/vs/channel-crawler"):
+        assert f'href="{path}"' in response.text
 
 
 @pytest.mark.parametrize("path", ["/vs/not-a-comparison", "/route-that-does-not-exist"])

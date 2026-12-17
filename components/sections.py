@@ -776,15 +776,17 @@ def FooterLinkGroup(title: str, links: list[tuple[str, str]]) -> Div:
         links: List of (label, href) tuples.
     """
     return DivVStacked(
-        H4(title, cls="font-semibold text-sm mb-3"),
+        H4(title, cls="font-semibold text-sm mb-3 whitespace-nowrap"),
         *[
             A(
                 label,
                 href=href,
-                cls=TextT.muted + " text-sm hover:text-foreground transition-colors",
+                cls=TextT.muted
+                + " block text-sm leading-6 whitespace-normal break-normal hover:text-foreground transition-colors",
             )
             for label, href in links
         ],
+        cls="min-w-0",
     )
 
 
@@ -835,9 +837,15 @@ def _SocialIcon(
 
 def footer(*, responsive: bool = False):
     def spaced_row(*children):
-        if responsive:
-            return Div(*children, cls="flex justify-between items-center flex-wrap gap-4")
-        return DivFullySpaced(*children)
+        breakpoint = "sm" if responsive else "md"
+        return Div(
+            *children,
+            cls=(
+                "flex flex-col items-start gap-5 "
+                f"{breakpoint}:flex-row {breakpoint}:items-center "
+                f"{breakpoint}:justify-between"
+            ),
+        )
 
     product: list[tuple[str, str]] = [
         ("Creators", "/creators"),
@@ -845,6 +853,10 @@ def footer(*, responsive: bool = False):
         ("Analyze", "/analysis"),
         ("Pricing", "/pricing"),
         ("Monetization Checker", "/tools/youtube-monetization-checker"),
+    ]
+    research: list[tuple[str, str]] = [
+        ("Sponsor rates", "/sponsor-rates"),
+        ("Comparisons", "/alternatives"),
     ]
     company: list[tuple[str, str]] = [
         ("About", "/about"),
@@ -858,7 +870,7 @@ def footer(*, responsive: bool = False):
         ("Cookie Settings", "#cookie-settings"),
     ]
 
-    return Container(cls="uk-background-muted py-12")(
+    return Container(cls="uk-background-muted py-8 sm:py-12")(
         styled_div(
             # ── Top row: brand + socials ──────────────────────────────
             spaced_row(
@@ -885,14 +897,16 @@ def footer(*, responsive: bool = False):
             ),
             DividerLine(),
             # ── Link columns ─────────────────────────────────────────
-            spaced_row(
+            Div(
                 FooterLinkGroup("Product", product),
+                FooterLinkGroup("Research", research),
                 FooterLinkGroup("Company", company),
                 FooterLinkGroup("Legal", legal),
+                cls="grid grid-cols-2 gap-x-6 gap-y-8 md:grid-cols-4 md:gap-x-8",
             ),
             DividerLine(),
             P("© 2026 ViralVibes. All rights reserved.", cls=TextT.lead + TextT.sm),
-            cls="space-y-8 p-8",
+            cls="space-y-8 px-5 py-8 sm:p-8",
         )
     )
 
