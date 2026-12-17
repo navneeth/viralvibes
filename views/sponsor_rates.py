@@ -30,9 +30,11 @@ def sponsor_rates_content() -> Main:
             Th(tier, scope="row", cls="px-4 py-3 text-left font-semibold"),
             Td(_money(median), cls="px-4 py-3 text-right tabular-nums whitespace-nowrap"),
             Td(
-                f"{_money(low)} - {_money(high)}"
-                if low is not None and high is not None
-                else "Pending",
+                (
+                    f"{_money(low)} - {_money(high)}"
+                    if low is not None and high is not None
+                    else "Pending"
+                ),
                 cls="px-4 py-3 text-right text-muted-foreground whitespace-nowrap",
             ),
             Td(
@@ -134,7 +136,10 @@ def sponsor_rates_content() -> Main:
                 cls="mb-12",
             ),
             Section(
-                H2("Asking medians by creator size", cls="text-xl font-semibold text-foreground mb-2"),
+                H2(
+                    "Asking medians by creator size",
+                    cls="text-xl font-semibold text-foreground mb-2",
+                ),
                 P(
                     "USD per sponsorship. Middle-50% ranges and tier sample counts are not "
                     "available in this mockup.",
@@ -174,7 +179,10 @@ def sponsor_rates_content() -> Main:
                 cls="mb-14",
             ),
             Section(
-                H2("Asking rates and closed prices", cls="text-xl font-semibold text-foreground mb-2"),
+                H2(
+                    "Asking rates and closed prices",
+                    cls="text-xl font-semibold text-foreground mb-2",
+                ),
                 P(
                     "The supplied summary reports 530 asking cards and 6 closed-price records. "
                     "Six closed observations are too few to present as a market benchmark.",
@@ -183,7 +191,10 @@ def sponsor_rates_content() -> Main:
                 Div(
                     *[
                         Div(
-                            Strong(f"{count:,}", cls="block text-2xl font-bold tabular-nums text-foreground"),
+                            Strong(
+                                f"{count:,}",
+                                cls="block text-2xl font-bold tabular-nums text-foreground",
+                            ),
                             Span(label, cls="mt-1 block text-sm text-muted-foreground"),
                             cls="border border-border p-4",
                         )
@@ -195,7 +206,10 @@ def sponsor_rates_content() -> Main:
                     cls="grid grid-cols-1 gap-3 sm:grid-cols-2",
                 ),
                 Aside(
-                    Strong("Count reconciliation needed", cls="block font-semibold text-foreground mb-1"),
+                    Strong(
+                        "Count reconciliation needed",
+                        cls="block font-semibold text-foreground mb-1",
+                    ),
                     P(
                         f"The supplied total is {SPONSOR_BENCHMARK_CARDS} cards, while "
                         f"{SPONSOR_ASKING_CARDS} asking + {SPONSOR_CLOSED_CARDS} closed = "
