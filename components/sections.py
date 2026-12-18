@@ -856,7 +856,8 @@ def footer(*, responsive: bool = False):
     ]
     research: list[tuple[str, str]] = [
         ("Sponsor rates", "/sponsor-rates"),
-        ("Comparisons", "/alternatives"),
+        ("Vs Modash", "/vs/modash"),
+        ("Vs ChannelCrawler", "/vs/channel-crawler"),
     ]
     company: list[tuple[str, str]] = [
         ("About", "/about"),

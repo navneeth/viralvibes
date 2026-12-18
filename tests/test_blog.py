@@ -110,13 +110,65 @@ def test_sponsor_rates_is_static_public_and_indexable():
     assert response.text.count("<h1") == 1
     assert 'rel="canonical" href="https://www.viralvibes.fyi/sponsor-rates"' in response.text
     assert 'name="robots" content="index, follow"' in response.text
-    assert "YouTube creator sponsorship asking rates" in response.text
-    assert "556" in response.text and "386" in response.text and "16" in response.text
-    assert "530 asking + 6 closed = 536" in response.text
-    assert "20 cards are not explained by that split" in response.text
-    assert response.text.count("Pending") >= 10
-    assert "Asking rates are not closed prices" in response.text
-    assert all(f"${rate:,}" in response.text for rate in (365, 1500, 2000, 5000, 6250))
+    assert "What YouTube creators ask for sponsorships" in response.text
+    assert (
+        "510 published asking rates from 357 creators, captured November 2026. "
+        "Asking rates are not closed prices; only 6 closed deals are in the set."
+    ) in response.text
+    assert "556" not in response.text and "386" not in response.text
+    assert "Pending" not in response.text and "mockup" not in response.text.lower()
+    for row in (
+        "Nano (Under 10K)",
+        "$450",
+        "$242 - $1,100",
+        "46",
+        "Micro (10K-100K)",
+        "$1,500",
+        "$750 - $2,600",
+        "103",
+        "Mid (100K-500K)",
+        "$2,000",
+        "$975 - $4,375",
+        "66",
+        "Macro (500K-1M)",
+        "$5,000",
+        "$2,200 - $10,000",
+        "17",
+        "Mega (1M+)",
+        "$11,750",
+        "$5,250 - $26,625",
+        "18",
+    ):
+        assert row in response.text
+    for niche, median, sample_count in (
+        ("Design", "$2,175", 10),
+        ("Business", "$2,000", 21),
+        ("Tech", "$1,500", 82),
+        ("Gaming", "$700", 19),
+        ("Education", "$600", 17),
+        ("Finance", "$540", 20),
+        ("Home", "$500", 11),
+        ("Automotive", "$475", 16),
+        ("Food", "$400", 15),
+        ("Music", "$400", 10),
+        ("Lifestyle", "$350", 16),
+        ("Beauty", "$350", 15),
+        ("Travel", "$275", 12),
+        ("Comedy", "$250", 15),
+        ("Fitness", "$225", 15),
+        ("Sports", "$150", 11),
+    ):
+        assert f"{niche} (n={sample_count})" in response.text
+        assert median in response.text
+    assert "250 of 510 rows" in response.text
+    assert "about 4.5 times inside one tier" in response.text
+    assert "about 14 times" in response.text
+    assert "subscriber count known for about half rows" in response.text
+    assert "some kits dated 2020 to 2023 flagged in source file" in response.text
+    assert "Niches n under 10 suppressed. Formats mixed." in response.text
+    assert "Passionfroot" in response.text and "$1,000 - $4,375" in response.text
+    assert "Collabstr" in response.text and "$150 - $600" in response.text
+    assert "benchmark-v2.csv recomputed December 17, 2026" in response.text
     assert 'href="/contact"' in response.text
     assert "stripe.com" not in response.text.lower()
     assert 'src="/js/index.js"' not in response.text
@@ -127,9 +179,8 @@ def test_sponsor_rates_is_static_public_and_indexable():
     assert webpage["url"] == "https://www.viralvibes.fyi/sponsor-rates"
     dataset = next(json.loads(script) for script in scripts if '"@type":"Dataset"' in script)
     assert dataset["temporalCoverage"] == "2026-11"
-    assert 'href="/alternatives"' in response.text
-    assert 'href="/vs/modash"' not in response.text
-    assert 'href="/vs/channel-crawler"' not in response.text
+    assert 'href="/vs/modash"' in response.text
+    assert 'href="/vs/channel-crawler"' in response.text
 
 
 def test_lists_links_to_marketing_pages(monkeypatch):
