@@ -2809,10 +2809,10 @@ def pricing(req, sess):
 @rt("/sponsor-rates")
 def sponsor_rates(req, sess):
     """Static, public sponsor-rate reference page."""
-    title = "YouTube Creator Sponsorship Rates | ViralVibes"
+    title = "YouTube Creator Sponsorship Asking Rates | ViralVibes"
     description = (
-        "Review USD asking-rate medians by YouTube creator tier from a supplied snapshot. "
-        "Figures are asking rates, not closed prices."
+        "Review November 2026 YouTube creator sponsorship asking-rate medians by size and niche. "
+        "Published asks are not closed prices."
     )
     page = (
         Title(title),
@@ -2833,9 +2833,9 @@ def sponsor_rates(req, sess):
                 "@type": "Dataset",
                 "name": "ViralVibes YouTube creator sponsorship asking-rate benchmark",
                 "description": (
-                    "A summary of reported YouTube creator sponsorship asking rates by creator "
-                    "size and niche. Values shown are a November 2026 snapshot; source data "
-                    "and some aggregates are pending verification."
+                    "510 published YouTube creator sponsorship asking rates from 357 creators, "
+                    "captured November 2026. Asking rates are not closed prices; only 6 closed "
+                    "deals are in the set."
                 ),
                 "url": f"{SITE_BASE_URL}/sponsor-rates",
                 "temporalCoverage": "2026-11",
