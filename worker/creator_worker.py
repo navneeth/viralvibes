@@ -98,6 +98,8 @@ MAX_RUNTIME = int(os.getenv("CREATOR_WORKER_MAX_RUNTIME", "3600"))
 MAX_RETRY_ATTEMPTS = CREATOR_WORKER_MAX_RETRIES
 RETRY_BACKOFF_BASE = CREATOR_WORKER_RETRY_BASE
 SYNC_TIMEOUT = int(os.getenv("CREATOR_WORKER_SYNC_TIMEOUT", "30"))  # Timeout per sync
+MAX_CREATOR_ENGAGEMENT_SCORE = 999.99
+MAX_POSTGRES_INTEGER = 2_147_483_647
 EMPTY_QUEUE_BACKOFF_BASE = int(
     os.getenv("CREATOR_WORKER_EMPTY_BACKOFF_BASE", "30")
 )  # Start at 30s when queue is empty
@@ -2076,6 +2078,7 @@ def _update_creator_snapshot(
 ):
     """Write a creator snapshot only if it is newer than the stored sync."""
     snapshot_iso = snapshot_started_at.isoformat()
+    payload = _prepare_creator_snapshot_payload(payload)
     return (
         supabase_client.table(CREATOR_TABLE)
         .update(payload, returning="representation")
@@ -2083,6 +2086,43 @@ def _update_creator_snapshot(
         .or_(f"last_synced_at.is.null,last_synced_at.lt.{snapshot_iso}")
         .execute()
     )
+
+
+def _prepare_creator_snapshot_payload(payload: dict) -> dict:
+    """Normalize external text and bound metrics to the current DB column types."""
+    sanitized = _strip_nul_characters(payload)
+    bounds = {
+        "engagement_score": MAX_CREATOR_ENGAGEMENT_SCORE,
+        "avg_views_10": MAX_POSTGRES_INTEGER,
+        "avg_likes_10": MAX_POSTGRES_INTEGER,
+        "avg_comments_10": MAX_POSTGRES_INTEGER,
+    }
+    for column, maximum in bounds.items():
+        value = sanitized.get(column)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > maximum:
+            logger.warning(
+                "Clamping creator metric %s from %s to %s to fit its database column",
+                column,
+                value,
+                maximum,
+            )
+            sanitized[column] = maximum
+    return sanitized
+
+
+def _strip_nul_characters(value):
+    """Remove PostgreSQL-incompatible NUL characters from persisted API text."""
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, dict):
+        return {
+            _strip_nul_characters(key): _strip_nul_characters(item) for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_strip_nul_characters(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_strip_nul_characters(item) for item in value)
+    return value
 
 
 def _banner_image_update(channel_data: dict) -> dict:

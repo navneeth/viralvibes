@@ -312,6 +312,7 @@ class TestListPageTitleCounts:
         from fasthtml.common import Div, H1
 
         monkeypatch.setattr(main, "NavComponent", lambda *_args, **_kwargs: Div())
+        monkeypatch.setattr(main, "_resolve_strict_category_slug", lambda _slug: ("Gaming", False))
         monkeypatch.setattr(
             main,
             "category_detail_route",
