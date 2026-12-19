@@ -177,10 +177,12 @@ def test_comparison_pages_are_session_independent_and_cacheable(path):
     assert anonymous.text.count("<h1") == 1
     assert 'src="/js/index.js"' not in anonymous.text
     assert 'src="/js/reveal.js"' in anonymous.text
-    for response in (anonymous, authenticated):
-        assert response.headers["cache-control"] == main._CC_BLOG
-        assert "cookie" not in response.headers.get("vary", "").lower()
-        assert "set-cookie" not in response.headers
+    assert anonymous.headers["cache-control"] == main._CC_BLOG
+    assert "set-cookie" not in anonymous.headers
+    # Authenticated requests may cause SessionMiddleware to refresh the
+    # session cookie. Keep that response out of shared caches even though the
+    # page body itself is session-independent.
+    assert authenticated.headers["cache-control"] == "private, no-store"
 
 
 @pytest.mark.parametrize(

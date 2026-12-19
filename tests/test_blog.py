@@ -118,26 +118,23 @@ def test_sponsor_rates_is_static_public_and_indexable():
     assert "556" not in response.text and "386" not in response.text
     assert "Pending" not in response.text and "mockup" not in response.text.lower()
     for row in (
-        "Nano (Under 10K)",
-        "$450",
-        "$242 - $1,100",
-        "46",
-        "Micro (10K-100K)",
-        "$1,500",
-        "$750 - $2,600",
-        "103",
-        "Mid (100K-500K)",
-        "$2,000",
-        "$975 - $4,375",
-        "66",
-        "Macro (500K-1M)",
-        "$5,000",
-        "$2,200 - $10,000",
-        "17",
-        "Mega (1M+)",
-        "$11,750",
-        "$5,250 - $26,625",
-        "18",
+        "Asking rates by creator size",
+        "Nano",
+        "Under 10K",
+        "$450 median · n=46",
+        "Middle 50%: $242–$1,100",
+        "Micro",
+        "$1,500 median · n=103",
+        "Middle 50%: $750–$2,600",
+        "Mid",
+        "$2,000 median · n=66",
+        "Middle 50%: $975–$4,375",
+        "Macro",
+        "$5,000 median · n=17",
+        "Middle 50%: $2,200–$10,000",
+        "Mega",
+        "$11,750 median · n=18",
+        "Middle 50%: $5,250–$26,625",
     ):
         assert row in response.text
     for niche, median, sample_count in (
@@ -158,17 +155,23 @@ def test_sponsor_rates_is_static_public_and_indexable():
         ("Fitness", "$225", 15),
         ("Sports", "$150", 11),
     ):
-        assert f"{niche} (n={sample_count})" in response.text
-        assert median in response.text
+        assert niche in response.text
+        assert f"{median} asking median · n={sample_count}" in response.text
     assert "250 of 510 rows" in response.text
     assert "about 4.5 times inside one tier" in response.text
-    assert "about 14 times" in response.text
-    assert "subscriber count known for about half rows" in response.text
-    assert "some kits dated 2020 to 2023 flagged in source file" in response.text
-    assert "Niches n under 10 suppressed. Formats mixed." in response.text
+    assert "Subscriber count was known for 250 of 510 rows" in response.text
+    assert "Some media kits date from 2020 to 2023" in response.text
+    assert "niches with fewer than 10 observations are suppressed" in response.text
     assert "Passionfroot" in response.text and "$1,000 - $4,375" in response.text
     assert "Collabstr" in response.text and "$150 - $600" in response.text
     assert "benchmark-v2.csv recomputed December 17, 2026" in response.text
+    assert "External context for the benchmarks" in response.text
+    assert "Influencer Advisory 2026 YouTube Creator Rates Report" in response.text
+    assert "Collabstr 2026 Influencer Marketing Report" in response.text
+    assert "References" in response.text
+    assert response.text.count('href="/lists/category/') == 11
+    assert 'href="/lists/category/sports-game"' not in response.text
+    assert 'href="/lists/category/fashion"' not in response.text
     assert 'href="/contact"' in response.text
     assert "stripe.com" not in response.text.lower()
     assert 'src="/js/index.js"' not in response.text
