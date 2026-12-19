@@ -307,6 +307,25 @@ class TestListPageTitleCounts:
         assert r.status_code == 200
         assert "1,500" in r.text
 
+    def test_category_page_has_one_visible_heading(self, client, monkeypatch):
+        """SEO title belongs in the document head; the page content owns the H1."""
+        from fasthtml.common import Div, H1
+
+        monkeypatch.setattr(main, "NavComponent", lambda *_args, **_kwargs: Div())
+        monkeypatch.setattr(
+            main,
+            "category_detail_route",
+            lambda req, slug: (Div(H1("Gaming creators")), 120),
+        )
+        response = client.get("/lists/category/video-game-culture")
+
+        assert response.status_code == 200
+        assert response.text.lower().count("<h1") == 1
+        assert (
+            "<title>Top Gaming YouTube Channels (120 channels) | ViralVibes</title>"
+            in response.text
+        )
+
     def test_category_title_omits_suffix_when_count_zero(self, client, monkeypatch):
         """Category title must NOT include '(0 channels)' when route returns 0."""
         monkeypatch.setattr(main, "category_detail_route", lambda req, slug: ("", 0))

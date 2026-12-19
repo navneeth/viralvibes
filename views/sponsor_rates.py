@@ -6,9 +6,9 @@ from fasthtml.common import *
 
 SPONSOR_RATE_ROWS = (
     ("Nano", "Under 10K", 450, 242, 1100, 46),
-    ("Micro", "10K-100K", 1500, 750, 2600, 103),
-    ("Mid", "100K-500K", 2000, 975, 4375, 66),
-    ("Macro", "500K-1M", 5000, 2200, 10000, 17),
+    ("Micro", "10K–100K", 1500, 750, 2600, 103),
+    ("Mid", "100K–500K", 2000, 975, 4375, 66),
+    ("Macro", "500K–1M", 5000, 2200, 10000, 17),
     ("Mega", "1M+", 11750, 5250, 26625, 18),
 )
 
@@ -24,9 +24,7 @@ SPONSOR_NICHE_ROWS = (
     ("Food", 400, 15, "/lists/category/food", None),
     ("Music", 400, 10, "/lists/category/music", None),
     ("Lifestyle", 350, 16, "/lists/category/lifestyle-sociology", None),
-    # The aggregate CSV maps Beauty to Fashion, which is too broad to present
-    # as an equivalent niche; keep it unlinked.
-    ("Beauty", 350, 15, None, None),
+    ("Beauty", 350, 15, "/lists/category/fashion", "Fashion"),
     ("Travel", 275, 12, "/lists/category/tourism", "Tourism"),
     ("Comedy", 250, 15, "/lists/category/humour", None),
     ("Fitness", 225, 15, "/lists/category/physical-fitness", None),
@@ -45,6 +43,11 @@ SPONSOR_KNOWN_SIZE_ROWS = sum(row[5] for row in SPONSOR_RATE_ROWS)
 SPONSOR_CAPTURE_MONTH = "November 2026"
 SPONSOR_CAPTURE_DATE = "November 27, 2026"
 SPONSOR_RECOMPUTED_DATE = "December 17, 2026"
+_SOURCE_LINK_CLS = (
+    "text-foreground underline decoration-muted-foreground underline-offset-4 "
+    "hover:text-red-600 focus-visible:outline focus-visible:outline-2 "
+    "focus-visible:outline-offset-2 focus-visible:outline-red-600"
+)
 
 
 def _money(value: int) -> str:
@@ -129,13 +132,19 @@ def sponsor_rates_content() -> Main:
     marketplace_rows = [
         Tr(
             Th(
-                A(source, href=url, target="_blank", rel="noopener noreferrer"),
+                A(
+                    source,
+                    href=url,
+                    target="_blank",
+                    rel="noopener noreferrer",
+                    cls=_SOURCE_LINK_CLS,
+                ),
                 scope="row",
                 cls="px-2 py-3 text-left font-semibold sm:px-4",
             ),
             Td(_money(median), cls="px-2 py-3 text-right tabular-nums sm:px-4"),
             Td(
-                f"{_money(low)} - {_money(high)}",
+                f"{_money(low)}–{_money(high)}",
                 cls="px-2 py-3 text-right tabular-nums sm:px-4",
             ),
             Td(str(sample_count), cls="px-2 py-3 text-right tabular-nums sm:px-4"),
@@ -200,7 +209,7 @@ def sponsor_rates_content() -> Main:
                         for value, label in (
                             (SPONSOR_ASKING_RATES, "published asking rates"),
                             (SPONSOR_CREATORS, "creators"),
-                            (len(SPONSOR_NICHE_ROWS), "niches (n >= 10)"),
+                            (len(SPONSOR_NICHE_ROWS), "niches (n of 10 or more)"),
                             ("Nov 27, 2026", "captured"),
                         )
                     ],
@@ -407,6 +416,7 @@ def sponsor_rates_content() -> Main:
                             href="https://www.passionfroot.me/creators",
                             target="_blank",
                             rel="noopener noreferrer",
+                            cls=_SOURCE_LINK_CLS,
                         ),
                         cls="mb-3",
                     ),
@@ -417,11 +427,18 @@ def sponsor_rates_content() -> Main:
                             href="https://collabstr.com/influencers",
                             target="_blank",
                             rel="noopener noreferrer",
+                            cls=_SOURCE_LINK_CLS,
                         ),
                         cls="mb-3",
                     ),
                     Li(
-                        "Category pages linked from the chart are ViralVibes creator lists; category counts are shown on the lists categories page.",
+                        "Category pages linked from the chart are ViralVibes creator lists; category counts are shown on the ",
+                        A(
+                            "lists categories page",
+                            href="/lists/categories",
+                            cls=_SOURCE_LINK_CLS,
+                        ),
+                        ".",
                         cls="mb-3",
                     ),
                     Li(
@@ -429,21 +446,25 @@ def sponsor_rates_content() -> Main:
                     ),
                     Li(
                         "Independent context: Influencer Advisory's 2026 report reports a $300 median (n=12) and $88–$662 middle half for under-10K integration quotes. Its sample is email quotes for integrations; ViralVibes Nano includes mixed formats.",
+                        " ",
                         A(
                             "Read the report",
                             href="https://influenceradvisory.com/creator-rates-report/",
                             target="_blank",
                             rel="noopener noreferrer",
+                            cls=_SOURCE_LINK_CLS,
                         ),
                         cls="mb-3",
                     ),
                     Li(
                         "Collabstr's 2026 report: YouTube averages are $311 per posted package and $255 per completed collaboration, across 472,000+ packages and 21,000 collaborations. These are averages, not medians.",
+                        " ",
                         A(
                             "Read the report",
                             href="https://collabstr.com/2026-influencer-marketing-report",
                             target="_blank",
                             rel="noopener noreferrer",
+                            cls=_SOURCE_LINK_CLS,
                         ),
                     ),
                     cls="list-decimal space-y-1 pl-5 text-sm leading-relaxed text-muted-foreground",

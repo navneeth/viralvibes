@@ -121,6 +121,7 @@ def test_sponsor_rates_is_static_public_and_indexable():
         "Asking rates by creator size",
         "Nano",
         "Under 10K",
+        "10K–100K",
         "$450 median · n=46",
         "Middle 50%: $242–$1,100",
         "Micro",
@@ -162,16 +163,23 @@ def test_sponsor_rates_is_static_public_and_indexable():
     assert "Subscriber count was known for 250 of 510 rows" in response.text
     assert "Some media kits date from 2020 to 2023" in response.text
     assert "niches with fewer than 10 observations are suppressed" in response.text
-    assert "Passionfroot" in response.text and "$1,000 - $4,375" in response.text
-    assert "Collabstr" in response.text and "$150 - $600" in response.text
+    assert "Passionfroot" in response.text and "$1,000–$4,375" in response.text
+    assert "Collabstr" in response.text and "$150–$600" in response.text
     assert "benchmark-v2.csv recomputed December 17, 2026" in response.text
     assert "External context for the benchmarks" in response.text
     assert "Influencer Advisory 2026 YouTube Creator Rates Report" in response.text
     assert "Collabstr 2026 Influencer Marketing Report" in response.text
     assert "References" in response.text
-    assert response.text.count('href="/lists/category/') == 11
+    assert response.text.count('href="/lists/category/') == 12
     assert 'href="/lists/category/sports-game"' not in response.text
-    assert 'href="/lists/category/fashion"' not in response.text
+    assert 'href="/lists/category/fashion"' in response.text
+    assert "Beauty (Fashion)" in response.text
+    assert "niches (n of 10 or more)" in response.text
+    assert "n >= 10" not in response.text
+    assert 'href="/lists/categories"' in response.text
+    assert "formats. Read" not in response.text
+    assert "medians. Read" not in response.text
+    assert response.text.count('class="text-foreground underline decoration-muted-foreground') >= 5
     assert 'href="/contact"' in response.text
     assert "stripe.com" not in response.text.lower()
     assert 'src="/js/index.js"' not in response.text

@@ -2093,13 +2093,14 @@ def lists_category_detail(req, sess, category_slug: str):
         f"Browse the top {display_name} YouTube creators, ranked by subscriber count. "
         "Discover channels, engagement rates and contact info."
     )
-    page = Titled(
-        _title,
+    page = (
+        Title(_title),
+        *page_seo_tags(_title, _desc, f"/lists/category/{category_slug}"),
         Container(
             NavComponent(oauth, req, sess),
             page_content,
         ),
-        *page_seo_tags(_title, _desc, f"/lists/category/{category_slug}"),
+        footer(),
     )
     return _public_cached_response(sess, page, _CC_STD)
 
