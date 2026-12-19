@@ -716,6 +716,72 @@ def test_creator_snapshot_update_rejects_older_syncs(monkeypatch):
     query.execute.assert_called_once_with()
 
 
+def test_creator_snapshot_update_strips_nul_characters_from_nested_text(monkeypatch):
+    import worker.creator_worker as creator_worker
+
+    query = MagicMock()
+    query.update.return_value = query
+    query.eq.return_value = query
+    query.or_.return_value = query
+    query.execute.return_value = SimpleNamespace(data=[{}])
+    client = MagicMock()
+    client.table.return_value = query
+    monkeypatch.setattr(creator_worker, "supabase_client", client)
+    payload = {
+        "channel_name": "A\x00B",
+        "recent_upload": {"title": "C\x00D"},
+        "recent_videos": [{"title": "E\x00F"}],
+    }
+
+    creator_worker._update_creator_snapshot(
+        "creator-1", payload, datetime(2026, 10, 23, tzinfo=timezone.utc)
+    )
+
+    query.update.assert_called_once_with(
+        {
+            "channel_name": "AB",
+            "recent_upload": {"title": "CD"},
+            "recent_videos": [{"title": "EF"}],
+        },
+        returning="representation",
+    )
+    assert payload["channel_name"] == "A\x00B"
+
+
+def test_creator_snapshot_update_bounds_metrics_to_database_column_capacity(monkeypatch):
+    import worker.creator_worker as creator_worker
+
+    query = MagicMock()
+    query.update.return_value = query
+    query.eq.return_value = query
+    query.or_.return_value = query
+    query.execute.return_value = SimpleNamespace(data=[{}])
+    client = MagicMock()
+    client.table.return_value = query
+    monkeypatch.setattr(creator_worker, "supabase_client", client)
+    payload = {
+        "engagement_score": 1200.0,
+        "avg_views_10": 3_798_861_828,
+        "avg_likes_10": 3_000_000_000,
+        "avg_comments_10": 2_500_000_000,
+    }
+
+    creator_worker._update_creator_snapshot(
+        "creator-1", payload, datetime(2026, 10, 23, tzinfo=timezone.utc)
+    )
+
+    query.update.assert_called_once_with(
+        {
+            "engagement_score": 999.99,
+            "avg_views_10": 2_147_483_647,
+            "avg_likes_10": 2_147_483_647,
+            "avg_comments_10": 2_147_483_647,
+        },
+        returning="representation",
+    )
+    assert payload["engagement_score"] == 1200.0
+
+
 def test_sync_job_stops_when_another_worker_claimed_it(monkeypatch):
     import worker.creator_worker as creator_worker
 
