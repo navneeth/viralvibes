@@ -3206,9 +3206,12 @@ def _comparison_page(slug: str, canonical_path: str, req, sess):
             footer(responsive=True),
         ),
     )
-    return HTMLResponse(
-        _render_page(page, include_landing_script=False), headers={"Cache-Control": _CC_BLOG}
-    )
+    response = HTMLResponse(_render_page(page, include_landing_script=False))
+    # This page is rendered identically for every session, but SessionMiddleware
+    # may still refresh an authenticated visitor's cookie. Do not let a response
+    # carrying that cookie enter a shared cache.
+    response.headers["Cache-Control"] = "private, no-store" if _is_authenticated(sess) else _CC_BLOG
+    return response
 
 
 @rt("/alternatives")
