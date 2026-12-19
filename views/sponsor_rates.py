@@ -13,22 +13,24 @@ SPONSOR_RATE_ROWS = (
 )
 
 SPONSOR_NICHE_ROWS = (
-    ("Design", 2175, 10),
-    ("Business", 2000, 21),
-    ("Tech", 1500, 82),
-    ("Gaming", 700, 19),
-    ("Education", 600, 17),
-    ("Finance", 540, 20),
-    ("Home", 500, 11),
-    ("Automotive", 475, 16),
-    ("Food", 400, 15),
-    ("Music", 400, 10),
-    ("Lifestyle", 350, 16),
-    ("Beauty", 350, 15),
-    ("Travel", 275, 12),
-    ("Comedy", 250, 15),
-    ("Fitness", 225, 15),
-    ("Sports", 150, 11),
+    ("Design", 2175, 10, None, None),
+    ("Business", 2000, 21, "/lists/category/business", None),
+    ("Tech", 1500, 82, "/lists/category/technology", None),
+    ("Gaming", 700, 19, "/lists/category/video-game-culture", None),
+    ("Education", 600, 17, "/lists/category/knowledge", "Knowledge"),
+    ("Finance", 540, 20, None, None),
+    ("Home", 500, 11, None, None),
+    ("Automotive", 475, 16, "/lists/category/vehicle", "Vehicle"),
+    ("Food", 400, 15, "/lists/category/food", None),
+    ("Music", 400, 10, "/lists/category/music", None),
+    ("Lifestyle", 350, 16, "/lists/category/lifestyle-sociology", None),
+    # The aggregate CSV maps Beauty to Fashion, which is too broad to present
+    # as an equivalent niche; keep it unlinked.
+    ("Beauty", 350, 15, None, None),
+    ("Travel", 275, 12, "/lists/category/tourism", "Tourism"),
+    ("Comedy", 250, 15, "/lists/category/humour", None),
+    ("Fitness", 225, 15, "/lists/category/physical-fitness", None),
+    ("Sports", 150, 11, None, None),
 )
 
 MARKETPLACE_RATE_ROWS = (
@@ -41,6 +43,7 @@ SPONSOR_CREATORS = 357
 SPONSOR_CLOSED_CARDS = 6
 SPONSOR_KNOWN_SIZE_ROWS = sum(row[5] for row in SPONSOR_RATE_ROWS)
 SPONSOR_CAPTURE_MONTH = "November 2026"
+SPONSOR_CAPTURE_DATE = "November 27, 2026"
 SPONSOR_RECOMPUTED_DATE = "December 17, 2026"
 
 
@@ -49,62 +52,93 @@ def _money(value: int) -> str:
 
 
 def sponsor_rates_content() -> Main:
-    rows = [
-        Tr(
-            Th(
-                f"{tier} ({size})",
-                scope="row",
-                cls="px-4 py-3 text-left font-semibold whitespace-nowrap",
-            ),
-            Td(_money(median), cls="px-4 py-3 text-right tabular-nums whitespace-nowrap"),
-            Td(
-                f"{_money(low)} - {_money(high)}",
-                cls="px-4 py-3 text-right tabular-nums whitespace-nowrap",
-            ),
-            Td(str(sample_count), cls="px-4 py-3 text-right tabular-nums whitespace-nowrap"),
-            cls="border-t border-border",
-        )
-        for tier, size, median, low, high, sample_count in SPONSOR_RATE_ROWS
-    ]
-    max_niche_value = max(value for _name, value, _sample_count in SPONSOR_NICHE_ROWS)
-    niche_rows = [
+    max_tier_value = max(value for _tier, _size, value, _low, _high, _n in SPONSOR_RATE_ROWS)
+    tier_rows = [
         Li(
             Div(
-                Span(
-                    f"{name} (n={sample_count})",
-                    cls="w-32 shrink-0 whitespace-nowrap text-sm font-medium text-foreground",
+                Div(
+                    Span(tier, cls="block text-sm font-semibold text-foreground"),
+                    Span(size, cls="block text-xs text-muted-foreground"),
                 ),
                 Div(
                     Div(
-                        cls="h-3 rounded-sm bg-red-600",
-                        style=f"width: {value / max_niche_value * 100:.1f}%",
+                        cls="h-2.5 rounded-full bg-red-600",
+                        style=f"width: {median / max_tier_value * 100:.1f}%",
                         aria_hidden="true",
                     ),
-                    cls="h-3 flex-1 overflow-hidden rounded-sm bg-muted",
+                    cls="col-span-2 h-2.5 w-full overflow-hidden rounded-full bg-muted md:col-span-1",
                 ),
-                Span(
-                    f"${value:,}",
-                    cls="w-20 shrink-0 whitespace-nowrap text-right text-sm tabular-nums text-foreground",
+                Div(
+                    Span(
+                        f"{_money(median)} median · n={sample_count}",
+                        cls="block text-xs font-medium tabular-nums text-foreground sm:text-sm",
+                    ),
+                    Span(
+                        f"Middle 50%: {_money(low)}–{_money(high)}",
+                        cls="block text-xs tabular-nums text-muted-foreground",
+                    ),
+                    cls="col-span-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 md:col-span-1 md:block md:text-right",
                 ),
-                cls="flex items-center gap-3",
+                cls="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 md:grid-cols-[8rem_minmax(0,1fr)_15rem] md:gap-5",
             ),
-            cls="py-2",
+            cls="py-4",
         )
-        for name, value, sample_count in SPONSOR_NICHE_ROWS
+        for tier, size, median, low, high, sample_count in SPONSOR_RATE_ROWS
+    ]
+    max_niche_value = max(
+        value for _name, value, _sample_count, _href, _alias in SPONSOR_NICHE_ROWS
+    )
+    niche_rows = [
+        Li(
+            Div(
+                Div(
+                    (
+                        A(
+                            f"{name}{f' ({category_alias})' if category_alias else ''}",
+                            href=category_href,
+                            cls="text-sm font-medium text-foreground underline decoration-muted-foreground underline-offset-4 hover:text-red-600",
+                        )
+                        if category_href
+                        else Span(
+                            name,
+                            cls="text-sm font-medium text-foreground",
+                        )
+                    ),
+                    Div(
+                        Div(
+                            cls="h-3 rounded-sm bg-red-600",
+                            style=f"width: {value / max_niche_value * 100:.1f}%",
+                            aria_hidden="true",
+                        ),
+                        cls="col-span-2 h-3 w-full min-w-0 overflow-hidden rounded-sm bg-muted sm:col-span-1",
+                    ),
+                    Span(
+                        f"${value:,} asking median · n={sample_count}",
+                        cls="col-span-2 text-xs tabular-nums text-muted-foreground sm:col-span-1 sm:text-right sm:text-sm",
+                    ),
+                    cls=(
+                        "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 "
+                        "md:grid-cols-[12rem_minmax(0,1fr)_14rem] md:gap-3"
+                    ),
+                ),
+                cls="py-3",
+            ),
+        )
+        for name, value, sample_count, category_href, category_alias in SPONSOR_NICHE_ROWS
     ]
     marketplace_rows = [
         Tr(
             Th(
                 A(source, href=url, target="_blank", rel="noopener noreferrer"),
                 scope="row",
-                cls="px-4 py-3 text-left font-semibold whitespace-nowrap",
+                cls="px-2 py-3 text-left font-semibold sm:px-4",
             ),
-            Td(_money(median), cls="px-4 py-3 text-right tabular-nums whitespace-nowrap"),
+            Td(_money(median), cls="px-2 py-3 text-right tabular-nums sm:px-4"),
             Td(
                 f"{_money(low)} - {_money(high)}",
-                cls="px-4 py-3 text-right tabular-nums whitespace-nowrap",
+                cls="px-2 py-3 text-right tabular-nums sm:px-4",
             ),
-            Td(str(sample_count), cls="px-4 py-3 text-right tabular-nums whitespace-nowrap"),
+            Td(str(sample_count), cls="px-2 py-3 text-right tabular-nums sm:px-4"),
             cls="border-t border-border",
         )
         for source, url, median, low, high, sample_count in MARKETPLACE_RATE_ROWS
@@ -114,7 +148,7 @@ def sponsor_rates_content() -> Main:
         Div(
             Section(
                 P(
-                    "VIRALVIBES BENCHMARK · UPDATED DECEMBER 2026",
+                    f"VIRALVIBES BENCHMARK · LAST UPDATED {SPONSOR_RECOMPUTED_DATE.upper()}",
                     cls="text-xs font-semibold tracking-widest text-red-600 mb-4",
                 ),
                 H1(
@@ -167,7 +201,7 @@ def sponsor_rates_content() -> Main:
                             (SPONSOR_ASKING_RATES, "published asking rates"),
                             (SPONSOR_CREATORS, "creators"),
                             (len(SPONSOR_NICHE_ROWS), "niches (n >= 10)"),
-                            ("Nov 2026", "captured"),
+                            ("Nov 27, 2026", "captured"),
                         )
                     ],
                     cls="grid grid-cols-2 gap-x-4 border-y border-border sm:grid-cols-4",
@@ -176,41 +210,25 @@ def sponsor_rates_content() -> Main:
             ),
             Section(
                 H2(
-                    "Asking medians by creator size",
+                    "Asking rates by creator size",
                     cls="text-xl font-semibold text-foreground mb-2",
                 ),
                 P(
                     f"USD asking rates. Subscriber count was known for {SPONSOR_KNOWN_SIZE_ROWS} "
-                    f"of {SPONSOR_ASKING_RATES} rows; this table is that subset and includes all formats.",
+                    f"of {SPONSOR_ASKING_RATES} rows; bars show each tier median, with its middle-50% range and sample count. All formats are included.",
                     cls="text-sm text-muted-foreground mb-5",
                 ),
-                Div(
-                    Table(
-                        Thead(
-                            Tr(
-                                Th(
-                                    "Creator tier",
-                                    scope="col",
-                                    cls="px-4 py-3 text-left whitespace-nowrap",
-                                ),
-                                Th(
-                                    "Asking median",
-                                    scope="col",
-                                    cls="px-4 py-3 text-right whitespace-nowrap",
-                                ),
-                                Th(
-                                    "Middle-50% range",
-                                    scope="col",
-                                    cls="px-4 py-3 text-right whitespace-nowrap",
-                                ),
-                                Th("n", scope="col", cls="px-4 py-3 text-right whitespace-nowrap"),
-                            ),
-                            cls="bg-muted text-sm",
-                        ),
-                        Tbody(*rows, cls="text-sm"),
-                        cls="w-full min-w-[640px] border-collapse text-sm",
-                    ),
-                    cls="max-w-full overflow-x-auto border border-border rounded-md",
+                P(
+                    f"Captured {SPONSOR_CAPTURE_DATE}; recomputed {SPONSOR_RECOMPUTED_DATE}.",
+                    cls="text-xs text-muted-foreground mb-3",
+                ),
+                Ol(
+                    *tier_rows,
+                    cls="divide-y divide-border rounded-lg border border-border px-4 sm:px-5",
+                ),
+                P(
+                    "Bar lengths scale to the highest tier asking median ($11,750). Tiers are grouped by subscriber count; individual creators are not priced by this chart.",
+                    cls="mt-3 text-xs text-muted-foreground",
                 ),
                 Aside(
                     Strong("One tier, wide spread", cls="block font-semibold text-foreground mb-1"),
@@ -225,18 +243,25 @@ def sponsor_rates_content() -> Main:
             Section(
                 H2("Niche rates", cls="text-xl font-semibold text-foreground mb-2"),
                 P(
-                    "Median published asking rates in USD. Niches with fewer than 10 observations are suppressed.",
+                    "Published asking-rate medians in USD. Niches with fewer than 10 observations are suppressed.",
                     cls="text-sm text-muted-foreground mb-5",
                 ),
-                Ol(*niche_rows, cls="divide-y divide-border"),
                 P(
-                    "Bars are scaled to the highest niche median ($2,175). Values and sample sizes are shown in text.",
+                    f"Captured {SPONSOR_CAPTURE_DATE}; recomputed {SPONSOR_RECOMPUTED_DATE}.",
+                    cls="text-xs text-muted-foreground mb-3",
+                ),
+                Ol(
+                    *niche_rows,
+                    cls="divide-y divide-border rounded-lg border border-border px-4 sm:px-5",
+                ),
+                P(
+                    "Bar lengths scale to the highest niche asking median ($2,175). Linked category names open ViralVibes creator lists.",
                     cls="text-xs text-muted-foreground mt-3",
                 ),
                 Aside(
-                    Strong("Niche spread", cls="block font-semibold text-foreground mb-1"),
+                    Strong("Directional read", cls="block font-semibold text-foreground mb-1"),
                     P(
-                        "Design's $2,175 median is about 14 times Sports' $150. Tech has the largest sample (n=82); the page skews B2B and tech.",
+                        "Design has a $2,175 median ask (n=10), a small sample; treat it as directional.",
                         cls="text-sm leading-relaxed text-muted-foreground",
                     ),
                     cls="mt-4 border-l-4 border-red-600 bg-muted/50 p-4",
@@ -253,6 +278,10 @@ def sponsor_rates_content() -> Main:
                     "Published marketplace asking rates measure storefront listings, not just creator-reported rates across the market.",
                     cls="text-sm leading-relaxed text-muted-foreground mb-5",
                 ),
+                P(
+                    f"Captured {SPONSOR_CAPTURE_DATE}; recomputed {SPONSOR_RECOMPUTED_DATE}.",
+                    cls="text-xs text-muted-foreground mb-3",
+                ),
                 Div(
                     Table(
                         Thead(
@@ -260,26 +289,26 @@ def sponsor_rates_content() -> Main:
                                 Th(
                                     "Marketplace",
                                     scope="col",
-                                    cls="px-4 py-3 text-left whitespace-nowrap",
+                                    cls="w-[27%] px-2 py-3 text-left sm:px-4",
                                 ),
                                 Th(
                                     "Median ask",
                                     scope="col",
-                                    cls="px-4 py-3 text-right whitespace-nowrap",
+                                    cls="w-[21%] px-2 py-3 text-right sm:px-4",
                                 ),
                                 Th(
                                     "Middle-50% range",
                                     scope="col",
-                                    cls="px-4 py-3 text-right whitespace-nowrap",
+                                    cls="w-[38%] px-2 py-3 text-right sm:px-4",
                                 ),
-                                Th("n", scope="col", cls="px-4 py-3 text-right whitespace-nowrap"),
+                                Th("n", scope="col", cls="w-[14%] px-2 py-3 text-right sm:px-4"),
                             ),
                             cls="bg-muted text-sm",
                         ),
                         Tbody(*marketplace_rows, cls="text-sm"),
-                        cls="w-full min-w-[600px] border-collapse text-sm",
+                        cls="w-full table-fixed border-collapse text-xs sm:text-sm",
                     ),
-                    cls="max-w-full overflow-x-auto border border-border rounded-md",
+                    cls="max-w-full border border-border rounded-md",
                 ),
                 P(
                     f"Source: benchmark-v2.csv recomputed {SPONSOR_RECOMPUTED_DATE}.",
@@ -288,16 +317,138 @@ def sponsor_rates_content() -> Main:
                 cls="mb-14",
             ),
             Section(
+                H2(
+                    "External context for the benchmarks",
+                    cls="text-xl font-semibold text-foreground mb-3",
+                ),
+                P(
+                    "Independent samples help check the scale of the figures, but do not reproduce this dataset's mix of products and formats.",
+                    cls="text-sm leading-relaxed text-muted-foreground mb-4",
+                ),
+                Div(
+                    Div(
+                        H3("Nano tier", cls="text-sm font-semibold text-foreground mb-1"),
+                        P(
+                            "Influencer Advisory reports a $300 median and $88–$662 middle half for 12 under-10K integration quotes. ViralVibes' Nano tier is $450 (n=46; $242–$1,100), across mixed formats. The ranges overlap; treat this as directional context, since the samples and sponsored products differ.",
+                            cls="text-sm leading-relaxed text-muted-foreground",
+                        ),
+                        cls="rounded-lg border border-border p-4",
+                    ),
+                    Div(
+                        H3(
+                            "YouTube marketplace listings",
+                            cls="text-sm font-semibold text-foreground mb-1",
+                        ),
+                        P(
+                            "Collabstr's 2026 report covers more than 472,000 packages and 21,000 collaborations. It reports a $311 average posted YouTube package price and a $255 average payout. Those averages are useful context for our $300 median listing ask (n=258), but average versus median and posted package versus completed collaboration are different measures.",
+                            cls="text-sm leading-relaxed text-muted-foreground",
+                        ),
+                        cls="rounded-lg border border-border p-4",
+                    ),
+                    cls="grid gap-3 md:grid-cols-2",
+                ),
+                P(
+                    "Passionfroot says creators set their own prices and services, and its platform focuses on B2B brand partnerships. That helps explain why its public listings are a useful comparison while also reflecting a B2B-skewed marketplace.",
+                    cls="mt-4 text-sm leading-relaxed text-muted-foreground",
+                ),
+                P(
+                    "Sources: ",
+                    A(
+                        "Influencer Advisory 2026 YouTube Creator Rates Report",
+                        href="https://influenceradvisory.com/creator-rates-report/",
+                        target="_blank",
+                        rel="noopener noreferrer",
+                        cls="underline underline-offset-4 hover:text-red-600",
+                    ),
+                    "; ",
+                    A(
+                        "Collabstr 2026 Influencer Marketing Report",
+                        href="https://collabstr.com/2026-influencer-marketing-report",
+                        target="_blank",
+                        rel="noopener noreferrer",
+                        cls="underline underline-offset-4 hover:text-red-600",
+                    ),
+                    "; ",
+                    A(
+                        "Passionfroot creator pricing",
+                        href="https://www.passionfroot.me/creator-pricing",
+                        target="_blank",
+                        rel="noopener noreferrer",
+                        cls="underline underline-offset-4 hover:text-red-600",
+                    ),
+                    ".",
+                    cls="mt-3 text-xs leading-relaxed text-muted-foreground",
+                ),
+                cls="mb-14",
+            ),
+            Section(
                 H2("Methodology and limitations", cls="text-xl font-semibold text-foreground mb-3"),
                 P(
-                    f"Asking rates creators publish themselves, not closed or paid prices. Self-selected professionalised slice. B2B and tech skew; subscriber count known for about half rows. Captured {SPONSOR_CAPTURE_MONTH}; some kits dated 2020 to 2023 flagged in source file. Niches n under 10 suppressed. Formats mixed.",
+                    f"This dataset contains {SPONSOR_ASKING_RATES} published asking rates from {SPONSOR_CREATORS} creators, captured {SPONSOR_CAPTURE_DATE} and recomputed {SPONSOR_RECOMPUTED_DATE}. Asking rates only: gig listings and range rates are excluded. The set includes {SPONSOR_CLOSED_CARDS} closed deals, and no closed median is shown.",
                     cls="text-sm leading-relaxed text-muted-foreground mb-4",
                 ),
                 P(
-                    "The size table includes all formats and only rows with a known subscriber count. Marketplace samples represent asking prices displayed in storefronts. Only 6 closed deals are in the set; no closed-price median is presented.",
+                    "These are self-selected public rate pages with a B2B and tech skew. Tech is the largest niche sample (n=82). Subscriber count is known for 250 of 510 rates. Some media kits date from 2020 to 2023; niches with fewer than 10 observations are suppressed. Formats are mixed.",
                     cls="text-sm leading-relaxed text-muted-foreground",
                 ),
                 cls="mb-14 border-y border-border py-8",
+            ),
+            Section(
+                H2("References", cls="text-xl font-semibold text-foreground mb-3"),
+                Ol(
+                    Li(
+                        f"Dataset: {SPONSOR_ASKING_RATES} published asking rates from {SPONSOR_CREATORS} creators, captured {SPONSOR_CAPTURE_DATE}, recomputed {SPONSOR_RECOMPUTED_DATE}. Asking rates only; gig listings and range rates excluded. {SPONSOR_CLOSED_CARDS} closed deals are in the set; no closed median is shown.",
+                        cls="mb-3",
+                    ),
+                    Li(
+                        "Passionfroot public creator listings: median ask $2,000 (n=150). ",
+                        A(
+                            "Passionfroot creator listings",
+                            href="https://www.passionfroot.me/creators",
+                            target="_blank",
+                            rel="noopener noreferrer",
+                        ),
+                        cls="mb-3",
+                    ),
+                    Li(
+                        "Collabstr public influencer listings: median ask $300 (n=258). ",
+                        A(
+                            "Collabstr influencer listings",
+                            href="https://collabstr.com/influencers",
+                            target="_blank",
+                            rel="noopener noreferrer",
+                        ),
+                        cls="mb-3",
+                    ),
+                    Li(
+                        "Category pages linked from the chart are ViralVibes creator lists; category counts are shown on the lists categories page.",
+                        cls="mb-3",
+                    ),
+                    Li(
+                        "Limitations: self-selected public rate pages, B2B and tech skew, Tech n=82 largest niche, subscriber count known for 250 of 510, some media kits dated 2020 to 2023, niches under n=10 suppressed, and formats mixed.",
+                    ),
+                    Li(
+                        "Independent context: Influencer Advisory's 2026 report reports a $300 median (n=12) and $88–$662 middle half for under-10K integration quotes. Its sample is email quotes for integrations; ViralVibes Nano includes mixed formats.",
+                        A(
+                            "Read the report",
+                            href="https://influenceradvisory.com/creator-rates-report/",
+                            target="_blank",
+                            rel="noopener noreferrer",
+                        ),
+                        cls="mb-3",
+                    ),
+                    Li(
+                        "Collabstr's 2026 report: YouTube averages are $311 per posted package and $255 per completed collaboration, across 472,000+ packages and 21,000 collaborations. These are averages, not medians.",
+                        A(
+                            "Read the report",
+                            href="https://collabstr.com/2026-influencer-marketing-report",
+                            target="_blank",
+                            rel="noopener noreferrer",
+                        ),
+                    ),
+                    cls="list-decimal space-y-1 pl-5 text-sm leading-relaxed text-muted-foreground",
+                ),
+                cls="mb-14",
             ),
             Section(
                 H2("Get the benchmark details", cls="text-xl font-semibold text-foreground mb-2"),
