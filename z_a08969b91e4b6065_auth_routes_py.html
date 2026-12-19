@@ -67,7 +67,7 @@
             <a id="nextFileLink" class="nav" href="z_a08969b91e4b6065_dashboard_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-18 10:07 +0000
+            created at 2026-12-19 07:58 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -193,9 +193,9 @@
     <p class="mis mis2 show_mis"><span class="n"><a id="t109" href="#t109">109</a></span><span class="t">                <span class="nam">A</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis mis2 show_mis"><span class="n"><a id="t110" href="#t110">110</a></span><span class="t">                    <span class="str">&quot;Sign in&quot;</span> <span class="key">if</span> <span class="nam">signup</span> <span class="key">else</span> <span class="str">&quot;Create a free account&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis mis2 show_mis"><span class="n"><a id="t111" href="#t111">111</a></span><span class="t">                    <span class="nam">href</span><span class="op">=</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis mis2 show_mis"><span class="n"><a id="t112" href="#t112">112</a></span><span class="t">                        <span class="fst">f&quot;</span><span class="fst">/login?</span><span class="op">{</span><span class="nam">urlencode</span><span class="op">(</span><span class="op">{</span><span class="str">&#x27;return_url&#x27;</span><span class="op">:</span> <span class="nam">return_url</span> <span class="key">or</span> <span class="str">&#x27;/&#x27;</span><span class="op">}</span><span class="op">)</span><span class="op">}</span><span class="fst">&quot;</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis mis2 show_mis"><span class="n"><a id="t112" href="#t112">112</a></span><span class="t">                        <span class="str">f&quot;/login?{urlencode({&#x27;return_url&#x27;: return_url or &#x27;/&#x27;})}&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis mis2 show_mis"><span class="n"><a id="t113" href="#t113">113</a></span><span class="t">                        <span class="key">if</span> <span class="nam">signup</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis mis2 show_mis"><span class="n"><a id="t114" href="#t114">114</a></span><span class="t">                        <span class="key">else</span> <span class="fst">f&quot;</span><span class="fst">/signup?</span><span class="op">{</span><span class="nam">urlencode</span><span class="op">(</span><span class="op">{</span><span class="str">&#x27;return_url&#x27;</span><span class="op">:</span> <span class="nam">return_url</span> <span class="key">or</span> <span class="str">&#x27;/&#x27;</span><span class="op">}</span><span class="op">)</span><span class="op">}</span><span class="fst">&quot;</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis mis2 show_mis"><span class="n"><a id="t114" href="#t114">114</a></span><span class="t">                        <span class="key">else</span> <span class="str">f&quot;/signup?{urlencode({&#x27;return_url&#x27;: return_url or &#x27;/&#x27;})}&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis mis2 show_mis"><span class="n"><a id="t115" href="#t115">115</a></span><span class="t">                    <span class="op">)</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis mis2 show_mis"><span class="n"><a id="t116" href="#t116">116</a></span><span class="t">                    <span class="nam">cls</span><span class="op">=</span><span class="str">&quot;underline underline-offset-2&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis mis2 show_mis"><span class="n"><a id="t117" href="#t117">117</a></span><span class="t">                <span class="op">)</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
@@ -242,7 +242,7 @@
     <p class="mis show_mis"><span class="n"><a id="t158" href="#t158">158</a></span><span class="t">    <span class="key">if</span> <span class="nam">remembered_email</span> <span class="key">and</span> <span class="nam">sess</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis show_mis"><span class="n"><a id="t159" href="#t159">159</a></span><span class="t">        <span class="nam">remembered_user_id</span> <span class="op">=</span> <span class="nam">sess</span><span class="op">.</span><span class="nam">get</span><span class="op">(</span><span class="str">&quot;last_user_id&quot;</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis show_mis"><span class="n"><a id="t160" href="#t160">160</a></span><span class="t">        <span class="key">if</span> <span class="nam">remembered_user_id</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis show_mis"><span class="n"><a id="t161" href="#t161">161</a></span><span class="t">            <span class="nam">remembered_avatar</span> <span class="op">=</span> <span class="fst">f&quot;</span><span class="fst">/avatar/</span><span class="op">{</span><span class="nam">remembered_user_id</span><span class="op">}</span><span class="fst">&quot;</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis show_mis"><span class="n"><a id="t161" href="#t161">161</a></span><span class="t">            <span class="nam">remembered_avatar</span> <span class="op">=</span> <span class="str">f&quot;/avatar/{remembered_user_id}&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t162" href="#t162">162</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t163" href="#t163">163</a></span><span class="t">    <span class="com"># Get OAuth login link</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis show_mis"><span class="n"><a id="t164" href="#t164">164</a></span><span class="t">    <span class="key">if</span> <span class="nam">oauth</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
@@ -465,7 +465,7 @@
             <a class="nav" href="z_a08969b91e4b6065_dashboard_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-18 10:07 +0000
+            created at 2026-12-19 07:58 +0000
         </p>
     </div>
 </footer>

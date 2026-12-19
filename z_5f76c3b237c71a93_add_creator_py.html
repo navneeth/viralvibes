@@ -67,7 +67,7 @@
             <a id="nextFileLink" class="nav" href="z_5f76c3b237c71a93_auth_components_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-18 10:07 +0000
+            created at 2026-12-19 07:58 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -132,7 +132,7 @@
     <p class="pln"><span class="n"><a id="t48" href="#t48">48</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t49" href="#t49">49</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="mis show_mis"><span class="n"><a id="t50" href="#t50">50</a></span><span class="t"><span class="key">def</span> <span class="nam">_login_href</span><span class="op">(</span><span class="nam">return_url</span><span class="op">:</span> <span class="nam">str</span><span class="op">)</span> <span class="op">-&gt;</span> <span class="nam">str</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis show_mis"><span class="n"><a id="t51" href="#t51">51</a></span><span class="t">    <span class="key">return</span> <span class="fst">f&quot;</span><span class="fst">/login?</span><span class="op">{</span><span class="nam">urlencode</span><span class="op">(</span><span class="op">{</span><span class="str">&#x27;return_url&#x27;</span><span class="op">:</span> <span class="nam">return_url</span><span class="op">}</span><span class="op">)</span><span class="op">}</span><span class="fst">&quot;</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis show_mis"><span class="n"><a id="t51" href="#t51">51</a></span><span class="t">    <span class="key">return</span> <span class="str">f&quot;/login?{urlencode({&#x27;return_url&#x27;: return_url})}&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t52" href="#t52">52</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t53" href="#t53">53</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t54" href="#t54">54</a></span><span class="t"><span class="com"># ---------------------------------------------------------------------------</span>&nbsp;</span><span class="r"></span></p>
@@ -164,11 +164,11 @@
     <p class="pln"><span class="n"><a id="t80" href="#t80">80</a></span><span class="t"><span class="str">    &quot;&quot;&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis show_mis"><span class="n"><a id="t81" href="#t81">81</a></span><span class="t">    <span class="nam">btn_cls</span> <span class="op">=</span> <span class="nam">_BTN_MD</span> <span class="key">if</span> <span class="nam">size</span> <span class="op">==</span> <span class="str">&quot;md&quot;</span> <span class="key">else</span> <span class="nam">_BTN_SM</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis show_mis"><span class="n"><a id="t82" href="#t82">82</a></span><span class="t">    <span class="nam">login_btn_cls</span> <span class="op">=</span> <span class="nam">_LOGIN_BTN_MD</span> <span class="key">if</span> <span class="nam">size</span> <span class="op">==</span> <span class="str">&quot;md&quot;</span> <span class="key">else</span> <span class="nam">_LOGIN_BTN_SM</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis show_mis"><span class="n"><a id="t83" href="#t83">83</a></span><span class="t">    <span class="nam">form_cls</span> <span class="op">=</span> <span class="fst">f&quot;</span><span class="fst">flex flex-col items-</span><span class="op">{</span><span class="str">&#x27;center&#x27;</span> <span class="key">if</span> <span class="nam">align</span> <span class="op">==</span> <span class="str">&#x27;center&#x27;</span> <span class="key">else</span> <span class="str">&#x27;start&#x27;</span><span class="op">}</span><span class="fst"> gap-0</span><span class="fst">&quot;</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis show_mis"><span class="n"><a id="t83" href="#t83">83</a></span><span class="t">    <span class="nam">form_cls</span> <span class="op">=</span> <span class="str">f&quot;flex flex-col items-{&#x27;center&#x27; if align == &#x27;center&#x27; else &#x27;start&#x27;} gap-0&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis show_mis"><span class="n"><a id="t84" href="#t84">84</a></span><span class="t">    <span class="nam">result_slot</span> <span class="op">=</span> <span class="nam">Div</span><span class="op">(</span><span class="nam">id</span><span class="op">=</span><span class="nam">_RESULT_SLOT_ID</span><span class="op">,</span> <span class="nam">cls</span><span class="op">=</span><span class="str">&quot;mt-2&quot;</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t85" href="#t85">85</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t86" href="#t86">86</a></span><span class="t">    <span class="com"># Resolve default button label</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis show_mis"><span class="n"><a id="t87" href="#t87">87</a></span><span class="t">    <span class="nam">label</span> <span class="op">=</span> <span class="nam">button_label</span> <span class="key">or</span> <span class="op">(</span><span class="fst">f&quot;</span><span class="fst">Add </span><span class="op">{</span><span class="nam">prefill</span><span class="op">}</span><span class="fst">&quot;</span> <span class="key">if</span> <span class="nam">prefill</span> <span class="key">else</span> <span class="str">&quot;Submit&quot;</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis show_mis"><span class="n"><a id="t87" href="#t87">87</a></span><span class="t">    <span class="nam">label</span> <span class="op">=</span> <span class="nam">button_label</span> <span class="key">or</span> <span class="op">(</span><span class="str">f&quot;Add {prefill}&quot;</span> <span class="key">if</span> <span class="nam">prefill</span> <span class="key">else</span> <span class="str">&quot;Submit&quot;</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t88" href="#t88">88</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="mis show_mis"><span class="n"><a id="t89" href="#t89">89</a></span><span class="t">    <span class="key">if</span> <span class="key">not</span> <span class="nam">is_authenticated</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t90" href="#t90">90</a></span><span class="t">        <span class="com"># Unauthenticated &#8212; render a sign-in link (no form, no DB write)</span>&nbsp;</span><span class="r"></span></p>
@@ -203,7 +203,7 @@
     <p class="mis mis2 show_mis"><span class="n"><a id="t119" href="#t119">119</a></span><span class="t">            <span class="op">)</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis mis2 show_mis"><span class="n"><a id="t120" href="#t120">120</a></span><span class="t">            <span class="nam">result_slot</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis mis2 show_mis"><span class="n"><a id="t121" href="#t121">121</a></span><span class="t">            <span class="nam">hx_post</span><span class="op">=</span><span class="str">&quot;/creators/request&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis mis2 show_mis"><span class="n"><a id="t122" href="#t122">122</a></span><span class="t">            <span class="nam">hx_target</span><span class="op">=</span><span class="fst">f&quot;</span><span class="fst">#</span><span class="op">{</span><span class="nam">_RESULT_SLOT_ID</span><span class="op">}</span><span class="fst">&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis mis2 show_mis"><span class="n"><a id="t122" href="#t122">122</a></span><span class="t">            <span class="nam">hx_target</span><span class="op">=</span><span class="str">f&quot;#{_RESULT_SLOT_ID}&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis mis2 show_mis"><span class="n"><a id="t123" href="#t123">123</a></span><span class="t">            <span class="nam">cls</span><span class="op">=</span><span class="nam">form_cls</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis mis2 show_mis"><span class="n"><a id="t124" href="#t124">124</a></span><span class="t">        <span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t125" href="#t125">125</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
@@ -226,7 +226,7 @@
     <p class="mis mis2 show_mis"><span class="n"><a id="t142" href="#t142">142</a></span><span class="t">        <span class="op">)</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis mis2 show_mis"><span class="n"><a id="t143" href="#t143">143</a></span><span class="t">        <span class="nam">result_slot</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis mis2 show_mis"><span class="n"><a id="t144" href="#t144">144</a></span><span class="t">        <span class="nam">hx_post</span><span class="op">=</span><span class="str">&quot;/creators/request&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis mis2 show_mis"><span class="n"><a id="t145" href="#t145">145</a></span><span class="t">        <span class="nam">hx_target</span><span class="op">=</span><span class="fst">f&quot;</span><span class="fst">#</span><span class="op">{</span><span class="nam">_RESULT_SLOT_ID</span><span class="op">}</span><span class="fst">&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis mis2 show_mis"><span class="n"><a id="t145" href="#t145">145</a></span><span class="t">        <span class="nam">hx_target</span><span class="op">=</span><span class="str">f&quot;#{_RESULT_SLOT_ID}&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis mis2 show_mis"><span class="n"><a id="t146" href="#t146">146</a></span><span class="t">    <span class="op">)</span>&nbsp;</span><span class="r"></span></p>
 </main>
 <footer>
@@ -237,7 +237,7 @@
             <a class="nav" href="z_5f76c3b237c71a93_auth_components_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-18 10:07 +0000
+            created at 2026-12-19 07:58 +0000
         </p>
     </div>
 </footer>

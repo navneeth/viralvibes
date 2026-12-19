@@ -67,7 +67,7 @@
             <a id="nextFileLink" class="nav" href="z_ccd67909ff75f620_sponsor_rates_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-18 10:07 +0000
+            created at 2026-12-19 07:58 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -97,12 +97,12 @@
     <p class="pln"><span class="n"><a id="t13" href="#t13">13</a></span><span class="t">    <span class="com"># interpolation here was an XSS vector.</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t14" href="#t14">14</a></span><span class="t">    <span class="nam">safe_url</span> <span class="op">=</span> <span class="nam">json</span><span class="op">.</span><span class="nam">dumps</span><span class="op">(</span><span class="nam">playlist_url</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t15" href="#t15">15</a></span><span class="t">    <span class="key">return</span> <span class="nam">Script</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t16" href="#t16">16</a></span><span class="t">        <span class="fst">f&quot;&quot;&quot;</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t17" href="#t17">17</a></span><span class="t"><span class="fst">        htmx.ajax(&#x27;POST&#x27;, &#x27;/validate/full&#x27;, {{</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t18" href="#t18">18</a></span><span class="t"><span class="fst">            target: &#x27;#preview-box&#x27;,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t19" href="#t19">19</a></span><span class="t"><span class="fst">            values: {{</span><span class="fst"> playlist_url: </span><span class="op">{</span><span class="nam">safe_url</span><span class="op">}</span><span class="fst"> }}</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t20" href="#t20">20</a></span><span class="t"><span class="fst">        }}</span><span class="fst">);</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t21" href="#t21">21</a></span><span class="t"><span class="fst">        </span><span class="fst">&quot;&quot;&quot;</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t16" href="#t16">16</a></span><span class="t">        <span class="str">f&quot;&quot;&quot;</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t17" href="#t17">17</a></span><span class="t"><span class="str">        htmx.ajax(&#x27;POST&#x27;, &#x27;/validate/full&#x27;, {{</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t18" href="#t18">18</a></span><span class="t"><span class="str">            target: &#x27;#preview-box&#x27;,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t19" href="#t19">19</a></span><span class="t"><span class="str">            values: {{ playlist_url: {safe_url} }}</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t20" href="#t20">20</a></span><span class="t"><span class="str">        }});</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t21" href="#t21">21</a></span><span class="t"><span class="str">        &quot;&quot;&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t22" href="#t22">22</a></span><span class="t">    <span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t23" href="#t23">23</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t24" href="#t24">24</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
@@ -179,7 +179,7 @@
     <p class="pln"><span class="n"><a id="t95" href="#t95">95</a></span><span class="t">    <span class="com"># ---- Time estimate (cheap + honest) ----</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t96" href="#t96">96</a></span><span class="t">    <span class="nam">estimated_seconds</span> <span class="op">=</span> <span class="nam">int</span><span class="op">(</span><span class="nam">video_count</span> <span class="op">*</span> <span class="num">2.5</span><span class="op">)</span> <span class="key">if</span> <span class="nam">video_count</span> <span class="key">else</span> <span class="num">60</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t97" href="#t97">97</a></span><span class="t">    <span class="nam">estimated_minutes</span> <span class="op">=</span> <span class="nam">max</span><span class="op">(</span><span class="num">1</span><span class="op">,</span> <span class="nam">estimated_seconds</span> <span class="op">//</span> <span class="num">60</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t98" href="#t98">98</a></span><span class="t">    <span class="nam">estimate_label</span> <span class="op">=</span> <span class="fst">f&quot;</span><span class="fst">~</span><span class="op">{</span><span class="nam">estimated_minutes</span><span class="op">}</span><span class="fst"> min</span><span class="fst">&quot;</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t98" href="#t98">98</a></span><span class="t">    <span class="nam">estimate_label</span> <span class="op">=</span> <span class="str">f&quot;~{estimated_minutes} min&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t99" href="#t99">99</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t100" href="#t100">100</a></span><span class="t">    <span class="key">return</span> <span class="nam">Div</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t101" href="#t101">101</a></span><span class="t">        <span class="com"># &#127381; Auto-submit trigger (hidden, fires on page load)</span>&nbsp;</span><span class="r"></span></p>
@@ -234,7 +234,7 @@
     <p class="run run2"><span class="n"><a id="t150" href="#t150">150</a></span><span class="t">        <span class="nam">Div</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t151" href="#t151">151</a></span><span class="t">            <span class="nam">Div</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t152" href="#t152">152</a></span><span class="t">                <span class="nam">Div</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t153" href="#t153">153</a></span><span class="t">                    <span class="fst">f&quot;</span><span class="op">{</span><span class="nam">video_count</span><span class="op">:</span><span class="fst">,</span><span class="op">}</span><span class="fst">&quot;</span> <span class="key">if</span> <span class="nam">video_count</span> <span class="key">else</span> <span class="str">&quot;&#8212;&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t153" href="#t153">153</a></span><span class="t">                    <span class="str">f&quot;{video_count:,}&quot;</span> <span class="key">if</span> <span class="nam">video_count</span> <span class="key">else</span> <span class="str">&quot;&#8212;&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t154" href="#t154">154</a></span><span class="t">                    <span class="nam">cls</span><span class="op">=</span><span class="str">&quot;text-3xl font-bold text-gray-900&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t155" href="#t155">155</a></span><span class="t">                <span class="op">)</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t156" href="#t156">156</a></span><span class="t">                <span class="nam">Div</span><span class="op">(</span><span class="str">&quot;Videos&quot;</span><span class="op">,</span> <span class="nam">cls</span><span class="op">=</span><span class="str">&quot;text-sm text-gray-500&quot;</span><span class="op">)</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
@@ -284,7 +284,7 @@
     <p class="run run2"><span class="n"><a id="t200" href="#t200">200</a></span><span class="t">            <span class="nam">Div</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t201" href="#t201">201</a></span><span class="t">                <span class="nam">Loading</span><span class="op">(</span><span class="nam">cls</span><span class="op">=</span><span class="op">(</span><span class="nam">LoadingT</span><span class="op">.</span><span class="nam">ring</span><span class="op">,</span> <span class="nam">LoadingT</span><span class="op">.</span><span class="nam">sm</span><span class="op">,</span> <span class="str">&quot;text-blue-600&quot;</span><span class="op">)</span><span class="op">)</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t202" href="#t202">202</a></span><span class="t">                <span class="nam">Span</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t203" href="#t203">203</a></span><span class="t">                    <span class="op">(</span><span class="str">&quot;Starting analysis...&quot;</span> <span class="key">if</span> <span class="nam">auto_submit</span> <span class="key">else</span> <span class="fst">f&quot;</span><span class="fst">Status: </span><span class="op">{</span><span class="nam">job_status</span><span class="op">.</span><span class="nam">title</span><span class="op">(</span><span class="op">)</span><span class="op">}</span><span class="fst">&quot;</span><span class="op">)</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t203" href="#t203">203</a></span><span class="t">                    <span class="op">(</span><span class="str">&quot;Starting analysis...&quot;</span> <span class="key">if</span> <span class="nam">auto_submit</span> <span class="key">else</span> <span class="str">f&quot;Status: {job_status.title()}&quot;</span><span class="op">)</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t204" href="#t204">204</a></span><span class="t">                    <span class="nam">cls</span><span class="op">=</span><span class="str">&quot;text-sm text-gray-700 ml-3&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t205" href="#t205">205</a></span><span class="t">                <span class="op">)</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t206" href="#t206">206</a></span><span class="t">                <span class="nam">cls</span><span class="op">=</span><span class="str">&quot;flex items-center bg-blue-50 p-3 rounded-lg border mb-4&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
@@ -346,7 +346,7 @@
             <a class="nav" href="z_ccd67909ff75f620_sponsor_rates_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-18 10:07 +0000
+            created at 2026-12-19 07:58 +0000
         </p>
     </div>
 </footer>

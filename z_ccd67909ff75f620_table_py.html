@@ -67,7 +67,7 @@
             <a id="nextFileLink" class="nav" href="z_373699f7b2b39c33_bootstrap_creators_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-18 10:07 +0000
+            created at 2026-12-19 07:58 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -247,7 +247,7 @@
     <p class="run"><span class="n"><a id="t163" href="#t163">163</a></span><span class="t">        <span class="key">elif</span> <span class="nam">header</span> <span class="op">==</span> <span class="str">&quot;Engagement Rate&quot;</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t164" href="#t164">164</a></span><span class="t">            <span class="nam">footer_cells</span><span class="op">.</span><span class="nam">append</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t165" href="#t165">165</a></span><span class="t">                <span class="nam">Td</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t166" href="#t166">166</a></span><span class="t">                    <span class="fst">f&quot;</span><span class="op">{</span><span class="nam">summary_stats</span><span class="op">.</span><span class="nam">get</span><span class="op">(</span><span class="str">&#x27;avg_engagement&#x27;</span><span class="op">,</span> <span class="num">0</span><span class="op">)</span><span class="op">:</span><span class="fst">.2%</span><span class="op">}</span><span class="fst">&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t166" href="#t166">166</a></span><span class="t">                    <span class="str">f&quot;{summary_stats.get(&#x27;avg_engagement&#x27;, 0):.2%}&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t167" href="#t167">167</a></span><span class="t">                    <span class="nam">cls</span><span class="op">=</span><span class="str">&quot;px-4 py-3 text-center font-bold text-green-600&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t168" href="#t168">168</a></span><span class="t">                <span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t169" href="#t169">169</a></span><span class="t">            <span class="op">)</span>&nbsp;</span><span class="r"></span></p>
@@ -256,7 +256,7 @@
     <p class="run"><span class="n"><a id="t172" href="#t172">172</a></span><span class="t">            <span class="nam">footer_cells</span><span class="op">.</span><span class="nam">append</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t173" href="#t173">173</a></span><span class="t">                <span class="nam">Td</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t174" href="#t174">174</a></span><span class="t">                    <span class="op">(</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t175" href="#t175">175</a></span><span class="t">                        <span class="fst">f&quot;</span><span class="op">{</span><span class="nam">summary_stats</span><span class="op">.</span><span class="nam">get</span><span class="op">(</span><span class="str">&#x27;category_count&#x27;</span><span class="op">,</span> <span class="num">0</span><span class="op">)</span><span class="op">}</span><span class="fst"> categories</span><span class="fst">&quot;</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t175" href="#t175">175</a></span><span class="t">                        <span class="str">f&quot;{summary_stats.get(&#x27;category_count&#x27;, 0)} categories&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t176" href="#t176">176</a></span><span class="t">                        <span class="key">if</span> <span class="nam">summary_stats</span><span class="op">.</span><span class="nam">get</span><span class="op">(</span><span class="str">&quot;category_count&quot;</span><span class="op">,</span> <span class="num">0</span><span class="op">)</span> <span class="op">&gt;</span> <span class="num">0</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t177" href="#t177">177</a></span><span class="t">                        <span class="key">else</span> <span class="str">&quot;&#8212;&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t178" href="#t178">178</a></span><span class="t">                    <span class="op">)</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
@@ -314,7 +314,7 @@
     <p class="run run2"><span class="n"><a id="t230" href="#t230">230</a></span><span class="t">                                    <span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t231" href="#t231">231</a></span><span class="t">                                <span class="op">)</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t232" href="#t232">232</a></span><span class="t">                                <span class="nam">href</span><span class="op">=</span><span class="str">&quot;#&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t233" href="#t233">233</a></span><span class="t">                                <span class="nam">hx_get</span><span class="op">=</span><span class="fst">f&quot;</span><span class="fst">/validate/full?playlist_url=</span><span class="op">{</span><span class="nam">quote_plus</span><span class="op">(</span><span class="nam">playlist_url</span><span class="op">)</span><span class="op">}</span><span class="fst">&amp;sort_by=</span><span class="op">{</span><span class="nam">quote_plus</span><span class="op">(</span><span class="nam">h</span><span class="op">)</span><span class="op">}</span><span class="fst">&amp;order=</span><span class="op">{</span><span class="nam">next_order</span><span class="op">(</span><span class="nam">h</span><span class="op">)</span><span class="op">}</span><span class="fst">&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t233" href="#t233">233</a></span><span class="t">                                <span class="nam">hx_get</span><span class="op">=</span><span class="str">f&quot;/validate/full?playlist_url={quote_plus(playlist_url)}&amp;sort_by={quote_plus(h)}&amp;order={next_order(h)}&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t234" href="#t234">234</a></span><span class="t">                                <span class="nam">hx_target</span><span class="op">=</span><span class="str">&quot;#playlist-table-container&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t235" href="#t235">235</a></span><span class="t">                                <span class="nam">hx_swap</span><span class="op">=</span><span class="str">&quot;outerHTML&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t236" href="#t236">236</a></span><span class="t">                                <span class="nam">cls</span><span class="op">=</span><span class="str">&quot;text-white font-semibold hover:underline&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
@@ -422,7 +422,7 @@
             <a class="nav" href="z_373699f7b2b39c33_bootstrap_creators_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-18 10:07 +0000
+            created at 2026-12-19 07:58 +0000
         </p>
     </div>
 </footer>
