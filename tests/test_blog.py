@@ -138,26 +138,36 @@ def test_sponsor_rates_is_static_public_and_indexable():
         "Middle 50%: $5,250–$26,625",
     ):
         assert row in response.text
-    for niche, median, sample_count in (
-        ("Design", "$2,175", 10),
-        ("Business", "$2,000", 21),
-        ("Tech", "$1,500", 82),
-        ("Gaming", "$700", 19),
-        ("Education", "$600", 17),
-        ("Finance", "$540", 20),
-        ("Home", "$500", 11),
-        ("Automotive", "$475", 16),
-        ("Food", "$400", 15),
-        ("Music", "$400", 10),
-        ("Lifestyle", "$350", 16),
-        ("Beauty", "$350", 15),
-        ("Travel", "$275", 12),
-        ("Comedy", "$250", 15),
-        ("Fitness", "$225", 15),
-        ("Sports", "$150", 11),
+    for niche, median, sample_count, low, high in (
+        ("Design", "$2,175", 10, "$1,775", "$3,397"),
+        ("Business", "$2,000", 21, "$950", "$5,000"),
+        ("Tech", "$1,500", 82, "$500", "$3,000"),
+        ("Gaming", "$700", 19, "$275", "$1,600"),
+        ("Education", "$600", 17, "$200", "$3,500"),
+        ("Finance", "$540", 20, "$200", "$1,050"),
+        ("Home", "$500", 11, "$225", "$600"),
+        ("Automotive", "$475", 16, "$262", "$3,375"),
+        ("Food", "$400", 15, "$150", "$475"),
+        ("Music", "$400", 10, "$262", "$885"),
+        ("Lifestyle", "$350", 16, "$238", "$1,275"),
+        ("Beauty", "$350", 15, "$200", "$750"),
+        ("Travel", "$275", 12, "$215", "$412"),
+        ("Comedy", "$250", 15, "$112", "$2,250"),
+        ("Fitness", "$225", 15, "$162", "$350"),
+        ("Sports", "$150", 11, "$88", "$700"),
     ):
         assert niche in response.text
-        assert f"{median} asking median · n={sample_count}" in response.text
+        assert f"{median} asking median" in response.text
+        assert f"n={sample_count} · middle 50% {low}–{high}" in response.text
+    assert (
+        "Rates come from the sourced sample (510 asking rates, 357 creators), "
+        "not every creator in the linked lists."
+    ) in response.text
+    assert response.text.count('role="img"') == 21
+    assert response.text.count("Lowest p25") == 2
+    assert response.text.count("Highest p75") == 2
+    assert "$242" in response.text and "$26,625" in response.text
+    assert "$88" in response.text and "$5,000" in response.text
     assert "250 of 510 rows" in response.text
     assert "about 4.5 times inside one tier" in response.text
     assert "Subscriber count was known for 250 of 510 rows" in response.text
@@ -165,6 +175,11 @@ def test_sponsor_rates_is_static_public_and_indexable():
     assert "niches with fewer than 10 observations are suppressed" in response.text
     assert "Passionfroot" in response.text and "$1,000–$4,375" in response.text
     assert "Collabstr" in response.text and "$150–$600" in response.text
+    assert "overflow-x-auto" in response.text
+    assert (
+        "<caption" in response.text
+        and "Captured November 27, 2026; recomputed December 17, 2026." in response.text
+    )
     assert "benchmark-v2.csv recomputed December 17, 2026" in response.text
     assert "External context for the benchmarks" in response.text
     assert "Influencer Advisory 2026 YouTube Creator Rates Report" in response.text
@@ -175,6 +190,7 @@ def test_sponsor_rates_is_static_public_and_indexable():
     assert 'href="/lists/category/fashion"' in response.text
     assert "Beauty (Fashion)" in response.text
     assert "niches (n of 10 or more)" in response.text
+    assert "Positions use a shared logarithmic scale." in response.text
     assert "n >= 10" not in response.text
     assert 'href="/lists/categories"' in response.text
     assert "formats. Read" not in response.text

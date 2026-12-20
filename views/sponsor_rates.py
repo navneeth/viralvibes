@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from fasthtml.common import *
 
 SPONSOR_RATE_ROWS = (
@@ -13,22 +15,24 @@ SPONSOR_RATE_ROWS = (
 )
 
 SPONSOR_NICHE_ROWS = (
-    ("Design", 2175, 10, None, None),
-    ("Business", 2000, 21, "/lists/category/business", None),
-    ("Tech", 1500, 82, "/lists/category/technology", None),
-    ("Gaming", 700, 19, "/lists/category/video-game-culture", None),
-    ("Education", 600, 17, "/lists/category/knowledge", "Knowledge"),
-    ("Finance", 540, 20, None, None),
-    ("Home", 500, 11, None, None),
-    ("Automotive", 475, 16, "/lists/category/vehicle", "Vehicle"),
-    ("Food", 400, 15, "/lists/category/food", None),
-    ("Music", 400, 10, "/lists/category/music", None),
-    ("Lifestyle", 350, 16, "/lists/category/lifestyle-sociology", None),
-    ("Beauty", 350, 15, "/lists/category/fashion", "Fashion"),
-    ("Travel", 275, 12, "/lists/category/tourism", "Tourism"),
-    ("Comedy", 250, 15, "/lists/category/humour", None),
-    ("Fitness", 225, 15, "/lists/category/physical-fitness", None),
-    ("Sports", 150, 11, None, None),
+    # p25/p75 are linear inclusive quartiles from the validated asking-only
+    # raw cut (510 rows; source_type=gig_listing excluded), rounded to USD.
+    ("Design", 2175, 1775, 3397, 10, None, None),
+    ("Business", 2000, 950, 5000, 21, "/lists/category/business", None),
+    ("Tech", 1500, 500, 3000, 82, "/lists/category/technology", None),
+    ("Gaming", 700, 275, 1600, 19, "/lists/category/video-game-culture", None),
+    ("Education", 600, 200, 3500, 17, "/lists/category/knowledge", "Knowledge"),
+    ("Finance", 540, 200, 1050, 20, None, None),
+    ("Home", 500, 225, 600, 11, None, None),
+    ("Automotive", 475, 262, 3375, 16, "/lists/category/vehicle", "Vehicle"),
+    ("Food", 400, 150, 475, 15, "/lists/category/food", None),
+    ("Music", 400, 262, 885, 10, "/lists/category/music", None),
+    ("Lifestyle", 350, 238, 1275, 16, "/lists/category/lifestyle-sociology", None),
+    ("Beauty", 350, 200, 750, 15, "/lists/category/fashion", "Fashion"),
+    ("Travel", 275, 215, 412, 12, "/lists/category/tourism", "Tourism"),
+    ("Comedy", 250, 112, 2250, 15, "/lists/category/humour", None),
+    ("Fitness", 225, 162, 350, 15, "/lists/category/physical-fitness", None),
+    ("Sports", 150, 88, 700, 11, None, None),
 )
 
 MARKETPLACE_RATE_ROWS = (
@@ -54,8 +58,92 @@ def _money(value: int) -> str:
     return f"${value:,}"
 
 
+def _log_position(value: int, minimum: int, maximum: int) -> float:
+    """Map a positive value onto a shared 0–100 logarithmic chart scale."""
+    if minimum >= maximum:
+        return 50.0
+    value = min(max(value, minimum), maximum)
+    return math.log(value / minimum) / math.log(maximum / minimum) * 100
+
+
+def _box_plot(low: int, median: int, high: int, minimum: int, maximum: int, label: str) -> Div:
+    left = _log_position(low, minimum, maximum)
+    right = _log_position(high, minimum, maximum)
+    middle = _log_position(median, minimum, maximum)
+    return Div(
+        Span(
+            cls="absolute inset-y-0 rounded-sm bg-red-600/70",
+            style=f"left: {left:.2f}%; width: {max(0, right - left):.2f}%",
+            aria_hidden="true",
+        ),
+        Span(
+            cls=(
+                "absolute top-1/2 z-10 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 "
+                "rounded-full border-2 border-white bg-red-700 shadow-sm"
+            ),
+            style=f"left: {middle:.2f}%",
+            aria_hidden="true",
+        ),
+        cls="relative h-3 w-full min-w-0 rounded-sm bg-muted",
+        role="img",
+        aria_label=label,
+    )
+
+
+def _scale_ends(low: int, high: int, desktop_columns: str) -> Div:
+    return Div(
+        Div(
+            Div(
+                Div(
+                    Span(
+                        "Lowest p25",
+                        cls="text-xs font-medium text-muted-foreground",
+                    ),
+                    Strong(
+                        _money(low),
+                        cls="text-sm font-semibold tabular-nums text-foreground",
+                    ),
+                    cls="flex min-w-0 flex-col items-start gap-0.5",
+                ),
+                Div(
+                    Span(
+                        "Highest p75",
+                        cls="text-xs font-medium text-muted-foreground",
+                    ),
+                    Strong(
+                        _money(high),
+                        cls="text-sm font-semibold tabular-nums text-foreground",
+                    ),
+                    cls="flex min-w-0 flex-col items-end gap-0.5",
+                ),
+                cls="flex items-start justify-between gap-4",
+            ),
+            Div(
+                Span(
+                    cls="absolute -top-1 h-2 w-px bg-muted-foreground/60",
+                    aria_hidden="true",
+                ),
+                Span(
+                    cls="absolute -top-1 right-0 h-2 w-px bg-muted-foreground/60",
+                    aria_hidden="true",
+                ),
+                cls="relative mx-px mt-2 border-t border-border",
+                aria_hidden="true",
+            ),
+            cls="col-span-full min-w-0 pb-2 md:col-span-1 md:col-start-2",
+            role="group",
+            aria_label=(
+                f"Shared logarithmic scale from the lowest 25th percentile, {_money(low)}, "
+                f"to the highest 75th percentile, {_money(high)}"
+            ),
+        ),
+        cls=f"grid grid-cols-1 {desktop_columns}",
+    )
+
+
 def sponsor_rates_content() -> Main:
-    max_tier_value = max(value for _tier, _size, value, _low, _high, _n in SPONSOR_RATE_ROWS)
+    tier_scale_min = min(low for _tier, _size, _median, low, _high, _n in SPONSOR_RATE_ROWS)
+    tier_scale_max = max(high for _tier, _size, _median, _low, high, _n in SPONSOR_RATE_ROWS)
     tier_rows = [
         Li(
             Div(
@@ -63,13 +151,14 @@ def sponsor_rates_content() -> Main:
                     Span(tier, cls="block text-sm font-semibold text-foreground"),
                     Span(size, cls="block text-xs text-muted-foreground"),
                 ),
-                Div(
-                    Div(
-                        cls="h-2.5 rounded-full bg-red-600",
-                        style=f"width: {median / max_tier_value * 100:.1f}%",
-                        aria_hidden="true",
-                    ),
-                    cls="col-span-2 h-2.5 w-full overflow-hidden rounded-full bg-muted md:col-span-1",
+                _box_plot(
+                    low,
+                    median,
+                    high,
+                    tier_scale_min,
+                    tier_scale_max,
+                    f"{tier}: middle 50 percent {_money(low)} to {_money(high)}, "
+                    f"median {_money(median)}",
                 ),
                 Div(
                     Span(
@@ -80,16 +169,26 @@ def sponsor_rates_content() -> Main:
                         f"Middle 50%: {_money(low)}–{_money(high)}",
                         cls="block text-xs tabular-nums text-muted-foreground",
                     ),
-                    cls="col-span-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 md:col-span-1 md:block md:text-right",
+                    cls=(
+                        "col-span-full flex flex-wrap items-baseline gap-x-3 gap-y-1 "
+                        "md:col-span-1 md:block md:text-right"
+                    ),
                 ),
-                cls="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 md:grid-cols-[8rem_minmax(0,1fr)_15rem] md:gap-5",
+                cls=(
+                    "grid min-w-0 grid-cols-1 items-center gap-x-4 gap-y-2 "
+                    "sm:grid-cols-[8rem_minmax(0,1fr)] "
+                    "md:grid-cols-[8rem_minmax(0,1fr)_15rem] md:gap-5"
+                ),
             ),
             cls="py-4",
         )
         for tier, size, median, low, high, sample_count in SPONSOR_RATE_ROWS
     ]
-    max_niche_value = max(
-        value for _name, value, _sample_count, _href, _alias in SPONSOR_NICHE_ROWS
+    niche_scale_min = min(
+        low for _name, _median, low, _high, _n, _href, _alias in SPONSOR_NICHE_ROWS
+    )
+    niche_scale_max = max(
+        high for _name, _median, _low, high, _n, _href, _alias in SPONSOR_NICHE_ROWS
     )
     niche_rows = [
         Li(
@@ -99,7 +198,10 @@ def sponsor_rates_content() -> Main:
                         A(
                             f"{name}{f' ({category_alias})' if category_alias else ''}",
                             href=category_href,
-                            cls="text-sm font-medium text-foreground underline decoration-muted-foreground underline-offset-4 hover:text-red-600",
+                            cls=(
+                                "text-sm font-medium text-foreground underline decoration-muted-foreground "
+                                "underline-offset-4 hover:text-red-600 break-words"
+                            ),
                         )
                         if category_href
                         else Span(
@@ -107,27 +209,48 @@ def sponsor_rates_content() -> Main:
                             cls="text-sm font-medium text-foreground",
                         )
                     ),
-                    Div(
-                        Div(
-                            cls="h-3 rounded-sm bg-red-600",
-                            style=f"width: {value / max_niche_value * 100:.1f}%",
-                            aria_hidden="true",
-                        ),
-                        cls="col-span-2 h-3 w-full min-w-0 overflow-hidden rounded-sm bg-muted sm:col-span-1",
+                ),
+                _box_plot(
+                    low,
+                    median,
+                    high,
+                    niche_scale_min,
+                    niche_scale_max,
+                    f"{name}: middle 50 percent {_money(low)} to {_money(high)}, "
+                    f"median {_money(median)}",
+                ),
+                Div(
+                    Span(
+                        f"{_money(median)} asking median",
+                        cls="font-medium text-foreground",
                     ),
                     Span(
-                        f"${value:,} asking median · n={sample_count}",
-                        cls="col-span-2 text-xs tabular-nums text-muted-foreground sm:col-span-1 sm:text-right sm:text-sm",
+                        f"n={sample_count} · middle 50% {_money(low)}–{_money(high)}",
+                        cls="text-muted-foreground",
                     ),
                     cls=(
-                        "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 "
-                        "md:grid-cols-[12rem_minmax(0,1fr)_14rem] md:gap-3"
+                        "col-span-full flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 "
+                        "text-xs leading-relaxed tabular-nums sm:text-sm md:col-span-1 md:justify-end "
+                        "md:text-right"
                     ),
                 ),
-                cls="py-3",
+                cls=(
+                    "grid min-w-0 grid-cols-1 items-center gap-x-3 gap-y-2 "
+                    "sm:grid-cols-[minmax(8rem,auto)_minmax(0,1fr)] "
+                    "md:grid-cols-[12rem_minmax(0,1fr)_auto] md:gap-3"
+                ),
             ),
+            cls="py-3",
         )
-        for name, value, sample_count, category_href, category_alias in SPONSOR_NICHE_ROWS
+        for (
+            name,
+            median,
+            low,
+            high,
+            sample_count,
+            category_href,
+            category_alias,
+        ) in SPONSOR_NICHE_ROWS
     ]
     marketplace_rows = [
         Tr(
@@ -224,19 +347,29 @@ def sponsor_rates_content() -> Main:
                 ),
                 P(
                     f"USD asking rates. Subscriber count was known for {SPONSOR_KNOWN_SIZE_ROWS} "
-                    f"of {SPONSOR_ASKING_RATES} rows; bars show each tier median, with its middle-50% range and sample count. All formats are included.",
+                    f"of {SPONSOR_ASKING_RATES} rows. All formats are included.",
                     cls="text-sm text-muted-foreground mb-5",
+                ),
+                P(
+                    "The red box shows the middle 50%; the dot marks the median. "
+                    "Positions use a shared logarithmic scale.",
+                    cls="text-xs text-muted-foreground mb-5",
                 ),
                 P(
                     f"Captured {SPONSOR_CAPTURE_DATE}; recomputed {SPONSOR_RECOMPUTED_DATE}.",
                     cls="text-xs text-muted-foreground mb-3",
+                ),
+                _scale_ends(
+                    tier_scale_min,
+                    tier_scale_max,
+                    "md:grid-cols-[8rem_minmax(0,1fr)_15rem] md:gap-5",
                 ),
                 Ol(
                     *tier_rows,
                     cls="divide-y divide-border rounded-lg border border-border px-4 sm:px-5",
                 ),
                 P(
-                    "Bar lengths scale to the highest tier asking median ($11,750). Tiers are grouped by subscriber count; individual creators are not priced by this chart.",
+                    "Tiers are grouped by subscriber count; individual creators are not priced by this chart.",
                     cls="mt-3 text-xs text-muted-foreground",
                 ),
                 Aside(
@@ -252,19 +385,31 @@ def sponsor_rates_content() -> Main:
             Section(
                 H2("Niche rates", cls="text-xl font-semibold text-foreground mb-2"),
                 P(
-                    "Published asking-rate medians in USD. Niches with fewer than 10 observations are suppressed.",
+                    "Rates come from the sourced sample (510 asking rates, 357 creators), "
+                    "not every creator in the linked lists.",
+                    cls="text-sm leading-relaxed text-muted-foreground mb-3",
+                ),
+                P(
+                    "Published asking-rate medians in USD. Niches with fewer than 10 observations "
+                    "are suppressed. The red box shows the middle 50%; the dot marks the median. "
+                    "Positions use a shared logarithmic scale.",
                     cls="text-sm text-muted-foreground mb-5",
                 ),
                 P(
                     f"Captured {SPONSOR_CAPTURE_DATE}; recomputed {SPONSOR_RECOMPUTED_DATE}.",
                     cls="text-xs text-muted-foreground mb-3",
                 ),
+                _scale_ends(
+                    niche_scale_min,
+                    niche_scale_max,
+                    "md:grid-cols-[12rem_minmax(0,1fr)_auto] md:gap-3",
+                ),
                 Ol(
                     *niche_rows,
                     cls="divide-y divide-border rounded-lg border border-border px-4 sm:px-5",
                 ),
                 P(
-                    "Bar lengths scale to the highest niche asking median ($2,175). Linked category names open ViralVibes creator lists.",
+                    "Linked category names open ViralVibes creator lists.",
                     cls="text-xs text-muted-foreground mt-3",
                 ),
                 Aside(
@@ -287,12 +432,12 @@ def sponsor_rates_content() -> Main:
                     "Published marketplace asking rates measure storefront listings, not just creator-reported rates across the market.",
                     cls="text-sm leading-relaxed text-muted-foreground mb-5",
                 ),
-                P(
-                    f"Captured {SPONSOR_CAPTURE_DATE}; recomputed {SPONSOR_RECOMPUTED_DATE}.",
-                    cls="text-xs text-muted-foreground mb-3",
-                ),
                 Div(
                     Table(
+                        Caption(
+                            f"Captured {SPONSOR_CAPTURE_DATE}; recomputed {SPONSOR_RECOMPUTED_DATE}.",
+                            cls="px-2 py-3 text-left text-xs text-muted-foreground sm:px-4",
+                        ),
                         Thead(
                             Tr(
                                 Th(
@@ -317,7 +462,7 @@ def sponsor_rates_content() -> Main:
                         Tbody(*marketplace_rows, cls="text-sm"),
                         cls="w-full table-fixed border-collapse text-xs sm:text-sm",
                     ),
-                    cls="max-w-full border border-border rounded-md",
+                    cls="max-w-full overflow-x-auto rounded-md border border-border",
                 ),
                 P(
                     f"Source: benchmark-v2.csv recomputed {SPONSOR_RECOMPUTED_DATE}.",
