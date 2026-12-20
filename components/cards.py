@@ -135,8 +135,8 @@ _TICKER_DOUBLED = _TICKER_ITEMS * 2
 def _ticker_item(emoji: str, label: str, value: str):
     return Span(
         Span(emoji, style="font-size:1rem"),
-        Span(value, style="font-weight:700; color:#fff"),
-        Span(label, style="color:rgba(255,255,255,0.65); font-weight:500"),
+        Span(value, cls="tick-val"),
+        Span(label, cls="tick-label"),
         Span(cls="vv-ticker-dot"),
         cls="vv-ticker-item",
     )
@@ -147,7 +147,7 @@ def _ticker_strip():
     return Div(
         Div(*items, cls="vv-ticker-track"),
         cls="vv-ticker-strip",
-        **{"aria-label": "Live analytics ticker"},
+        aria_hidden="true",
     )
 
 

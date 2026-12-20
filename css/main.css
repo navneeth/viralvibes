@@ -1087,19 +1087,19 @@ dialog.creator-search-sheet[open] {
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 60px;
+  width: clamp(5rem, 9vw, 10rem);
   z-index: 2;
   pointer-events: none;
 }
 
 .vv-ticker-strip::before {
   left: 0;
-  background: linear-gradient(to right, #ef4444, transparent);
+  background: linear-gradient(to right, #ef4444 0%, #ef4444 72%, transparent 100%);
 }
 
 .vv-ticker-strip::after {
   right: 0;
-  background: linear-gradient(to left, #ef4444, transparent);
+  background: linear-gradient(to left, #ef4444 0%, #ef4444 72%, transparent 100%);
 }
 
 .vv-ticker-track {
@@ -1112,20 +1112,24 @@ dialog.creator-search-sheet[open] {
 .vv-ticker-track:hover { animation-play-state: paused; }
 
 .vv-ticker-item {
-  display: inline-flex;
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 0 clamp(10.5rem, 11vw, 13rem);
   align-items: center;
+  justify-content: center;
   gap: 0.4rem;
-  padding: 0 2.2rem;
+  padding: 0 0.75rem;
   white-space: nowrap;
   font-family: "Geist Mono", "Courier New", monospace;
-  font-size: 0.75rem;
+  font-size: 0.7rem;
   font-weight: 700;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.035em;
   text-transform: uppercase;
   color: rgba(255, 255, 255, 0.95);
 }
 
 .vv-ticker-item .tick-val { color: #fff; font-weight: 800; }
+.vv-ticker-item .tick-label { color: rgba(255, 255, 255, 0.72); font-weight: 500; }
 
 .vv-ticker-dot {
   width: 4px;
@@ -1133,6 +1137,48 @@ dialog.creator-search-sheet[open] {
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.45);
   flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .vv-ticker-strip {
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    scrollbar-color: rgba(255, 255, 255, 0.45) transparent;
+    scrollbar-width: thin;
+  }
+
+  .vv-ticker-strip::-webkit-scrollbar { height: 3px; }
+  .vv-ticker-strip::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.45);
+  }
+
+  .vv-ticker-strip::before { display: none; }
+  .vv-ticker-strip::after { width: 2.5rem; }
+
+  .vv-ticker-track {
+    animation: none;
+    transform: none;
+  }
+
+  .vv-ticker-item {
+    flex-basis: clamp(8rem, calc((100vw - 4rem) / 2), 13rem);
+    min-width: 0;
+    gap: 0.3rem;
+    padding-inline: 0.4rem;
+    font-size: 0.66rem;
+    scroll-snap-align: start;
+  }
+  .vv-ticker-item:nth-child(n + 11) { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vv-ticker-track {
+    animation: none;
+    transform: none;
+  }
 }
 
 /* ── Stat bar ── */
