@@ -28,7 +28,7 @@ CREATE INDEX idx_creators_custom_url_normalized_expr
         WHERE custom_url IS NOT NULL
             AND custom_url <> '';
 
-\ir ../migrations/111_creator_search_suggestions.sql
+\ir ../migrations/117_rank_creator_suggestions_by_reach.sql
 
 INSERT INTO public.creators
     (id, channel_id, channel_name, custom_url, current_subscribers, sync_status)
@@ -42,7 +42,14 @@ VALUES
     ('00000000-0000-0000-0000-000000000007', 'UC0000000000000000000007', 'Zero Target', '@zerotarget', 0, 'synced'),
     ('00000000-0000-0000-0000-000000000008', 'UC0000000000000000000008', 'Xylophone', '@xylophone', 500, 'synced'),
     ('00000000-0000-0000-0000-000000000009', 'UC0000000000000000000009', 'Short Match Channel', '@xy', 600, 'synced'),
-    ('00000000-0000-0000-0000-000000000010', 'UC0000000000000000000010', 'Canonical Target', 'target', 20000, 'synced');
+    ('00000000-0000-0000-0000-000000000010', 'UC0000000000000000000010', 'Canonical Target', 'target', 20000, 'synced'),
+    ('00000000-0000-0000-0000-000000000011', 'UC0000000000000000000011', 'Aday', '@adme', 33, 'synced'),
+    ('00000000-0000-0000-0000-000000000012', 'UC0000000000000000000012', 'AdMe', '@adme_ru', 16700000, 'synced'),
+    ('00000000-0000-0000-0000-000000000013', 'UC0000000000000000000013', 'JAME Association', '@jame', 5920, 'synced'),
+    ('00000000-0000-0000-0000-000000000014', 'UC0000000000000000000014', 'James Charles', '@jamescharles', 23600000, 'synced'),
+    ('00000000-0000-0000-0000-000000000015', 'UC0000000000000000000015', 'ASI', '@asi3757', 2, 'synced'),
+    ('00000000-0000-0000-0000-000000000016', 'UC0000000000000000000016', 'Asianet', '@asianet', 12600000, 'synced'),
+    ('00000000-0000-0000-0000-000000000017', 'UC0000000000000000000017', 'Asianometry', '@asianometry', 1000000, 'synced');
 
 INSERT INTO public.creators
     (id, channel_id, channel_name, custom_url, current_subscribers, sync_status)
@@ -68,7 +75,7 @@ FROM GENERATE_SERIES(1, 33) AS number;
 
 DO $$
 DECLARE
-    target_types text[];
+    target_type_count integer;
     short_result text;
     short_match_type text;
     exact_handle_count integer;
@@ -76,15 +83,17 @@ DECLARE
     top_substring_name text;
     bounded_count integer;
     punctuation_count integer;
+    adme_top_name text;
+    jame_top_name text;
+    asianometry_position bigint;
 BEGIN
-    SELECT ARRAY_AGG(match_type)
-    INTO target_types
+    SELECT COUNT(DISTINCT match_type)
+    INTO target_type_count
     FROM public.suggest_creators('target', 8);
 
-    IF target_types IS DISTINCT FROM ARRAY[
-        'exact_handle', 'exact_name', 'handle_prefix', 'name_prefix', 'name_substring'
-    ]::text[] THEN
-        RAISE EXCEPTION 'Unexpected match ordering or browseability: %', target_types;
+    IF target_type_count <> 5 THEN
+        RAISE EXCEPTION 'Expected all strong match types in the candidate pool, got %',
+            target_type_count;
     END IF;
 
     SELECT COUNT(*), MAX(creator->>'channel_name')
@@ -95,6 +104,37 @@ BEGIN
     IF exact_handle_count <> 1 OR canonical_handle_name <> 'Canonical Target' THEN
         RAISE EXCEPTION 'Duplicate handles should resolve to the canonical row, got % / %',
             exact_handle_count, canonical_handle_name;
+    END IF;
+
+    SELECT creator->>'channel_name'
+    INTO adme_top_name
+    FROM public.suggest_creators('AdMe', 8)
+    LIMIT 1;
+
+    IF adme_top_name IS DISTINCT FROM 'AdMe' THEN
+        RAISE EXCEPTION 'High-reach exact-name AdMe should outrank the 33-subscriber exact handle, got %',
+            adme_top_name;
+    END IF;
+
+    SELECT creator->>'channel_name'
+    INTO jame_top_name
+    FROM public.suggest_creators('Jame', 8)
+    LIMIT 1;
+
+    IF jame_top_name IS DISTINCT FROM 'James Charles' THEN
+        RAISE EXCEPTION 'High-reach James Charles should outrank the 5.9K exact handle, got %',
+            jame_top_name;
+    END IF;
+
+    SELECT MIN(result_position)
+    INTO asianometry_position
+    FROM public.suggest_creators('asi', 8)
+        WITH ORDINALITY AS suggestion(creator, match_type, result_position)
+    WHERE suggestion.creator->>'channel_name' = 'Asianometry';
+
+    IF asianometry_position IS NULL OR asianometry_position > 8 THEN
+        RAISE EXCEPTION 'Asianometry should be present in the top eight for asi, got position %',
+            asianometry_position;
     END IF;
 
     SELECT creator->>'channel_name'
