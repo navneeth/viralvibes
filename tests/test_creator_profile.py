@@ -1045,6 +1045,10 @@ class TestCreatorProfile:
         self._patch_profile_db(monkeypatch)
         r = client.get(f"/creator/{FAKE_CREATOR_UUID}")
         assert r.status_code == 200
+        assert re.search(
+            r'<a\b(?=[^>]*href="/sponsor-rates")[^>]*>Check sponsor rates</a>',
+            r.text,
+        )
 
     @pytest.mark.parametrize(
         "actor, rollout, fresh, expected",

@@ -1807,6 +1807,11 @@ def render_country_detail_page(
                 href="/lists?tab=by-country",
                 cls="inline-block text-sm text-primary hover:underline",
             ),
+            A(
+                "Check sponsor rates",
+                href="/sponsor-rates",
+                cls="inline-block ml-4 text-sm text-primary hover:underline",
+            ),
             cls="pt-6 pb-4 border-b border-border",
         ),
         # ── Country methodology note ───────────────────────────────────────
@@ -1986,6 +1991,11 @@ def render_category_detail_page(
                 "← Back to Lists",
                 href="/lists?tab=by-category",
                 cls="inline-block text-sm text-primary hover:underline",
+            ),
+            A(
+                "Check sponsor rates",
+                href="/sponsor-rates",
+                cls="inline-block ml-4 text-sm text-primary hover:underline",
             ),
             cls="pt-6 pb-4 border-b border-border",
         ),

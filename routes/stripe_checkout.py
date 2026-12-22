@@ -94,6 +94,7 @@ async def _do_checkout(sess, plan: str, interval: str) -> Response:
             stripe.checkout.Session.create,
             mode="subscription",
             line_items=[{"price": price_id, "quantity": 1}],
+            payment_method_collection="always",
             subscription_data={"trial_period_days": 7},
             # Pre-fill email if available; omit rather than send empty string
             customer_email=user_email or None,

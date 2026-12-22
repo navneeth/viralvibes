@@ -111,6 +111,7 @@ async def test_checkout_creates_trial_session_for_each_pro_interval(
     create_session.assert_called_once_with(
         mode="subscription",
         line_items=[{"price": "price_test_selected", "quantity": 1}],
+        payment_method_collection="always",
         subscription_data={"trial_period_days": 7},
         customer_email="buyer@example.com",
         metadata={"user_id": "user_123"},
@@ -162,6 +163,19 @@ def test_pricing_page_does_not_render_browser_title_as_visible_heading():
     assert response.status_code == 200
     assert "<title>Pricing - ViralVibes</title>" in response.text
     assert "<h1>Pricing - ViralVibes</h1>" not in response.text
+
+
+def test_signed_out_pricing_shows_trustworthy_free_and_pro_terms():
+    response = TestClient(main.app).get("/pricing")
+
+    assert response.status_code == 200
+    assert "$12" in response.text
+    assert "$120" in response.text
+    assert "7-day free trial" in response.text
+    assert "card in Stripe Checkout" in response.text
+    assert "No charge during the trial" in response.text
+    assert "no credit card required" not in response.text.lower()
+    assert not re.search(r">\s*Agency\s*<", response.text, re.IGNORECASE)
 
 
 def test_billing_management_is_visible_and_linked_in_dashboards():
