@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from fasthtml.common import A, Button, Div, Form, H1, H2, Img, Input, Label, P, Progress, Span
+from monsterui.all import UkIcon
 
 from components.creator_search import CreatorSearchField, MONETIZATION_CREATOR_SEARCH_TARGET
 from services.monetization_checker import CreatorSignals, StudioMetrics, YPPTargetComparison
@@ -146,6 +147,26 @@ def _comparison_text(
     return "Entered numeric thresholds met" if value else "One or more numeric thresholds not met"
 
 
+def _comparison_status(
+    value: bool | None, subscribers_available: bool, metrics: StudioMetrics
+) -> Div:
+    if value is True:
+        icon, colour = "check", "text-emerald-700 dark:text-emerald-300"
+    elif value is False:
+        icon, colour = "close", "text-red-700 dark:text-red-300"
+    else:
+        icon, colour = "info", "text-muted-foreground"
+    return Div(
+        UkIcon(icon, cls=f"size-4 shrink-0 {colour}", aria_hidden="true"),
+        Span(
+            _comparison_text(value, subscribers_available, metrics),
+            cls=f"text-sm font-semibold {colour}",
+        ),
+        cls="flex items-start gap-2 mt-3",
+        role="status",
+    )
+
+
 def monetization_result(
     result: CreatorSignals,
     channel: str,
@@ -181,7 +202,12 @@ def monetization_result(
         Div(
             Div(
                 H2("Public channel data", cls="text-lg font-semibold"),
-                P("Fetched " + result.fetched_at[:10], cls="text-xs text-muted-foreground mt-1"),
+                P(
+                    ("Cached public signals · as of " if result.is_cached else "Fetched ")
+                    + result.fetched_at[:10]
+                    + (" · stale snapshot" if result.cache_stale else ""),
+                    cls="text-xs text-muted-foreground mt-1",
+                ),
                 Div(
                     _progress("Subscribers", result.subscribers, 1000),
                     _progress("Public uploads in last 90 days", result.recent_upload_count, 3, "+"),
@@ -228,11 +254,8 @@ def monetization_result(
                         "500 subscribers + 3 public uploads in 90 days, and 3,000 qualified public watch hours in 365 days OR 3 million qualified Shorts views in 90 days.",
                         cls="text-sm mt-2",
                     ),
-                    P(
-                        _comparison_text(
-                            comparison.expanded_ypp, result.subscribers is not None, metrics
-                        ),
-                        cls="text-sm font-semibold mt-3",
+                    _comparison_status(
+                        comparison.expanded_ypp, result.subscribers is not None, metrics
                     ),
                     P(
                         "The public upload count is a signal only; this checker cannot verify YouTube's valid-upload criteria.",
@@ -246,11 +269,8 @@ def monetization_result(
                         "1,000 subscribers + 4,000 qualified public watch hours in 365 days OR 10 million qualified Shorts views in 90 days.",
                         cls="text-sm mt-2",
                     ),
-                    P(
-                        _comparison_text(
-                            comparison.full_ypp_current, result.subscribers is not None, metrics
-                        ),
-                        cls="text-sm font-semibold mt-3",
+                    _comparison_status(
+                        comparison.full_ypp_current, result.subscribers is not None, metrics
                     ),
                     cls="border-l-2 border-red-600 pl-4",
                 ),
@@ -260,11 +280,8 @@ def monetization_result(
                         "1,000 subscribers + 8,000 qualified public watch hours in 365 days OR 20 million qualified Shorts views in 90 days. Existing YPP members are unaffected.",
                         cls="text-sm mt-2",
                     ),
-                    P(
-                        _comparison_text(
-                            comparison.full_ypp_2027, result.subscribers is not None, metrics
-                        ),
-                        cls="text-sm font-semibold mt-3",
+                    _comparison_status(
+                        comparison.full_ypp_2027, result.subscribers is not None, metrics
                     ),
                     cls="border-l-2 border-amber-600 pl-4",
                 ),

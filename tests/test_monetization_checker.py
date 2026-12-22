@@ -10,8 +10,11 @@ from services.monetization_checker import (
     CreatorSignals,
     MonetizationLookupError,
     StudioMetrics,
+    build_creator_signals_from_cache,
     build_creator_signals_from_creator,
+    build_monetization_checker_cache,
     compare_ypp_targets,
+    monetization_checker_cache_is_stale,
     parse_channel_input,
 )
 
@@ -53,6 +56,26 @@ def test_monetization_checker_form_uses_shared_creator_search():
     )
     assert 'id="monetization-creator-search-suggestions"' in html
     assert "pl-10" in html
+
+
+@pytest.mark.parametrize(
+    ("value", "icon", "label"),
+    [
+        (True, "check", "Entered numeric thresholds met"),
+        (False, "close", "One or more numeric thresholds not met"),
+        (None, "info", "Add the missing Studio metric"),
+    ],
+)
+def test_comparison_status_renders_distinct_accessible_states(value, icon, label):
+    from fasthtml.common import to_xml
+
+    from views.monetization_checker import _comparison_status
+
+    html = to_xml(_comparison_status(value, True, StudioMetrics()))
+
+    assert f'<uk-icon icon="{icon}" aria-hidden="true"' in html
+    assert 'role="status"' in html
+    assert label in html
 
 
 def test_parse_channel_input_does_not_extract_bare_id_from_text():
@@ -128,6 +151,7 @@ def test_monetization_page_loads_anonymously(monkeypatch):
 def test_fresh_worker_signals_build_result_from_database():
     now = datetime.now(timezone.utc)
     creator = {
+        "id": "creator-1",
         "channel_id": "UCaaaaaaaaaaaaaaaaaaaaaa",
         "channel_name": "Stored Creator",
         "channel_thumbnail_url": "https://example.com/thumb.jpg",
@@ -151,6 +175,60 @@ def test_fresh_worker_signals_build_result_from_database():
     assert result.lifetime_view_count == 500000
 
 
+def test_worker_cache_round_trips_public_signals_and_thresholds():
+    now = datetime.now(timezone.utc)
+    creator = {
+        "channel_id": "UCaaaaaaaaaaaaaaaaaaaaaa",
+        "channel_name": "Stored Creator",
+        "channel_thumbnail_url": "https://example.com/thumb.jpg",
+        "current_subscribers": 1200,
+        "current_view_count": 500000,
+        "current_video_count": 40,
+        "country_code": "US",
+        "published_at": "2020-01-01T00:00:00Z",
+        "sync_status": "synced",
+        "last_synced_at": now.isoformat(),
+        "recent_uploads_90d_checked_at": now.isoformat(),
+        "recent_uploads_90d_count": 3,
+    }
+
+    cache = build_monetization_checker_cache(creator)
+
+    assert cache is not None
+    assert cache["version"] == 1
+    assert cache["public_thresholds"]["full_ypp_current"] is None
+    assert (
+        build_creator_signals_from_cache({**creator, "monetization_checker_cache": cache}).title
+        == "Stored Creator"
+    )
+    assert monetization_checker_cache_is_stale(cache, now=now) is False
+
+
+def test_worker_cache_ignores_wrong_channel_and_expires_after_31_days():
+    now = datetime.now(timezone.utc)
+    creator = {
+        "channel_id": "UCaaaaaaaaaaaaaaaaaaaaaa",
+        "channel_name": "Stored Creator",
+        "current_subscribers": 1200,
+        "current_view_count": 500000,
+        "current_video_count": 40,
+        "sync_status": "synced",
+        "last_synced_at": now.isoformat(),
+        "recent_uploads_90d_checked_at": now.isoformat(),
+        "recent_uploads_90d_count": 3,
+    }
+    cache = build_monetization_checker_cache(creator)
+    assert cache is not None
+
+    assert (
+        build_creator_signals_from_cache(
+            {"channel_id": "UCbbbbbbbbbbbbbbbbbbbbbb", "monetization_checker_cache": cache}
+        )
+        is None
+    )
+    assert monetization_checker_cache_is_stale(cache, now=now + timedelta(days=32)) is True
+
+
 def test_stale_worker_signal_returns_no_result():
     creator = {
         "channel_id": "UCaaaaaaaaaaaaaaaaaaaaaa",
@@ -165,6 +243,7 @@ def test_stale_worker_signal_returns_no_result():
 def test_route_uses_fresh_database_creator_without_api(monkeypatch):
     now = datetime.now(timezone.utc)
     creator = {
+        "id": "creator-1",
         "channel_id": "UCaaaaaaaaaaaaaaaaaaaaaa",
         "channel_name": "Stored Creator",
         "current_subscribers": 700,
@@ -178,13 +257,15 @@ def test_route_uses_fresh_database_creator_without_api(monkeypatch):
         "recent_uploads_90d_count": 3,
     }
     monkeypatch.setattr(main, "find_creator_by_handle", lambda _handle: creator)
-    monkeypatch.setattr(main, "queue_creator_sync", MagicMock())
+    queue = MagicMock(return_value=True)
+    monkeypatch.setattr(main, "queue_creator_sync", queue)
 
     result, pending, error = main._lookup_monetization("@StoredCreator")
 
     assert result.title == "Stored Creator"
     assert pending is False
     assert error == ""
+    queue.assert_called_once_with("creator-1", source="monetization_checker")
 
 
 def test_route_queues_unknown_channel_for_worker(monkeypatch):
@@ -237,7 +318,7 @@ def test_route_resolves_exact_channel_name_before_lookup(monkeypatch, channel_na
         handle_lookup.assert_called_once_with(channel_name)
     else:
         handle_lookup.assert_not_called()
-    queue.assert_not_called()
+    queue.assert_called_once_with("creator-1", source="monetization_checker")
 
 
 def test_route_does_not_queue_unmatched_channel_name(monkeypatch):
@@ -269,6 +350,81 @@ def test_stale_known_creator_queues_deduplicated_sync(monkeypatch):
 
     assert result is None
     assert pending is True
+    assert error == ""
+    queue.assert_called_once_with("creator-1", source="monetization_checker")
+
+
+def test_cached_worker_result_returns_immediately_without_recomputing(monkeypatch):
+    now = datetime.now(timezone.utc)
+    creator = {
+        "id": "creator-1",
+        "channel_id": "UCaaaaaaaaaaaaaaaaaaaaaa",
+        "channel_name": "Stored Creator",
+        "current_subscribers": 1200,
+        "current_view_count": 500000,
+        "current_video_count": 40,
+        "sync_status": "synced",
+        "last_synced_at": now.isoformat(),
+        "recent_uploads_90d_checked_at": now.isoformat(),
+        "recent_uploads_90d_count": 3,
+    }
+    creator["monetization_checker_cache"] = build_monetization_checker_cache(creator)
+    monkeypatch.setattr(main, "find_creator_by_handle", lambda _handle: creator)
+    monkeypatch.setattr(
+        main,
+        "build_creator_signals_from_creator",
+        lambda *_args, **_kwargs: pytest.fail("cached result should be used"),
+    )
+    queue = MagicMock()
+    monkeypatch.setattr(main, "queue_creator_sync", queue)
+
+    result, pending, error = main._lookup_monetization("@StoredCreator")
+
+    assert result.title == "Stored Creator"
+    assert result.is_cached is True
+    assert result.cache_stale is False
+    assert pending is False
+    assert error == ""
+    queue.assert_not_called()
+
+    response = TestClient(main.app).get(
+        "/tools/youtube-monetization-checker?channel=%40StoredCreator"
+    )
+    assert response.status_code == 200
+    assert "Cached public signals · as of " in response.text
+    assert "2026-" in response.text
+
+
+def test_stale_worker_cache_is_returned_while_refresh_is_queued(monkeypatch):
+    now = datetime.now(timezone.utc)
+    creator = {
+        "id": "creator-1",
+        "channel_id": "UCaaaaaaaaaaaaaaaaaaaaaa",
+        "channel_name": "Stored Creator",
+        "current_subscribers": 1200,
+        "current_view_count": 500000,
+        "current_video_count": 40,
+        "sync_status": "synced",
+        "last_synced_at": now.isoformat(),
+        "recent_uploads_90d_checked_at": now.isoformat(),
+        "recent_uploads_90d_count": 3,
+    }
+    cache = build_monetization_checker_cache(creator)
+    assert cache is not None
+    stale_date = (now - timedelta(days=32)).isoformat()
+    cache["as_of"] = stale_date
+    cache["signals"]["fetched_at"] = stale_date
+    creator["monetization_checker_cache"] = cache
+    monkeypatch.setattr(main, "find_creator_by_handle", lambda _handle: creator)
+    queue = MagicMock(return_value=True)
+    monkeypatch.setattr(main, "queue_creator_sync", queue)
+
+    result, pending, error = main._lookup_monetization("@StoredCreator")
+
+    assert result.title == "Stored Creator"
+    assert result.is_cached is True
+    assert result.cache_stale is True
+    assert pending is False
     assert error == ""
     queue.assert_called_once_with("creator-1", source="monetization_checker")
 

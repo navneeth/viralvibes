@@ -20,10 +20,12 @@ The public page accepts a YouTube channel URL, handle, legacy username/custom UR
 ## Worker and database flow
 
 1. Normalize and validate the submitted handle or canonical `UC...` ID.
-2. Read the creator row. Return public signals only when the normal creator sync is fresh and the worker's 90-day upload signal is no older than seven days.
-3. If the creator is known but either signal is stale or missing, enqueue a deduplicated `sync_stats` job with source `monetization_checker`.
+2. Read the creator row and return its versioned worker cache immediately when available. Mark cached data older than 31 days as stale.
+3. If the cache is stale or missing, enqueue a deduplicated `sync_stats` job with source `monetization_checker` without blocking the cached response. A newly generated cache requires a creator sync no older than 30 days and a 90-day upload signal no older than seven days.
 4. If the creator is unknown, enqueue the existing `resolve_and_add` job with `requested_by=NULL`. The creator worker resolves the handle, inserts the creator, and continues through its standard stats sync.
-5. Poll the read-only `/tools/youtube-monetization-checker/status` endpoint while queued or processing. The poll completes only after fresh creator and 90-day upload signals are available, or stops on a terminal worker failure.
+5. Poll the read-only `/tools/youtube-monetization-checker/status` endpoint only when no stored result is available while an unknown channel is being resolved or the first public snapshot is being created. The poll completes after a usable cache is written, or stops on a terminal worker failure.
+
+Each successful creator sync stores a versioned `monetization_checker_cache` JSONB value from the same public snapshot; it makes no additional YouTube API calls and never stores Studio metrics. Known channels render this cached result immediately. Results older than 31 days remain visible with a stale marker while a normal deduplicated sync is queued. `recent_uploads_90d_count` and its checked timestamp must be present to create a new cached result. Apply migration `116_monetization_checker_cache.sql` before expecting the worker to persist the cache.
 
 All YouTube Data API calls remain in the creator worker. It resolves current handles with `channels.list(forHandle)`, legacy usernames with `forUsername`, and uses `search.list` only as a last resort for custom URLs. The resolver is shared with the existing creator-ingestion path.
 
