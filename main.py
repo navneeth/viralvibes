@@ -222,7 +222,8 @@ from views.sponsor_rates import sponsor_rates_content
 from services.monetization_checker import (
     MonetizationLookupError,
     StudioMetrics,
-    build_creator_signals_from_creator,
+    YPPTargetComparison,
+    build_creator_signals_from_cache,
     compare_ypp_targets,
     parse_channel_input,
 )
@@ -2905,21 +2906,40 @@ def _find_monetization_creator(channel_input):
         for candidate in get_creator_search_suggestions(channel_input.value, limit=8)
         if str(candidate.get("channel_name") or "").strip().casefold() == normalized_name
     ]
-    return exact_matches[0] if len(exact_matches) == 1 else None
+    if len(exact_matches) != 1:
+        return None
+    creator_id = exact_matches[0].get("id")
+    if not creator_id:
+        return exact_matches[0]
+    return find_creator_by_id(str(creator_id)) or exact_matches[0]
+
+
+def _monetization_comparison(result, metrics: StudioMetrics) -> YPPTargetComparison:
+    if (
+        metrics.qualified_watch_hours_365d is None
+        and metrics.qualified_shorts_views_90d is None
+        and result.cached_public_thresholds
+    ):
+        try:
+            return YPPTargetComparison(**result.cached_public_thresholds)
+        except TypeError:
+            pass
+    return compare_ypp_targets(result, metrics)
 
 
 def _lookup_monetization(channel: str):
-    """Read worker results or queue a bounded worker job for missing/stale data."""
+    """Read cached results, queue a known creator sync, or submit a new creator."""
     channel_input = parse_channel_input(channel)
     creator = _find_monetization_creator(channel_input)
 
     if creator:
-        result = build_creator_signals_from_creator(channel, creator)
-        if result:
-            return result, False, ""
-        if not queue_creator_sync(str(creator["id"]), source="monetization_checker"):
-            return None, False, "The checker is busy right now. Please try again later."
-        return None, True, ""
+        cached_result = build_creator_signals_from_cache(creator)
+        if cached_result:
+            return cached_result, False, ""
+        creator_id = creator.get("id")
+        if creator_id and queue_creator_sync(str(creator_id), source="monetization_checker"):
+            return None, True, ""
+        return None, False, "The creator sync could not be queued. Please try again shortly."
 
     if channel_input.kind == "name":
         return (
@@ -2928,13 +2948,16 @@ def _lookup_monetization(channel: str):
             "No exact channel name match. Select a suggestion or enter a channel URL or @handle.",
         )
 
-    queue_input = channel_input.value
     queued, message, creator_id = queue_creator_add_request(
-        queue_input,
+        channel_input.value,
         None,
         source="monetization_checker",
     )
     if creator_id:
+        creator = find_creator_by_id(str(creator_id))
+        cached_result = build_creator_signals_from_cache(creator) if creator else None
+        if cached_result:
+            return cached_result, False, ""
         if queue_creator_sync(str(creator_id), source="monetization_checker"):
             return None, True, ""
     if queued:
@@ -2943,7 +2966,7 @@ def _lookup_monetization(channel: str):
 
 
 def _lookup_monetization_status(channel: str) -> dict:
-    """Read current checker state without enqueuing or mutating any jobs."""
+    """Read cache and job state for a checker request already submitted."""
     channel_input = parse_channel_input(channel)
     creator = _find_monetization_creator(channel_input)
     request_status = None
@@ -2951,33 +2974,41 @@ def _lookup_monetization_status(channel: str) -> dict:
         if channel_input.kind == "name":
             return {"status": "failed"}
         request_status = get_creator_add_request_status(channel_input.value)
-        if request_status and request_status.get("creator_id"):
-            creator = find_creator_by_id(str(request_status["creator_id"]))
-
-    if creator:
-        signals = build_creator_signals_from_creator(channel, creator)
-        if signals:
-            return {"status": "ready", "signals": signals}
-        job = get_creator_sync_job_status(str(creator["id"]))
-        if job and job.get("status") in {"failed", "completed"}:
-            refreshed_creator = find_creator_by_id(str(creator["id"]))
-            if refreshed_creator:
-                signals = build_creator_signals_from_creator(channel, refreshed_creator)
-                if signals:
-                    return {"status": "ready", "signals": signals}
+        if request_status and request_status.get("status") == "failed":
             return {"status": "failed"}
-        return {
-            "status": "processing",
-            "created_at": (job or {}).get("created_at"),
-            "started": bool((job or {}).get("started_at")),
-        }
+        creator_id = (request_status or {}).get("creator_id")
+        if creator_id:
+            creator = find_creator_by_id(str(creator_id))
+        if not creator:
+            return {
+                "status": "processing",
+                "created_at": (request_status or {}).get("created_at"),
+                "started": bool((request_status or {}).get("started_at")),
+            }
 
-    if request_status and request_status.get("status") == "failed":
+    if creator.get("archived_at"):
+        return {"status": "failed"}
+
+    cached_result = build_creator_signals_from_cache(creator)
+    if cached_result:
+        return {"status": "ready", "signals": cached_result}
+
+    creator_id = str(creator.get("id") or "")
+    job = get_creator_sync_job_status(creator_id) if creator_id else None
+    if job and job.get("status") == "failed":
+        return {"status": "failed"}
+    if job and job.get("status") == "completed":
+        refreshed_creator = find_creator_by_id(creator_id)
+        cached_result = (
+            build_creator_signals_from_cache(refreshed_creator) if refreshed_creator else None
+        )
+        if cached_result:
+            return {"status": "ready", "signals": cached_result}
         return {"status": "failed"}
     return {
         "status": "processing",
-        "created_at": (request_status or {}).get("created_at"),
-        "started": bool((request_status or {}).get("started_at")),
+        "created_at": (job or {}).get("created_at") or (request_status or {}).get("created_at"),
+        "started": bool((job or {}).get("started_at") or (request_status or {}).get("started_at")),
     }
 
 
@@ -3035,7 +3066,7 @@ async def youtube_monetization_checker(req, sess):
             )
             result, pending, error = await asyncio.to_thread(_lookup_monetization, channel)
             if result:
-                comparison = compare_ypp_targets(result, metrics)
+                comparison = _monetization_comparison(result, metrics)
         except MonetizationLookupError as exc:
             error = str(exc)
         except Exception:
@@ -3056,7 +3087,6 @@ async def youtube_monetization_checker(req, sess):
                 channel,
                 error,
                 result,
-                pending,
                 metrics,
                 comparison,
                 monetization_pending(channel, metrics=metrics) if pending else None,
@@ -3090,17 +3120,19 @@ async def youtube_monetization_checker_status(req):
             state["signals"],
             channel,
             metrics,
-            compare_ypp_targets(state["signals"], metrics),
+            _monetization_comparison(state["signals"], metrics),
         )
     elif state["status"] == "failed":
         fragment = monetization_failed()
-    else:
+    elif state["status"] == "processing":
         fragment = monetization_pending(
             channel,
             created_at=state.get("created_at"),
             started=state.get("started", False),
             metrics=metrics,
         )
+    else:
+        fragment = monetization_failed()
     return fragment, HttpHeader("Cache-Control", "no-store")
 
 

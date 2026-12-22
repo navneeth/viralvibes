@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlparse
 
 _CHANNEL_ID_PATTERN = r"UC[A-Za-z0-9_-]{22}"
+MONETIZATION_CACHE_VERSION = 1
+MONETIZATION_CACHE_MAX_AGE = timedelta(days=31)
 
 
 @dataclass(frozen=True)
@@ -23,6 +25,9 @@ class CreatorSignals:
     published_at: str | None
     recent_upload_count: int
     fetched_at: str
+    is_cached: bool = False
+    cache_stale: bool = False
+    cached_public_thresholds: dict[str, bool | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -143,12 +148,18 @@ def _parse_aware_datetime(value: Any) -> datetime | None:
     return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
 
 
+def _creator_is_eligible_for_checker(creator: dict[str, Any]) -> bool:
+    return creator.get("sync_status") in {"synced", "synced_partial"} and not creator.get(
+        "archived_at"
+    )
+
+
 def build_creator_signals_from_creator(
-    raw_input: str, creator: dict[str, Any]
+    raw_input: str, creator: dict[str, Any], *, allow_stale: bool = False
 ) -> CreatorSignals | None:
     """Build public channel signals from a fresh worker-synced creator row."""
     parse_channel_input(raw_input)
-    if creator.get("sync_status") not in {"synced", "synced_partial"} or creator.get("archived_at"):
+    if not _creator_is_eligible_for_checker(creator):
         return None
 
     channel_id = creator.get("channel_id")
@@ -157,11 +168,10 @@ def build_creator_signals_from_creator(
 
     now = datetime.now(timezone.utc)
     signal_fetched_at = _parse_aware_datetime(creator.get("recent_uploads_90d_checked_at"))
-    if (
-        signal_fetched_at is None
-        or signal_fetched_at > now
-        or signal_fetched_at < now - timedelta(days=7)
-    ):
+    if signal_fetched_at is None or signal_fetched_at > now:
+        return None
+    upload_signal_stale = signal_fetched_at < now - timedelta(days=7)
+    if upload_signal_stale and not allow_stale:
         return None
     try:
         recent_upload_count = int(creator.get("recent_uploads_90d_count"))
@@ -173,9 +183,10 @@ def build_creator_signals_from_creator(
     creator_fetched_at = _parse_aware_datetime(
         creator.get("last_synced_at") or creator.get("last_updated_at")
     )
-    if creator_fetched_at is None:
+    if creator_fetched_at is None or creator_fetched_at > now:
         return None
-    if creator_fetched_at > now or creator_fetched_at < now - timedelta(days=30):
+    creator_signal_stale = creator_fetched_at < now - timedelta(days=30)
+    if creator_signal_stale and not allow_stale:
         return None
 
     try:
@@ -201,4 +212,85 @@ def build_creator_signals_from_creator(
         published_at=creator.get("published_at"),
         recent_upload_count=recent_upload_count,
         fetched_at=creator_fetched_at.isoformat(),
+        cache_stale=upload_signal_stale or creator_signal_stale,
     )
+
+
+def build_monetization_checker_cache(creator: dict[str, Any]) -> dict[str, Any] | None:
+    """Build the versioned public checker cache from a fresh worker snapshot."""
+    channel_id = creator.get("channel_id")
+    if not isinstance(channel_id, str):
+        return None
+    signals = build_creator_signals_from_creator(channel_id, creator)
+    if signals is None:
+        return None
+
+    comparison = compare_ypp_targets(signals, StudioMetrics())
+    return {
+        "version": MONETIZATION_CACHE_VERSION,
+        "as_of": signals.fetched_at,
+        "signals": asdict(signals),
+        "public_thresholds": asdict(comparison),
+    }
+
+
+def build_creator_signals_from_cache(creator: dict[str, Any]) -> CreatorSignals | None:
+    """Load a cached public result only when its channel identity is consistent."""
+    if not _creator_is_eligible_for_checker(creator):
+        return None
+    cache = creator.get("monetization_checker_cache")
+    if not isinstance(cache, dict) or cache.get("version") != MONETIZATION_CACHE_VERSION:
+        return None
+    cached_signals = cache.get("signals")
+    if not isinstance(cached_signals, dict):
+        return None
+
+    channel_id = creator.get("channel_id")
+    if cached_signals.get("channel_id") != channel_id:
+        return None
+    fetched_at = _parse_aware_datetime(cached_signals.get("fetched_at"))
+    if fetched_at is None or fetched_at > datetime.now(timezone.utc):
+        return None
+
+    public_thresholds = cache.get("public_thresholds")
+    if not isinstance(public_thresholds, dict):
+        public_thresholds = None
+    try:
+        hidden_subscribers = bool(creator.get("hidden_subscriber_count"))
+        signals = CreatorSignals(
+            **{
+                **cached_signals,
+                "subscribers": None if hidden_subscribers else cached_signals.get("subscribers"),
+                "is_cached": True,
+                "cache_stale": monetization_checker_cache_is_stale(cache),
+                "cached_public_thresholds": public_thresholds,
+            }
+        )
+        if hidden_subscribers:
+            signals = replace(
+                signals,
+                cached_public_thresholds=asdict(compare_ypp_targets(signals, StudioMetrics())),
+            )
+        return signals
+    except (TypeError, ValueError):
+        return None
+
+
+def monetization_checker_cache_is_stale(
+    cache: dict[str, Any] | None,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    """Return whether the cached public result is missing or older than 31 days."""
+    if not isinstance(cache, dict) or cache.get("version") != MONETIZATION_CACHE_VERSION:
+        return True
+    cached_signals = cache.get("signals")
+    fetched_at = (
+        _parse_aware_datetime(cached_signals.get("fetched_at"))
+        if isinstance(cached_signals, dict)
+        else None
+    )
+    current_time = now or datetime.now(timezone.utc)
+    if fetched_at is None or fetched_at > current_time:
+        return True
+    return current_time - fetched_at > MONETIZATION_CACHE_MAX_AGE

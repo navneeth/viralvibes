@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from fasthtml.common import A, Button, Div, Form, H1, H2, Img, Input, Label, P, Progress, Span
+from monsterui.all import UkIcon
 
 from components.creator_search import CreatorSearchField, MONETIZATION_CREATOR_SEARCH_TARGET
 from services.monetization_checker import CreatorSignals, StudioMetrics, YPPTargetComparison
@@ -146,6 +147,26 @@ def _comparison_text(
     return "Entered numeric thresholds met" if value else "One or more numeric thresholds not met"
 
 
+def _comparison_status(
+    value: bool | None, subscribers_available: bool, metrics: StudioMetrics
+) -> Div:
+    if value is True:
+        icon, colour = "check", "text-emerald-700 dark:text-emerald-300"
+    elif value is False:
+        icon, colour = "close", "text-red-700 dark:text-red-300"
+    else:
+        icon, colour = "info", "text-muted-foreground"
+    return Div(
+        UkIcon(icon, cls=f"size-4 shrink-0 {colour}", aria_hidden="true"),
+        Span(
+            _comparison_text(value, subscribers_available, metrics),
+            cls=f"text-sm font-semibold {colour}",
+        ),
+        cls="flex items-start gap-2 mt-3",
+        role="status",
+    )
+
+
 def monetization_result(
     result: CreatorSignals,
     channel: str,
@@ -181,7 +202,12 @@ def monetization_result(
         Div(
             Div(
                 H2("Public channel data", cls="text-lg font-semibold"),
-                P("Fetched " + result.fetched_at[:10], cls="text-xs text-muted-foreground mt-1"),
+                P(
+                    ("Cached public signals · as of " if result.is_cached else "Fetched ")
+                    + result.fetched_at[:10]
+                    + (" · stale snapshot" if result.cache_stale else ""),
+                    cls="text-xs text-muted-foreground mt-1",
+                ),
                 Div(
                     _progress("Subscribers", result.subscribers, 1000),
                     _progress("Public uploads in last 90 days", result.recent_upload_count, 3, "+"),
@@ -228,11 +254,8 @@ def monetization_result(
                         "500 subscribers + 3 public uploads in 90 days, and 3,000 qualified public watch hours in 365 days OR 3 million qualified Shorts views in 90 days.",
                         cls="text-sm mt-2",
                     ),
-                    P(
-                        _comparison_text(
-                            comparison.expanded_ypp, result.subscribers is not None, metrics
-                        ),
-                        cls="text-sm font-semibold mt-3",
+                    _comparison_status(
+                        comparison.expanded_ypp, result.subscribers is not None, metrics
                     ),
                     P(
                         "The public upload count is a signal only; this checker cannot verify YouTube's valid-upload criteria.",
@@ -246,11 +269,8 @@ def monetization_result(
                         "1,000 subscribers + 4,000 qualified public watch hours in 365 days OR 10 million qualified Shorts views in 90 days.",
                         cls="text-sm mt-2",
                     ),
-                    P(
-                        _comparison_text(
-                            comparison.full_ypp_current, result.subscribers is not None, metrics
-                        ),
-                        cls="text-sm font-semibold mt-3",
+                    _comparison_status(
+                        comparison.full_ypp_current, result.subscribers is not None, metrics
                     ),
                     cls="border-l-2 border-red-600 pl-4",
                 ),
@@ -260,11 +280,8 @@ def monetization_result(
                         "1,000 subscribers + 8,000 qualified public watch hours in 365 days OR 20 million qualified Shorts views in 90 days. Existing YPP members are unaffected.",
                         cls="text-sm mt-2",
                     ),
-                    P(
-                        _comparison_text(
-                            comparison.full_ypp_2027, result.subscribers is not None, metrics
-                        ),
-                        cls="text-sm font-semibold mt-3",
+                    _comparison_status(
+                        comparison.full_ypp_2027, result.subscribers is not None, metrics
                     ),
                     cls="border-l-2 border-amber-600 pl-4",
                 ),
@@ -344,18 +361,18 @@ def monetization_pending(
             ),
             P(
                 (
-                    "The creator worker is syncing the public channel signals."
+                    "The creator worker is syncing this channel's public signals."
                     if started
-                    else "The creator worker will resolve the channel and sync its public signals."
+                    else "The creator worker will resolve and sync this channel."
                 ),
                 cls="text-sm text-muted-foreground mt-2",
             ),
-            Progress(max=100, aria_hidden="true", cls="w-full accent-red-600 mt-4"),
-            P(_elapsed(created_at), cls="text-sm font-medium mt-3", aria_live="polite"),
             P(
-                "A reliable typical completion time is not available yet.",
-                cls="text-xs text-muted-foreground mt-1",
+                "Estimated time: about 2–5 minutes. Queue load and YouTube response times can make it longer.",
+                cls="text-sm font-medium mt-3",
             ),
+            Progress(max=100, aria_hidden="true", cls="w-full accent-red-600 mt-4"),
+            P(_elapsed(created_at), cls="text-sm text-muted-foreground mt-3", aria_live="polite"),
             P(
                 (
                     "Your entered Studio metrics will be compared when public data is ready."
@@ -381,7 +398,7 @@ def monetization_failed() -> Div:
     return Div(
         H2("Could not retrieve public channel data", cls="text-lg font-semibold"),
         P(
-            "The worker could not complete this check. Verify the channel URL and try again.",
+            "The worker could not complete this check. Verify the channel URL or handle and try again later.",
             cls="text-sm text-muted-foreground mt-2",
         ),
         cls="border-l-2 border-red-600 py-3 pl-4 mt-5",
@@ -393,7 +410,6 @@ def monetization_checker_page(
     input_value: str = "",
     error: str = "",
     result: CreatorSignals | None = None,
-    pending: bool = False,
     metrics: StudioMetrics = StudioMetrics(),
     comparison: YPPTargetComparison | None = None,
     pending_node: Div | None = None,
@@ -415,7 +431,7 @@ def monetization_checker_page(
             cls="py-10 sm:py-14",
         ),
         monetization_checker_form(input_value, error),
-        pending_node if pending_node else (monetization_pending(input_value) if pending else ""),
+        pending_node if pending_node else "",
         (
             monetization_result(
                 result, input_value, metrics, comparison or YPPTargetComparison(None, None, None)

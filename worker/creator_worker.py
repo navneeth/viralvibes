@@ -72,6 +72,7 @@ from services.channel_utils import (
     is_valid_https_url,
 )
 from services.contact_extractor import ContactExtractorService
+from services.monetization_checker import build_monetization_checker_cache
 from services.schema_detector import schema_detector
 from services.youtube_config import get_creator_worker_api_key
 from services.youtube_errors import QuotaExceededException, is_quota_exhausted_error
@@ -2533,6 +2534,14 @@ async def handle_sync_job(
                 "last_synced_at": snapshot_started_at.isoformat(),
             }
         )
+        try:
+            monetization_cache = build_monetization_checker_cache(
+                {**full_payload, "channel_id": channel_id}
+            )
+            if monetization_cache is not None:
+                full_payload["monetization_checker_cache"] = monetization_cache
+        except Exception:
+            logger.exception("%s Monetization cache generation failed; continuing sync", job_tag)
         _discard_failed_recent_video_fields(full_payload, video_intel)
 
         # STAGE 4.5: Extract and persist contact signals

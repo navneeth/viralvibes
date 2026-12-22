@@ -992,6 +992,14 @@ def test_sync_rollover_stores_fresh_counts_only_for_valid_stats(
         return SimpleNamespace(data=[{"id": _creator_id}])
 
     monkeypatch.setattr(creator_worker, "_update_creator_snapshot", _capture_snapshot)
+    monkeypatch.setattr(
+        creator_worker,
+        "build_monetization_checker_cache",
+        lambda snapshot: {
+            "version": 1,
+            "signals": {"channel_id": snapshot["channel_id"]},
+        },
+    )
 
     result = asyncio.run(creator_worker.handle_sync_job(7, "creator-1", source=source))
 
@@ -1033,6 +1041,9 @@ def test_sync_rollover_stores_fresh_counts_only_for_valid_stats(
         assert captured["hidden_subscriber_count"] is hidden_subscriber_count
         assert captured["recent_uploads_90d_count"] == 2
         assert captured["recent_uploads_90d_checked_at"] == "2026-12-03T00:00:00+00:00"
+        assert "monetization_checker_cache" in captured
+        assert captured["monetization_checker_cache"]["version"] == 1
+        assert captured["monetization_checker_cache"]["signals"]["channel_id"] == "UCcreator"
         if not hidden_subscriber_count:
             assert (
                 captured["prev_subscribers"] == captured["current_subscribers"] == fresh_subscribers
