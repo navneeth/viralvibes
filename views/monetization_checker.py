@@ -361,18 +361,18 @@ def monetization_pending(
             ),
             P(
                 (
-                    "The creator worker is syncing the public channel signals."
+                    "The creator worker is syncing this channel's public signals."
                     if started
-                    else "The creator worker will resolve the channel and sync its public signals."
+                    else "The creator worker will resolve and sync this channel."
                 ),
                 cls="text-sm text-muted-foreground mt-2",
             ),
-            Progress(max=100, aria_hidden="true", cls="w-full accent-red-600 mt-4"),
-            P(_elapsed(created_at), cls="text-sm font-medium mt-3", aria_live="polite"),
             P(
-                "A reliable typical completion time is not available yet.",
-                cls="text-xs text-muted-foreground mt-1",
+                "Estimated time: about 2–5 minutes. Queue load and YouTube response times can make it longer.",
+                cls="text-sm font-medium mt-3",
             ),
+            Progress(max=100, aria_hidden="true", cls="w-full accent-red-600 mt-4"),
+            P(_elapsed(created_at), cls="text-sm text-muted-foreground mt-3", aria_live="polite"),
             P(
                 (
                     "Your entered Studio metrics will be compared when public data is ready."
@@ -398,7 +398,7 @@ def monetization_failed() -> Div:
     return Div(
         H2("Could not retrieve public channel data", cls="text-lg font-semibold"),
         P(
-            "The worker could not complete this check. Verify the channel URL and try again.",
+            "The worker could not complete this check. Verify the channel URL or handle and try again later.",
             cls="text-sm text-muted-foreground mt-2",
         ),
         cls="border-l-2 border-red-600 py-3 pl-4 mt-5",
@@ -410,7 +410,6 @@ def monetization_checker_page(
     input_value: str = "",
     error: str = "",
     result: CreatorSignals | None = None,
-    pending: bool = False,
     metrics: StudioMetrics = StudioMetrics(),
     comparison: YPPTargetComparison | None = None,
     pending_node: Div | None = None,
@@ -432,7 +431,7 @@ def monetization_checker_page(
             cls="py-10 sm:py-14",
         ),
         monetization_checker_form(input_value, error),
-        pending_node if pending_node else (monetization_pending(input_value) if pending else ""),
+        pending_node if pending_node else "",
         (
             monetization_result(
                 result, input_value, metrics, comparison or YPPTargetComparison(None, None, None)

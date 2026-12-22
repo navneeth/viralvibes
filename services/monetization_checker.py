@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlparse
@@ -148,12 +148,18 @@ def _parse_aware_datetime(value: Any) -> datetime | None:
     return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
 
 
+def _creator_is_eligible_for_checker(creator: dict[str, Any]) -> bool:
+    return creator.get("sync_status") in {"synced", "synced_partial"} and not creator.get(
+        "archived_at"
+    )
+
+
 def build_creator_signals_from_creator(
     raw_input: str, creator: dict[str, Any], *, allow_stale: bool = False
 ) -> CreatorSignals | None:
     """Build public channel signals from a fresh worker-synced creator row."""
     parse_channel_input(raw_input)
-    if creator.get("sync_status") not in {"synced", "synced_partial"} or creator.get("archived_at"):
+    if not _creator_is_eligible_for_checker(creator):
         return None
 
     channel_id = creator.get("channel_id")
@@ -230,6 +236,8 @@ def build_monetization_checker_cache(creator: dict[str, Any]) -> dict[str, Any] 
 
 def build_creator_signals_from_cache(creator: dict[str, Any]) -> CreatorSignals | None:
     """Load a cached public result only when its channel identity is consistent."""
+    if not _creator_is_eligible_for_checker(creator):
+        return None
     cache = creator.get("monetization_checker_cache")
     if not isinstance(cache, dict) or cache.get("version") != MONETIZATION_CACHE_VERSION:
         return None
@@ -248,14 +256,22 @@ def build_creator_signals_from_cache(creator: dict[str, Any]) -> CreatorSignals 
     if not isinstance(public_thresholds, dict):
         public_thresholds = None
     try:
-        return CreatorSignals(
+        hidden_subscribers = bool(creator.get("hidden_subscriber_count"))
+        signals = CreatorSignals(
             **{
                 **cached_signals,
+                "subscribers": None if hidden_subscribers else cached_signals.get("subscribers"),
                 "is_cached": True,
                 "cache_stale": monetization_checker_cache_is_stale(cache),
                 "cached_public_thresholds": public_thresholds,
             }
         )
+        if hidden_subscribers:
+            signals = replace(
+                signals,
+                cached_public_thresholds=asdict(compare_ypp_targets(signals, StudioMetrics())),
+            )
+        return signals
     except (TypeError, ValueError):
         return None
 
