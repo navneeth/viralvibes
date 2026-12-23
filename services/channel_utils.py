@@ -18,7 +18,7 @@ From YouTube API channels.list response:
 └─ brandingSettings: keywords, featuredChannels, country, image banner URLs
 
 Stored branding data:
-├─ bannerImageUrl, with bannerExternalUrl as fallback → creators.banner_image_url
+├─ bannerExternalUrl, with bannerImageUrl as fallback → creators.banner_image_url
 ├─ Confirmed absence in a returned brandingSettings.image clears the stored URL
 └─ Missing image data or invalid URLs preserve the stored URL
 
@@ -684,13 +684,13 @@ class YouTubeResolver:
             "has_long_upload_status": status.get("longUploadsStatus") == "longUploadsEnabled",
         }
 
-        # YouTube documents bannerImageUrl as the display URL. Some current
-        # channels.list responses instead provide the usable image under
-        # bannerExternalUrl. Ignore malformed values and try the fallback.
+        # Prefer the documented brandingSettings.image.bannerExternalUrl, while
+        # retaining bannerImageUrl as a fallback for older responses. Ignore
+        # malformed values and try the fallback.
         # A returned image object with neither field confirms removal; missing
         # image data is indeterminate, so leave the DB value untouched.
         if isinstance(image_branding, dict):
-            banner_fields = ("bannerImageUrl", "bannerExternalUrl")
+            banner_fields = ("bannerExternalUrl", "bannerImageUrl")
             supplied_fields = [key for key in banner_fields if key in image_branding]
             if not supplied_fields:
                 normalized["banner_image_url"] = None

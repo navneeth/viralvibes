@@ -9,9 +9,9 @@ Coverage:
   5. GET /creators?page=999  — out-of-range page redirects to last valid page
 """
 
+import re
 from copy import deepcopy
 from html.parser import HTMLParser
-import re
 
 import pytest
 from starlette.testclient import TestClient
@@ -41,6 +41,29 @@ def test_profile_category_link_falls_back_when_category_lookup_is_unavailable(mo
     monkeypatch.setattr(creator_views, "resolve_category_slug", unavailable)
 
     assert creator_views._category_list_href("Music") == "/creators"
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (
+            "https://yt3.googleusercontent.com/channel/banner",
+            "https://yt3.googleusercontent.com/channel/banner=w2560-fcrop64=1,00000000ffffffff-nd-v1",
+        ),
+        (
+            "https://yt3.googleusercontent.com/channel/banner=w512-fcrop64=1,0000451f0000bae0-nd-v1",
+            "https://yt3.googleusercontent.com/channel/banner=w2560-fcrop64=1,0000451f0000bae0-nd-v1",
+        ),
+        (
+            "https://images.example.com/channel/banner.jpg",
+            "https://images.example.com/channel/banner.jpg",
+        ),
+    ],
+)
+def test_youtube_banner_requests_wide_rendition_and_preserves_crop(url, expected):
+    from views import creators as creator_views
+
+    assert creator_views._youtube_banner_rendition(url) == expected
 
 
 @pytest.mark.parametrize(
@@ -143,6 +166,7 @@ def test_country_rank_read_timeout_is_not_retried(monkeypatch):
     from unittest.mock import MagicMock
 
     import httpx
+
     import db
 
     client = MagicMock()
@@ -192,7 +216,9 @@ def test_country_rank_snapshot_invalid_or_missing_data_is_hidden(monkeypatch, ro
 
 def test_country_rank_snapshot_timeout_is_not_retried(monkeypatch):
     from unittest.mock import MagicMock
+
     import httpx
+
     import db
 
     client = MagicMock()
@@ -234,6 +260,7 @@ def test_context_ranks_keep_language_and_category_on_legacy_path(monkeypatch):
 
 def test_context_ranks_use_snapshot_when_enabled_without_live_fallback(monkeypatch):
     from unittest.mock import MagicMock
+
     from routes import creators as creator_routes
 
     monkeypatch.setenv("COUNTRY_RANK_SNAPSHOT_ENABLED", "true")
@@ -260,6 +287,7 @@ def test_context_ranks_use_snapshot_when_enabled_without_live_fallback(monkeypat
 
 def test_context_ranks_can_force_live_country_rank_with_snapshot_enabled(monkeypatch):
     from unittest.mock import MagicMock
+
     from routes import creators as creator_routes
 
     monkeypatch.setenv("COUNTRY_RANK_SNAPSHOT_ENABLED", "true")
@@ -284,7 +312,9 @@ def test_context_ranks_can_force_live_country_rank_with_snapshot_enabled(monkeyp
 
 def test_profile_displays_country_rank_snapshot_age():
     from datetime import datetime, timezone
+
     from fasthtml.common import to_xml
+
     from utils.dates import format_date_relative
     from views.creators import render_creator_profile_page
 
@@ -308,6 +338,7 @@ def test_profile_displays_country_rank_snapshot_age():
 
 def test_profile_displays_generated_summary_separately_from_channel_description():
     from fasthtml.common import to_xml
+
     from views.creators import render_creator_profile_page
 
     creator = {
@@ -661,6 +692,7 @@ class TestCreatorsPage:
     def test_search_form_preserves_search_and_filter_state(self):
         """The GET search form must submit its current query and every facet."""
         from fasthtml.common import to_xml
+
         from views.creators import _render_filter_bar
 
         class SearchFormParser(HTMLParser):
@@ -1042,9 +1074,20 @@ class TestCreatorProfile:
         monkeypatch.setattr(rc, "is_creator_favourited", lambda uid, cid: False)
 
     def test_known_creator_returns_200(self, client, monkeypatch):
-        self._patch_profile_db(monkeypatch)
+        self._patch_profile_db(
+            monkeypatch,
+            creator={
+                **FAKE_CREATOR,
+                "banner_image_url": "https://yt3.googleusercontent.com/channel/banner",
+            },
+        )
         r = client.get(f"/creator/{FAKE_CREATOR_UUID}")
         assert r.status_code == 200
+        assert "background-position:center center" in r.text
+        assert (
+            "background-image:url('https://yt3.googleusercontent.com/channel/banner="
+            "w2560-fcrop64=1,00000000ffffffff-nd-v1')"
+        ) in r.text
         assert re.search(
             r'<a\b(?=[^>]*href="/sponsor-rates")[^>]*>Check sponsor rates</a>',
             r.text,
