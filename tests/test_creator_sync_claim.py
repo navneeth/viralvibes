@@ -64,7 +64,7 @@ def test_handle_resolver_uses_for_handle_before_search(monkeypatch):
                 "bannerImageUrl": "https://youtube.example/banner.jpg",
                 "bannerExternalUrl": "https://yt3.example/banner.jpg",
             },
-            "https://youtube.example/banner.jpg",
+            "https://yt3.example/banner.jpg",
         ),
         (
             {"bannerExternalUrl": "https://yt3.example/banner.jpg"},
@@ -76,6 +76,13 @@ def test_handle_resolver_uses_for_handle_before_search(monkeypatch):
                 "bannerExternalUrl": "https://yt3.example/banner.jpg",
             },
             "https://yt3.example/banner.jpg",
+        ),
+        (
+            {
+                "bannerImageUrl": "https://youtube.example/legacy-banner.jpg",
+                "bannerExternalUrl": "https://",
+            },
+            "https://youtube.example/legacy-banner.jpg",
         ),
         ({}, None),
     ],

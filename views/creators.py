@@ -25,21 +25,47 @@ import json
 import logging
 import re as _re  # private alias — wildcard `from fasthtml.common import *` cannot shadow it
 from collections.abc import Callable
-from urllib.parse import urlencode, unquote, quote, quote_plus, urlparse
+from urllib.parse import quote, quote_plus, unquote, urlencode, urlparse
 
 from fasthtml.common import *
 from monsterui.all import *
 
+from components.add_creator import AddCreatorForm
+from components.buttons import (
+    _EST_MOMENTUM_DETAIL,
+    EstimatedBadge,
+    SignUpNudge,
+    YoutubeChannelButton,
+    YtSourceBadge,
+)
+from components.category_stats import render_category_box_plots
+from components.creator_search import (
+    COMPARE_CREATOR_SEARCH_TARGET,
+    DEFAULT_CREATOR_SEARCH_TARGET,
+    MONETIZATION_CREATOR_SEARCH_TARGET,
+    CreatorSearchField,
+)
+from components.seo import (
+    BreadcrumbList,
+    Canonical,
+    ItemListJsonLd,
+    JsonLd,
+    MetaDescription,
+    OgTags,
+    canonical_url,
+)
+from components.video_deep_dive import render_video_deep_dive
 from constants import OUTLIER_METHOD_VERSION
-from utils import format_float, format_percentage
-from utils.dates import format_date_relative, is_data_stale
-from utils import format_number, safe_get_value, slugify
+from db import calculate_creator_stats, get_creator_hero_stats
+from db_lists import CategorySlugLookupUnavailable, resolve_category_slug
+from services.contact_extractor import extract_social_links
+from services.creator_topics import parse_creator_topics
+from utils import format_float, format_number, format_percentage, safe_get_value, slugify
 from utils.creator_metrics import (
     calculate_avg_views_per_video,
     calculate_growth_rate,
     calculate_momentum_score,
     calculate_views_per_subscriber,
-    get_momentum_label,
     format_channel_age,
     get_activity_badge,
     get_activity_title,
@@ -49,40 +75,12 @@ from utils.creator_metrics import (
     get_growth_signal,
     get_language_emoji,
     get_language_name,
+    get_momentum_label,
     get_sync_status_badge,
 )
+from utils.dates import format_date_relative, is_data_stale
 from utils.revenue_model import RevenueEstimate, estimate_creator_ad_revenue
-from db import calculate_creator_stats, get_creator_hero_stats
-from services.contact_extractor import extract_social_links
-from services.creator_topics import parse_creator_topics
-from components.add_creator import AddCreatorForm
-from components.creator_search import (
-    COMPARE_CREATOR_SEARCH_TARGET,
-    CreatorSearchField,
-    DEFAULT_CREATOR_SEARCH_TARGET,
-    MONETIZATION_CREATOR_SEARCH_TARGET,
-)
-from components.video_deep_dive import render_video_deep_dive
-from components.buttons import (
-    EstimatedBadge,
-    SignUpNudge,
-    YtSourceBadge,
-    YoutubeChannelButton,
-    _EST_MOMENTUM_DETAIL,
-)
-
-from components.category_stats import render_category_box_plots
 from views.mentions import render_mentions_placeholder
-from components.seo import (
-    BreadcrumbList,
-    Canonical,
-    canonical_url,
-    ItemListJsonLd,
-    JsonLd,
-    MetaDescription,
-    OgTags,
-)
-from db_lists import CategorySlugLookupUnavailable, resolve_category_slug
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +128,26 @@ def creator_profile_url(creator: dict) -> str:
         return f"/creators/@{handle}"
     creator_id = creator.get("id") or ""
     return f"/creator/{creator_id}" if creator_id else "/creators"
+
+
+def _youtube_banner_rendition(url: str) -> str:
+    """Request a wide YouTube banner rendition while preserving its crop."""
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname not in {
+        "yt3.googleusercontent.com",
+        "yt3.ggpht.com",
+    }:
+        return url
+
+    image_path, separator, rendition = parsed.path.partition("=")
+    if separator and "fcrop64=" in rendition:
+        rendition = _re.sub(r"^w\d+", "w2560", rendition)
+        if not rendition.startswith("w2560"):
+            rendition = f"w2560-{rendition}"
+    else:
+        rendition = "w2560-fcrop64=1,00000000ffffffff-nd-v1"
+
+    return parsed._replace(path=f"{image_path}={rendition}").geturl()
 
 
 def _category_list_href(category: str | None) -> str:
@@ -3885,8 +3903,8 @@ def render_creator_profile_page(
                 cls="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent"
             ),
             style=(
-                f"background-image:url('{banner_url}');"
-                "background-size:cover;background-position:center top;"
+                f"background-image:url('{_youtube_banner_rendition(banner_url)}');"
+                "background-size:cover;background-position:center center;"
                 "height:220px;"
             ),
             cls="relative w-full rounded-t-xl",
@@ -5695,8 +5713,7 @@ def render_creators_top_page(
             H1(
                 h1,
                 cls=(
-                    "text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight "
-                    "text-foreground mb-6"
+                    "text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-foreground mb-6"
                 ),
             ),
             P(
@@ -5782,9 +5799,7 @@ def _render_top_drill_in_cta(*, category_label: str | None) -> Div:
         Div(
             Span(
                 "OR DIG DEEPER",
-                cls=(
-                    "block text-[10px] font-mono tracking-[0.22em] " "text-muted-foreground/70 mb-2"
-                ),
+                cls=("block text-[10px] font-mono tracking-[0.22em] text-muted-foreground/70 mb-2"),
             ),
             P(
                 "Want to combine this filter with country, language, or growth filters? "
@@ -6046,7 +6061,7 @@ def render_creators_like_page(
                 cls="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight mb-6",
             ),
             P(
-                f"{peer_count} channels ranked by audience-overlap similarity to " f"{handle}. ",
+                f"{peer_count} channels ranked by audience-overlap similarity to {handle}. ",
                 Span(summary, cls="font-medium text-foreground") if summary else None,
                 cls="text-lg sm:text-xl text-muted-foreground leading-relaxed max-w-3xl",
             ),
@@ -6091,9 +6106,7 @@ def render_creators_like_page(
         Div(
             Span(
                 "OR DIG DEEPER",
-                cls=(
-                    "block text-[10px] font-mono tracking-[0.22em] " "text-muted-foreground/70 mb-2"
-                ),
+                cls=("block text-[10px] font-mono tracking-[0.22em] text-muted-foreground/70 mb-2"),
             ),
             P(
                 f"Want to filter {handle}-style creators by country, growth, "
