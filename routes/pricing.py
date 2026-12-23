@@ -116,7 +116,6 @@ def _free_card(is_authenticated: bool) -> Div:
                 Span("/mo", cls="text-muted-foreground text-sm ml-1 mb-2"),
                 cls="flex items-end",
             ),
-            P("No credit card required", cls="text-xs text-muted-foreground mt-1"),
             cls="mb-6",
         ),
         A(
@@ -142,11 +141,15 @@ def _free_card(is_authenticated: bool) -> Div:
     )
 
 
-def _checkout_hint(is_authenticated: bool) -> P | None:
-    if is_authenticated:
-        return None
+def _checkout_hint(is_authenticated: bool) -> P:
+    message = (
+        "Enter a card in Stripe Checkout to start your 7-day trial. No charge during the trial."
+        if is_authenticated
+        else "Sign in with Google, then enter a card in Stripe Checkout to start your 7-day trial. "
+        "No charge during the trial."
+    )
     return P(
-        "Google sign-in first; Stripe checkout follows.",
+        message,
         cls="text-xs text-muted-foreground text-center mt-2 mb-8",
     )
 
@@ -181,7 +184,7 @@ def _pro_card(is_authenticated: bool) -> Div:
                 cls=(
                     ButtonT.primary,
                     "block w-full text-center font-semibold text-sm py-2.5"
-                    + (" mb-8" if is_authenticated else ""),
+                    + (" mb-4" if is_authenticated else ""),
                 ),
             ),
             method="post",
@@ -267,7 +270,7 @@ def _bottom_cta(is_authenticated: bool) -> Div:
             cls="text-xs font-semibold text-muted-foreground uppercase tracking-widest mb-3",
         ),
         H3(
-            "Start free \u2014 no credit card required.",
+            "Start free today. Upgrade when you are ready.",
             cls="text-2xl font-bold text-foreground mb-2",
         ),
         P(
@@ -336,7 +339,7 @@ def pricing_page_content(error: str = "", *, is_authenticated: bool) -> Div:
         ),
         # ── Trust strip ───────────────────────────────────────────────────
         P(
-            "Pro includes a 7-day free trial \u00b7 Cancel anytime \u00b7 No hidden fees",
+            "7-day free trial \u00b7 Card required in Stripe Checkout \u00b7 Cancel before the trial ends to avoid a charge",
             cls="text-center text-sm text-muted-foreground mt-10",
         ),
         # ── Bottom CTA ────────────────────────────────────────────────────

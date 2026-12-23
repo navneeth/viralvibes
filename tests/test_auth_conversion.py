@@ -50,6 +50,7 @@ def oauth_public_page_client():
         "/creators",
         "/creators/search-suggest",
         "/methodology",
+        "/tools",
         "/tools/youtube-monetization-checker",
         "/tools/youtube-monetization-checker/status",
         "/signup",
@@ -68,6 +69,7 @@ def oauth_public_page_client():
         "/creators/@setindia",
         "/creators/@setindia/blueprint",
         "/billing/private-action",
+        "/tools/private",
     ):
         route(path)(content)
 
@@ -100,6 +102,7 @@ def oauth_public_page_client():
         "/creators",
         "/creators/search-suggest",
         "/methodology",
+        "/tools",
         "/tools/youtube-monetization-checker",
         "/tools/youtube-monetization-checker/status",
         "/signup",
@@ -132,6 +135,7 @@ def test_approved_public_pages_bypass_real_oauth(oauth_public_page_client, path,
         "/vs/unknown",
         "/rankings/gaming/india/export",
         "/billing/private-action",
+        "/tools/private",
         "/creators/@setindia",
         "/creators/@setindia/blueprint",
     ],

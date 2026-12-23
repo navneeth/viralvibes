@@ -86,6 +86,45 @@ class TestPublicEndpoints:
         assert r.status_code == 200
         assert "ViralVibes" in r.text or "Decode YouTube virality" in r.text
 
+    def test_tools_landing_redirects_to_existing_checker(self, client):
+        response = client.get("/tools", follow_redirects=False)
+
+        assert response.status_code == 301
+        assert response.headers["location"] == "/tools/youtube-monetization-checker"
+        checker = client.get(response.headers["location"])
+        assert checker.status_code == 200
+
+    def test_country_and_category_lists_link_to_sponsor_rates(self, client, monkeypatch):
+        from views.lists import render_category_detail_page, render_country_detail_page
+
+        monkeypatch.setattr(
+            main,
+            "country_detail_route",
+            lambda *_args: (render_country_detail_page("US", [], total_count=0), 0, False),
+        )
+        country = client.get("/lists/country/us")
+        assert country.status_code == 200
+        assert re.search(
+            r'<a\b(?=[^>]*href="/sponsor-rates")[^>]*>Check sponsor rates</a>',
+            country.text,
+        )
+
+        monkeypatch.setattr(main, "_resolve_strict_category_slug", lambda _slug: ("Gaming", False))
+        monkeypatch.setattr(
+            main,
+            "category_detail_route",
+            lambda *_args: (
+                render_category_detail_page("gaming", [], total_count=0, category_name="Gaming"),
+                0,
+            ),
+        )
+        category = client.get("/lists/category/gaming")
+        assert category.status_code == 200
+        assert re.search(
+            r'<a\b(?=[^>]*href="/sponsor-rates")[^>]*>Check sponsor rates</a>',
+            category.text,
+        )
+
     def test_root_favicon_serves_branded_ico(self, client):
         response = client.get("/favicon.ico")
 

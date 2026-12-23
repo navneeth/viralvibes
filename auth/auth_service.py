@@ -77,6 +77,7 @@ AUTH_SKIP_ROUTE_PATTERNS: list[str] = [
     "/privacy",
     "/pricing",
     "/methodology",
+    "/tools",
     "/tools/youtube-monetization-checker",
     "/tools/youtube-monetization-checker/status",
     r"/webhook/?",

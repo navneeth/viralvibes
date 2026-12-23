@@ -3033,6 +3033,12 @@ def _parse_studio_metric(params, key: str, maximum: int) -> int | None:
     return value
 
 
+@rt("/tools")
+def tools_index(req, sess):
+    """Send the tools landing path to the existing public checker."""
+    return RedirectResponse("/tools/youtube-monetization-checker", status_code=301)
+
+
 @rt("/tools/youtube-monetization-checker", methods=["GET", "POST"])
 async def youtube_monetization_checker(req, sess):
     """Public YouTube Partner Program signal comparison."""

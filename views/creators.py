@@ -5221,6 +5221,12 @@ def render_creator_profile_page(
             cls="text-xs text-muted-foreground font-mono",
             title=creator_id,
         ),
+        Span("·", cls=_CLS_SEPARATOR),
+        A(
+            "Check sponsor rates",
+            href="/sponsor-rates",
+            cls="text-xs text-primary hover:underline",
+        ),
         cls="flex items-center justify-center flex-wrap gap-1 py-4 text-center",
     )
 
