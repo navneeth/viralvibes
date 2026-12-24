@@ -609,7 +609,8 @@
   display: flex;
   align-items: flex-start;
   position: relative;
-  width: 100%;
+  width: 100vw;
+  margin-inline: calc(50% - 50vw);
   /* Visual */
   background: linear-gradient(90deg, #b91c1c 0%, #ef4444 50%, #b91c1c 100%);
   color: white;
