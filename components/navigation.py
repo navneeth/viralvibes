@@ -44,8 +44,7 @@ def _nav_link_cls(req, path):
 
 def TopAlertBar():
     """
-    Full-width announcement bar displayed above the navbar on the homepage.
-    Uses the CSS 100vw escape trick to break out of any containing element.
+    Announcement bar displayed above the navbar on the homepage.
     Dismissable via close button with no dependencies.
     """
     return Div(
@@ -59,12 +58,12 @@ def TopAlertBar():
                 href="/creators",
                 cls="font-semibold underline underline-offset-2 hover:no-underline",
             ),
-            cls="flex items-center justify-center gap-x-1 text-sm text-white flex-wrap px-8",
+            cls="flex flex-1 items-center justify-center gap-x-1 text-sm text-white flex-wrap px-8",
         ),
         Button(
             "×",
             onclick="document.getElementById('vv-alert-bar').style.display='none'",
-            cls="absolute right-4 top-1/2 -translate-y-1/2 text-white/70 hover:text-white text-xl leading-none transition-colors cursor-pointer",
+            cls="ml-4 shrink-0 self-start text-white/70 hover:text-white text-xl leading-none transition-colors cursor-pointer",
             type="button",
             aria_label="Dismiss",
         ),

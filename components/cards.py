@@ -415,8 +415,10 @@ def HeaderCard() -> Div:
                     ),
                     # Headline - Option A: "Find & analyze YouTube creators at scale"
                     H1(
-                        Span("Find & analyze ", cls="vv-word delay-1"),
-                        Span("YouTube creators ", cls="vv-word delay-2 red"),
+                        Span("Find & analyze", cls="vv-word delay-1"),
+                        " ",
+                        Span("YouTube creators", cls="vv-word delay-2 red"),
+                        " ",
                         Span("at scale", cls="vv-word delay-3"),
                         cls="vv-headline",
                     ),
