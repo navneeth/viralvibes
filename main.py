@@ -732,7 +732,7 @@ def index(req, sess):
                 ),
             ),
             footer(),
-            cls="container",
+            cls="container mx-auto",
         ),
     )
 

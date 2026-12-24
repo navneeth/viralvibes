@@ -400,6 +400,20 @@ def test_homepage_hero_uses_shared_creator_suggestions():
 
     html = to_xml(HeaderCard())
 
+    assert "YouTube creators</span> <span" in html
+    assert "potential. Spot high-engagement" in html
     assert 'id="home-creator-search"' in html
     assert 'aria-controls="home-creator-search-suggestions"' in html
     assert 'hx-get="/creators/search-suggest?target=home-creator-search-suggestions"' in html
+
+
+def test_homepage_alert_dismiss_button_stays_in_banner_flow():
+    from fasthtml.common import to_xml
+
+    from components.navigation import TopAlertBar
+
+    html = to_xml(TopAlertBar())
+
+    assert 'id="vv-alert-bar"' in html
+    assert 'aria-label="Dismiss"' in html
+    assert "absolute" not in html
