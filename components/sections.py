@@ -353,7 +353,7 @@ def _hero_section_unused_placeholder() -> None:  # kept for diff readability
                 # Subheading
                 P(
                     "See what's trending before it peaks. Analyze playlists, spot viral patterns, "
-                    "and understand your audience with real-time YouTube data.",
+                    "and understand your audience with public YouTube data.",
                     cls="text-lg md:text-xl text-gray-300 max-w-2xl leading-relaxed mt-8 animate-in fade-in slide-in-from-top-10 duration-700 delay-100",
                 ),
                 # CTA Buttons
@@ -1004,7 +1004,7 @@ def BottomCTASection() -> Section:
                 P(
                     UkIcon("check", cls="w-4 h-4 text-red-500"),
                     Span(
-                        " No credit card required  ·  Free to start  ·  Updated daily",
+                        " No credit card required  ·  Free to start  ·  Rolling creator updates",
                         cls="text-white/40 text-sm",
                     ),
                     cls="flex items-center gap-1 mt-6",

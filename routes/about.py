@@ -11,6 +11,7 @@ from components.page_layout import (
     PullQuote,
     StaticPage,
 )
+from constants import CREATOR_FRESHNESS_POLICY
 
 
 # ---------------------------------------------------------------------------
@@ -40,7 +41,7 @@ def about_page_content() -> Div:
             "metrics like subscriber count. Agencies spend days building spreadsheets. Brands overpay "
             "creators with inflated engagement. The best creators are invisible.",
             "ViralVibes eliminates this friction by analyzing 150+ countries of public YouTube data "
-            "in real time, revealing who's truly viral and whose audience actually converts.",
+            "on a rolling basis, revealing who's truly viral and whose audience actually converts.",
             variant="split",
             eyebrow="02 — Problem",
         ),
@@ -109,8 +110,14 @@ def about_page_content() -> Div:
         ),
         # Split again to keep the rhythm syncopated.
         PageSection(
+            "Data Freshness",
+            CREATOR_FRESHNESS_POLICY,
+            "This policy covers core channel statistics. Video samples and derived insights "
+            "can have different collection times.",
+        ),
+        PageSection(
             "Technology",
-            "ViralVibes is built with a Python backend, real-time YouTube data processing, and a "
+            "ViralVibes is built with a Python backend, rolling YouTube data processing, and a "
             "privacy-first frontend. We process public data only, with no cookies or cross-site "
             "tracking. Infrastructure is hosted on cloud infrastructure with EU data residency for "
             "GDPR compliance.",

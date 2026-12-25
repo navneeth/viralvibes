@@ -3,7 +3,7 @@ from fasthtml.common import *
 from monsterui.all import *
 
 from components.sections import benefit, section_header, section_wrapper
-from constants import FLEX_COL
+from constants import CREATOR_FRESHNESS_POLICY, FLEX_COL
 
 
 def how_it_works_section():
@@ -49,7 +49,7 @@ def how_it_works_section():
 def features_section():
     """Modern features grid using MonsterUI Card patterns."""
     feature_items = [
-        ("bolt", "Real-Time Analytics", "Live data processing—no waiting for reports."),
+        ("bolt", "Rolling Creator Updates", CREATOR_FRESHNESS_POLICY),
         (
             "chart-bar",
             "Viral Pattern Detection",

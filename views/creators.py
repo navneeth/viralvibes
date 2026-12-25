@@ -55,7 +55,7 @@ from components.seo import (
     canonical_url,
 )
 from components.video_deep_dive import render_video_deep_dive
-from constants import OUTLIER_METHOD_VERSION
+from constants import CREATOR_FRESHNESS_POLICY, OUTLIER_METHOD_VERSION
 from db import calculate_creator_stats, get_creator_hero_stats
 from db_lists import CategorySlugLookupUnavailable, resolve_category_slug
 from services.contact_extractor import extract_social_links
@@ -968,6 +968,7 @@ def render_creators_page(
             filtered_count=total_count,
             has_filters=has_active_filters,
         ),
+        P(CREATOR_FRESHNESS_POLICY, cls="text-sm text-muted-foreground mb-6"),
         # The shortlist is a browse entry point, not part of a user's search
         # journey. Skip it on result pages; its cold-cache count refresh can
         # issue six additional creator queries before the response is rendered.
@@ -2520,7 +2521,11 @@ def _build_card_footer(
         Div(
             UkIcon("clock", cls="w-3 h-3 mr-1 opacity-50"),
             Span(
-                format_date_relative(last_updated),
+                (
+                    f"Last updated {format_date_relative(last_synced)}"
+                    if last_synced
+                    else "Never synced"
+                ),
                 cls=_CLS_MUTED_XS,
             ),
             cls="flex items-center gap-0.5",
@@ -3686,7 +3691,6 @@ def render_creator_profile_page(
     category_distribution = safe_get_value(creator, "category_distribution")
     transcript_keywords = safe_get_value(creator, "transcript_keywords")
     featured_channels_raw = safe_get_value(creator, "featured_channels_urls", "")
-    last_updated = safe_get_value(creator, "last_updated_at", "")
     last_synced = safe_get_value(creator, "last_synced_at", "")
     sync_status = safe_get_value(creator, "sync_status", "pending")
 
@@ -5225,13 +5229,13 @@ def render_creator_profile_page(
         Span(sync_status.title(), cls=f"text-xs font-semibold {sync_colour}"),
         Span("·", cls=_CLS_SEPARATOR),
         Span(
-            f"Updated {format_date_relative(last_updated)}",
+            (
+                f"Last updated {format_date_relative(last_synced)}"
+                if last_synced
+                else "Never synced"
+            ),
             cls=_CLS_MUTED_XS,
-        ),
-        Span("·", cls=_CLS_SEPARATOR),
-        Span(
-            f"Synced {format_date_relative(last_synced)}",
-            cls=_CLS_MUTED_XS,
+            title=CREATOR_FRESHNESS_POLICY,
         ),
         Span("·", cls=_CLS_SEPARATOR),
         Span(
@@ -5284,6 +5288,7 @@ def render_creator_profile_page(
         embedding_peers_section,
         box_plot_section,
         footer_section,
+        P(CREATOR_FRESHNESS_POLICY, cls="text-xs text-muted-foreground mt-3"),
         # Sign-in CTA for logged-out visitors
         (
             _render_profile_signin_cta(f"/creators/@{custom_url.lstrip('@') or creator_id}")
@@ -5719,6 +5724,10 @@ def render_creators_top_page(
             P(
                 lede,
                 cls="text-lg sm:text-xl text-muted-foreground leading-relaxed max-w-3xl",
+            ),
+            P(
+                CREATOR_FRESHNESS_POLICY,
+                cls="text-sm text-muted-foreground leading-relaxed max-w-3xl mt-4",
             ),
             Div(cls="h-px w-24 bg-primary/40 mt-10"),
             cls="max-w-4xl",

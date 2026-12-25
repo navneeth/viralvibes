@@ -24,6 +24,11 @@ CREATOR_SYNC_PROGRESS_GRACE_HOURS = max(
 CREATOR_SYNC_COVERAGE_MAX_AGE_HOURS = max(
     24, int(os.getenv("CREATOR_SYNC_COVERAGE_MAX_AGE_HOURS", "48"))
 )
+CREATOR_FRESHNESS_POLICY = (
+    "Data refreshes run nightly. Channels are updated on a rolling basis, not every night. "
+    'Check each channel\'s "Last updated" timestamp for its data age. '
+    "Smaller channels may be refreshed less frequently."
+)
 
 # =============================================================================
 # ASSET PATHS

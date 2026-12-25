@@ -10,6 +10,7 @@ from fasthtml.common import *
 from monsterui.all import *
 from urllib.parse import quote, urlencode
 
+from constants import CREATOR_FRESHNESS_POLICY
 from utils import format_number, safe_get_value, slugify
 from utils.creator_metrics import (
     get_country_flag,
@@ -850,6 +851,7 @@ def render_global_top_page(
     description = LISTS_TABS[1][3]
     return Div(
         H1("Global Top YouTube Channels", cls="text-3xl font-bold text-foreground pt-8"),
+        P(CREATOR_FRESHNESS_POLICY, cls="text-sm text-muted-foreground mt-3 mb-6"),
         _render_global_top_content(
             creators,
             description,
@@ -1631,6 +1633,7 @@ def render_lists_page(
                 "Curated rankings of YouTube creators across different dimensions.",
                 cls="text-muted-foreground mt-1 text-sm sm:text-base",
             ),
+            P(CREATOR_FRESHNESS_POLICY, cls="text-sm text-muted-foreground mt-3"),
             cls="mb-6 pt-6",
         ),
         # ── Featured free tool ─────────────────────────────────────────────────

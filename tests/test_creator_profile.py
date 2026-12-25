@@ -19,6 +19,95 @@ from starlette.testclient import TestClient
 import main
 
 
+@pytest.mark.parametrize("last_synced", [None, ""])
+def test_creator_card_without_sync_timestamp_does_not_claim_recent_update(last_synced):
+    from fasthtml.common import to_xml
+
+    from views.creators import _build_card_footer
+
+    markup = to_xml(
+        _build_card_footer(
+            "2026-12-25T01:00:00+00:00",
+            "https://www.youtube.com/@test",
+            last_synced=last_synced,
+        )
+    )
+
+    assert "Never synced" in markup
+    assert "Last updated" not in markup
+
+
+def test_creator_card_freshness_uses_sync_not_metadata_timestamp(monkeypatch):
+    from fasthtml.common import to_xml
+
+    from views import creators as creator_views
+
+    monkeypatch.setattr(creator_views, "format_date_relative", lambda value: value)
+    markup = to_xml(
+        creator_views._build_card_footer(
+            "2026-12-25T01:00:00+00:00",
+            "https://www.youtube.com/@test",
+            last_synced="2026-12-08T06:08:04+00:00",
+        )
+    )
+
+    assert "Last updated 2026-12-08T06:08:04+00:00" in markup
+    assert "2026-12-25" not in markup
+
+
+def test_public_freshness_copy_describes_runs_not_per_channel_guarantees():
+    from fasthtml.common import to_xml
+
+    from routes.about import about_page_content
+    from routes.homepage import features_section
+    from views.creators import render_creators_top_page
+    from views.lists import render_global_top_page
+
+    surfaces = [
+        about_page_content(),
+        features_section(),
+        render_creators_top_page(
+            creators=[],
+            category_slug=None,
+            category_label=None,
+            total_count=0,
+            page=1,
+            page_size=50,
+        ),
+        render_global_top_page([], selected_size=100, page=1, page_size=50, has_next=False),
+    ]
+    for surface in surfaces:
+        markup = to_xml(surface)
+        assert "Data refreshes run nightly." in markup
+        assert "Channels are updated on a rolling basis, not every night." in markup
+        assert "Smaller channels may be refreshed less frequently." in markup
+        assert "Real-Time Analytics" not in markup
+        assert "45 days" not in markup
+
+
+@pytest.mark.parametrize("last_synced", [None, "2026-12-08T06:08:04+00:00"])
+def test_profile_shows_actual_sync_age_and_rolling_policy(monkeypatch, last_synced):
+    from fasthtml.common import to_xml
+
+    from views import creators as creator_views
+
+    monkeypatch.setattr(creator_views, "format_date_relative", lambda value: value)
+    markup = to_xml(
+        creator_views.render_creator_profile_page(
+            {
+                "id": "creator-1",
+                "channel_name": "Test Creator",
+                "last_updated_at": "2026-12-25T01:00:00+00:00",
+                "last_synced_at": last_synced,
+                "sync_status": "synced" if last_synced else "pending",
+            }
+        )
+    )
+    assert ("Last updated " + last_synced if last_synced else "Never synced") in markup
+    assert "Data refreshes run nightly." in markup
+    assert "2026-12-25T01:00:00+00:00" not in markup
+
+
 def test_profile_category_link_uses_supported_list_or_creator_discovery(monkeypatch):
     from views import creators as creator_views
 

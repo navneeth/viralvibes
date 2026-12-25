@@ -20,7 +20,8 @@ Recovery policy:
   10M+ subscribers, 30 days for 10K-10M, or 540 days below 10K. Failed records
   may retry after 24 hours, subject to the exhausted-job cooldown.
 - Valid channel IDs and absence of an active job are checked before selection.
-- Each run admits at most 650 jobs, with at most 1,000 pending/processing jobs.
+- Each daily bootstrap run admits at most 6,500 jobs, with at most 10,000
+  pending/processing jobs.
 - While overdue incomplete work exists, 80% of available slots prioritize
   incomplete and never-synced creators, with incomplete creators selected first.
   After the overdue-incomplete count reaches zero, recovery returns to 16%.
@@ -42,13 +43,39 @@ maintenance paths, but is disabled unless
 Quota exhaustion stops the worker and uses the existing quota retry path.
 
 The scheduled bootstrap runs at 23:50, 05:50, 11:50, and 17:50 UTC and admits
-up to 650 jobs per run. It refreshes category and hero stats; the weekly workflow
-also recounts categories. The existing GitHub worker runs on its six-hour schedule,
+up to 6,500 jobs per run. It refreshes hero stats; the weekly workflow
+also refreshes category stats and
+recounts categories. The existing GitHub worker runs on its six-hour schedule,
 processing up to 700 jobs/run with a fresh process per job and its configured
 single API key. Kaggle remains the bulk runner and rotates across its configured
 project keys. If both runners use keys from the same project, their usage shares
 that project's 10K daily quota. Actual usage must be monitored; scheduled bootstrap
 admission is not a guaranteed freshness SLA.
+
+The nightly Kaggle runner now refills when normal polling finds no ready jobs.
+It uses `enqueue_creator_syncs` to admit eligible creators with at least 10,000
+subscribers in batches of at most 1,000, bounded by the invocation's remaining
+job budget and the shared 10,000-active-job ceiling. Existing recovery, cadence,
+failure cooldown, availability, deduplication, and serialization rules still apply.
+Delayed retries and processing jobs do not require the entire queue to drain
+before admitting independent work. No processing jobs are reset.
+
+Run the nightly notebook with `await kaggle_worker.run(max_jobs=6000)` or
+`%run kaggle_worker.py`. Restart the kernel before updating the checkout after
+importing worker modules. The runner stops at the job limit, when all API keys
+are exhausted, or after empty polling finds no more ready work. It attempts
+only one refill between ready jobs; a failed or uncertain enqueue stops the run
+without retrying that write. Set `refill_queue=False` for consume-only operation.
+Explicit `refresh_auto` and `refresh_creator_ids` pilots retain their existing
+preview/apply semantics and do not enable shared refills; remove those options
+from the nightly notebook invocation to use normal bulk refilling.
+
+Public freshness copy describes nightly refresh runs and rolling per-channel
+updates, not nightly updates for every channel. "Last updated" uses
+`last_synced_at`, and an absent timestamp displays "Never synced". This policy
+covers core channel statistics, not video snapshots or all derived insights.
+The internal target of 90% of eligible 10K+ channels within 45 days is not a
+public guarantee; measure Fresh45 for 30 consecutive days before advertising it.
 
 A category-cache RPC failure does not undo admitted jobs or prevent the remaining
 maintenance passes. Bootstrap reports the failure and exits nonzero after those
