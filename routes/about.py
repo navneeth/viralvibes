@@ -112,8 +112,8 @@ def about_page_content() -> Div:
         PageSection(
             "Data Freshness",
             CREATOR_FRESHNESS_POLICY,
-            "This policy covers core channel statistics. Video samples and derived insights "
-            "can have different collection times.",
+            "A sync timestamp records sync activity, not a guarantee that every statistic "
+            "is current. Video samples and derived insights can have different collection times.",
         ),
         PageSection(
             "Technology",

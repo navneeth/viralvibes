@@ -26,7 +26,8 @@ CREATOR_SYNC_COVERAGE_MAX_AGE_HOURS = max(
 )
 CREATOR_FRESHNESS_POLICY = (
     "Data refreshes run nightly. Channels are updated on a rolling basis, not every night. "
-    'Check each channel\'s "Last updated" timestamp for its data age. '
+    'Check each channel\'s "Last synced" timestamp and sync status. '
+    "Some statistics may be unavailable or retained from earlier syncs. "
     "Smaller channels may be refreshed less frequently."
 )
 

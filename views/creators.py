@@ -2484,7 +2484,7 @@ def _build_card_footer(
     is_favourited: bool = False,
     last_synced: str = "",
 ) -> Div:
-    """Card footer: last-updated timestamp + optional heart + YouTube link.
+    """Card footer: recorded sync timestamp + optional heart + YouTube link.
 
     The YouTube link and favourite heart are <button> elements rather than <a>
     because the whole card is already wrapped in an <a> (profile link).
@@ -2522,11 +2522,12 @@ def _build_card_footer(
             UkIcon("clock", cls="w-3 h-3 mr-1 opacity-50"),
             Span(
                 (
-                    f"Last updated {format_date_relative(last_synced)}"
+                    f"Last synced {format_date_relative(last_synced)}"
                     if last_synced
                     else "Never synced"
                 ),
                 cls=_CLS_MUTED_XS,
+                title=CREATOR_FRESHNESS_POLICY,
             ),
             cls="flex items-center gap-0.5",
         ),
@@ -2739,7 +2740,7 @@ def _render_creator_card(creator: dict, is_favourited: bool = False, compare_a_i
     ────────────────────────────────────
     30-Day Trend bar
     ────────────────────────────────────
-    Updated · ❤ · Analyze → (footer)
+    Last synced · ❤ · Analyze → (footer)
     """
 
     # Extract all data
@@ -5229,11 +5230,7 @@ def render_creator_profile_page(
         Span(sync_status.title(), cls=f"text-xs font-semibold {sync_colour}"),
         Span("·", cls=_CLS_SEPARATOR),
         Span(
-            (
-                f"Last updated {format_date_relative(last_synced)}"
-                if last_synced
-                else "Never synced"
-            ),
+            (f"Last synced {format_date_relative(last_synced)}" if last_synced else "Never synced"),
             cls=_CLS_MUTED_XS,
             title=CREATOR_FRESHNESS_POLICY,
         ),
@@ -5613,7 +5610,7 @@ def _top_intro_copy(
         desc = (
             f"Browse {format_number(total_count)} high-engagement YouTube creators across "
             "every niche. Ranked by engagement quality and audience signal. "
-            "Check each creator record for its last-updated timestamp."
+            "Check each creator record for its last-synced timestamp and sync status."
         )
         return h1, lede, desc
 
@@ -5627,7 +5624,7 @@ def _top_intro_copy(
     desc = (
         f"Discover {format_number(total_count)} top {category_label.lower()} "
         "YouTube creators. Ranked by engagement quality and reach. "
-        "Check each creator record for its last-updated timestamp."
+        "Check each creator record for its last-synced timestamp and sync status."
     )
     return h1, lede, desc
 

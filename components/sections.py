@@ -20,6 +20,7 @@ from components.base import DivFullySpaced, DivHStacked, maxpx, maxrem, styled_d
 from components.buttons import YouTubeBrandIcon
 from components.cards import accordion, benefit
 from constants import (
+    CREATOR_FRESHNESS_POLICY,
     FLEX_BETWEEN,
     FLEX_CENTER,
     FLEX_COL,
@@ -681,6 +682,10 @@ def features_section():
                 cols_lg=3,
                 gap=6,
                 cls="max-w-7xl mx-auto",
+            ),
+            P(
+                CREATOR_FRESHNESS_POLICY,
+                cls="text-sm text-muted-foreground text-center max-w-3xl mx-auto mt-8",
             ),
         ),
         cls="py-16 bg-muted",
