@@ -7,7 +7,7 @@ USAGE — run this entire cell once:
 
 Or equivalently:
     import kaggle_worker
-    await kaggle_worker.run(refresh_auto=True, refresh_dry_run=False)
+    await kaggle_worker.run(max_jobs=6000)
 
 WHY THIS EXISTS
 ───────────────
@@ -46,6 +46,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID
+
+from supabase import Client
 
 # Kaggle/Jupyter optional imports for visual reporting
 try:
@@ -396,6 +398,7 @@ _DEFAULT_MAX_EMPTY_POLLS = 5
 # sustained load and is safe well past 50 iterations.
 _RESOLVER_RESET_INTERVAL = 100
 _MAX_FETCH_FAILURES = 5
+_QUEUE_REFILL_BATCH_SIZE = 1000
 _AUTO_REFRESH_DRAIN_WAIT_SECONDS = 8 * 60 * 60
 _AUTO_REFRESH_DRAIN_POLL_SECONDS = 300
 _AUTO_REFRESH_QUEUE_NOT_DRAINED_SQLSTATE = "VQ001"
@@ -415,6 +418,41 @@ def _fetch_creator_sync_health(client) -> dict[str, int]:
     }
 
 
+def _refill_creator_sync_queue(client: Client, remaining_jobs: int) -> int:
+    limit = min(_QUEUE_REFILL_BATCH_SIZE, remaining_jobs)
+    response = client.rpc(
+        "enqueue_creator_syncs",
+        {
+            "p_limit": limit,
+            "p_min_subscribers": 10000,
+            "p_max_queue": 10000,
+            "p_dry_run": False,
+        },
+    ).execute()
+    if not isinstance(response.data, list):
+        raise TypeError("Queue refill RPC returned no usable result")
+
+    selected = 0
+    for row in response.data:
+        if (
+            not isinstance(row, dict)
+            or type(row.get("selected")) is not int
+            or row["selected"] < 0
+            or row.get("dry_run") is not False
+        ):
+            raise RuntimeError("Queue refill RPC returned an invalid admission count")
+        selected += row["selected"]
+    if selected > limit:
+        raise RuntimeError("Queue refill RPC exceeded the remaining admission budget")
+    logger.info(
+        "Shared scheduler refill: %d queued, batch limit=%d, remaining job budget=%d",
+        selected,
+        limit,
+        remaining_jobs,
+    )
+    return selected
+
+
 # ── Main entry point ──────────────────────────────────────────────────────────
 
 
@@ -426,6 +464,7 @@ async def run(
     refresh_auto: bool = False,
     refresh_dry_run: bool = True,
     availability_doctor: bool = False,
+    refill_queue: bool = True,
 ) -> None:
     """
     Run the creator worker loop in-process for Kaggle.
@@ -442,6 +481,9 @@ async def run(
             Wait up to eight hours for delayed retries before skipping automatic refresh.
         refresh_dry_run: Preview the remaining-capacity pilot unless explicitly False.
         availability_doctor: Check one availability batch after the active queue drains.
+        refill_queue: When normal polling finds no ready job, admit eligible 10K+ creators
+            through the shared queue-capped scheduler, up to the remaining job budget.
+            Explicit refresh pilots disable refills to preserve their preview/apply scope.
     """
     import worker.creator_worker as _cw
 
@@ -452,6 +494,7 @@ async def run(
             raise ValueError("Refresh pilot requires one to five creator IDs")
         refresh_creator_ids = list(dict.fromkeys(str(UUID(value)) for value in refresh_creator_ids))
     refresh_enabled = refresh_auto or refresh_creator_ids is not None
+    refill_enabled = refill_queue and not refresh_enabled
     starting_metrics = copy(metrics)
     stop_reason = ""
 
@@ -465,6 +508,11 @@ async def run(
         _RESOLVER_RESET_INTERVAL,
         len(key_pool.slots),
     )
+    logger.info(
+        "   shared_queue_refills=%s%s",
+        refill_enabled,
+        " (disabled for explicit refresh pilot)" if refresh_enabled else "",
+    )
 
     # ── Initialise Supabase + resolver ────────────────────────────────────────
     await init()
@@ -473,6 +521,7 @@ async def run(
     jobs_processed = 0
     empty_polls = 0
     fetch_failures = 0
+    refill_attempted = False
     refresh_pilot_active = False
     refresh_pilot_job_ids: list[str] = []
     auto_refresh_drain_started_at: Optional[float] = None
@@ -523,6 +572,29 @@ async def run(
             continue
 
         if not jobs:
+            if (
+                refill_enabled
+                and not refill_attempted
+                and not stop_event.is_set()
+                and not key_pool.all_exhausted_event.is_set()
+            ):
+                refill_attempted = True
+                try:
+                    if _cw.supabase_client is None:
+                        raise RuntimeError("Supabase client is not initialized")
+                    queued = _refill_creator_sync_queue(
+                        _cw.supabase_client, max_jobs - jobs_processed
+                    )
+                except Exception:
+                    logger.exception(
+                        "Queue refill failed; not retrying an uncertain enqueue outcome. "
+                        "Inspect recent priority_enqueue jobs before another run."
+                    )
+                    stop_reason = "Queue refill failed; enqueue outcome may be unknown"
+                    break
+                if queued:
+                    empty_polls = 0
+                    continue
             empty_polls += 1
             phase_empty_limit = 1 if refresh_pilot_active else max_empty_polls
             if empty_polls >= phase_empty_limit:
@@ -713,6 +785,7 @@ async def run(
             continue
 
         empty_polls = 0
+        refill_attempted = False
         job = jobs[0]
 
         try:
@@ -909,4 +982,4 @@ async def run(
 
 # ── Notebook convenience: run directly with %run kaggle_worker.py ─────────────
 if __name__ == "__main__":
-    asyncio.run(run(refresh_auto=True, refresh_dry_run=False))
+    asyncio.run(run(max_jobs=6000))

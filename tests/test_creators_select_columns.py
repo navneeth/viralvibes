@@ -93,6 +93,64 @@ def test_peer_display_projection_includes_availability_status():
 
 
 @pytest.mark.parametrize(
+    "last_synced, sync_status, hidden_subscribers",
+    [
+        (None, "pending", False),
+        ("2026-12-08T06:08:04+00:00", "synced", False),
+        ("2026-12-08T06:08:04+00:00", "invalid", False),
+        ("2026-12-08T06:08:04+00:00", "synced", True),
+    ],
+)
+def test_projected_embedding_peer_card_reports_stored_sync_timestamp(
+    monkeypatch, last_synced, sync_status, hidden_subscribers
+):
+    from fasthtml.common import to_xml
+
+    import db
+    from views import creators as creator_views
+
+    stored = {
+        "id": "peer",
+        "channel_name": "Peer",
+        "current_subscribers": 12345,
+        "sync_status": sync_status,
+        "hidden_subscriber_count": hidden_subscribers,
+        "last_synced_at": last_synced,
+    }
+    peers = MagicMock()
+    for method in ("select", "eq", "limit"):
+        getattr(peers, method).return_value = peers
+    peers.execute.return_value = SimpleNamespace(data=[{"peer_list": ["peer"]}])
+    creator_table = MagicMock()
+
+    def select(columns):
+        query = MagicMock()
+        query.in_.return_value = query
+        query.execute.return_value = SimpleNamespace(
+            data=[{field: stored[field] for field in _split_columns(columns) if field in stored}]
+        )
+        return query
+
+    creator_table.select.side_effect = select
+    client = MagicMock()
+    client.table.side_effect = lambda name: peers if name == "creator_peers" else creator_table
+    monkeypatch.setattr(db, "supabase_client", client)
+    monkeypatch.setattr(db, "_db_execute", lambda operation: operation())
+    monkeypatch.setattr(creator_views, "format_date_relative", lambda value: value)
+
+    creators, total = db.get_embedding_peers("seed")
+    markup = to_xml(creator_views._render_creator_card(creators[0]))
+
+    assert total == 1
+    if last_synced:
+        assert "Last synced " + last_synced in markup
+        assert "Never synced" not in markup
+    else:
+        assert "Never synced" in markup
+    assert "Last updated" not in markup
+
+
+@pytest.mark.parametrize(
     "projection", [_PEER_CREATOR_FIELDS_FOR_DISPLAY, _PEER_CREATOR_FIELDS_WITH_CONTACT]
 )
 def test_peer_projections_include_shared_revenue_inputs(projection):

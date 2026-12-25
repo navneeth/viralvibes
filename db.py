@@ -3209,7 +3209,7 @@ _PEER_CREATOR_FIELDS_FOR_DISPLAY = (
     "topic_categories, is_made_for_kids, hidden_subscriber_count, sync_status, availability_status, "
     "engagement_score, quality_grade, primary_category, "
     "country_code, default_language, "
-    "has_contact_info, contact_signals_extracted_at"
+    "has_contact_info, contact_signals_extracted_at, last_synced_at"
 )
 
 # Extended fields for the /creators/like/{handle}/export CSV download — adds the

@@ -741,7 +741,7 @@ def test_normal_run_preserves_fifo_and_maintenance(monkeypatch, pilot_client):
     coverage = MagicMock()
     monkeypatch.setattr("db.refresh_creator_sync_coverage", coverage)
 
-    asyncio.run(kaggle_worker.run(max_jobs=2, max_empty_polls=1))
+    asyncio.run(kaggle_worker.run(max_jobs=2, max_empty_polls=1, refill_queue=False))
 
     handle.assert_awaited_once()
     coverage.assert_called_once()
@@ -750,6 +750,106 @@ def test_normal_run_preserves_fifo_and_maintenance(monkeypatch, pilot_client):
     assert all(
         call.kwargs == {"batch_size": 1, "raise_on_error": True} for call in fetch.call_args_list
     )
+
+
+def test_normal_run_refills_ready_queue_with_remaining_budget(monkeypatch, pilot_client):
+    _fake_pool(monkeypatch)
+    fetch = MagicMock(
+        side_effect=[
+            [{"id": 1, "creator_id": CREATOR_ID}],
+            [],
+            [{"id": 2, "creator_id": CREATOR_ID}],
+            [],
+            [{"id": 3, "creator_id": CREATOR_ID}],
+        ]
+    )
+    monkeypatch.setattr(kaggle_worker, "_fetch_pending_jobs", fetch)
+    handle = AsyncMock(return_value=True)
+    monkeypatch.setattr(kaggle_worker, "handle_sync_job", handle)
+    monkeypatch.setattr("db.refresh_creator_sync_coverage", MagicMock())
+    pilot_client.rpc.return_value.execute.return_value = SimpleNamespace(
+        data=[{"bucket": "3_stale", "selected": 1, "dry_run": False}]
+    )
+
+    asyncio.run(kaggle_worker.run(max_jobs=3, max_empty_polls=8))
+
+    assert handle.await_count == 3
+    assert [call.args for call in pilot_client.rpc.call_args_list] == [
+        (
+            "enqueue_creator_syncs",
+            {"p_limit": 2, "p_min_subscribers": 10000, "p_max_queue": 10000, "p_dry_run": False},
+        ),
+        (
+            "enqueue_creator_syncs",
+            {"p_limit": 1, "p_min_subscribers": 10000, "p_max_queue": 10000, "p_dry_run": False},
+        ),
+    ]
+
+
+@pytest.mark.parametrize("selected, expected_polls", [(0, 2), (1000, 3)])
+def test_refill_is_bounded_and_not_repeated_without_ready_work(
+    monkeypatch, pilot_client, selected, expected_polls
+):
+    _fake_pool(monkeypatch)
+    monkeypatch.setattr(kaggle_worker, "_fetch_pending_jobs", MagicMock(return_value=[]))
+    sleep = AsyncMock()
+    monkeypatch.setattr(kaggle_worker.asyncio, "sleep", sleep)
+    pilot_client.rpc.return_value.execute.return_value = SimpleNamespace(
+        data=[{"bucket": "3_stale", "selected": selected, "dry_run": False}]
+    )
+
+    asyncio.run(kaggle_worker.run(max_jobs=6000, max_empty_polls=2))
+
+    pilot_client.rpc.assert_called_once_with(
+        "enqueue_creator_syncs",
+        {"p_limit": 1000, "p_min_subscribers": 10000, "p_max_queue": 10000, "p_dry_run": False},
+    )
+    assert kaggle_worker._fetch_pending_jobs.call_count == expected_polls
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        None,
+        [{"selected": -1, "dry_run": False}],
+        [{"selected": 1, "dry_run": True}],
+        [{"selected": True, "dry_run": False}],
+        [{"selected": 1001, "dry_run": False}],
+    ],
+)
+def test_refill_rejects_invalid_enqueue_response(monkeypatch, pilot_client, response):
+    _fake_pool(monkeypatch)
+    monkeypatch.setattr(kaggle_worker, "_fetch_pending_jobs", MagicMock(return_value=[]))
+    report = MagicMock()
+    monkeypatch.setattr(kaggle_worker, "_display_final_report", report)
+    pilot_client.rpc.return_value.execute.return_value = SimpleNamespace(data=response)
+
+    asyncio.run(kaggle_worker.run(max_empty_polls=1))
+
+    pilot_client.rpc.assert_called_once()
+    assert report.call_args.args[4] == "Queue refill failed; enqueue outcome may be unknown"
+
+
+def test_refill_timeout_stops_without_retry_and_preserves_finalization(monkeypatch, pilot_client):
+    _fake_pool(monkeypatch)
+    monkeypatch.setattr(
+        kaggle_worker,
+        "_fetch_pending_jobs",
+        MagicMock(side_effect=[[{"id": 1, "creator_id": CREATOR_ID}], []]),
+    )
+    monkeypatch.setattr(kaggle_worker, "handle_sync_job", AsyncMock(return_value=True))
+    coverage = MagicMock()
+    monkeypatch.setattr("db.refresh_creator_sync_coverage", coverage)
+    report = MagicMock()
+    monkeypatch.setattr(kaggle_worker, "_display_final_report", report)
+    pilot_client.rpc.return_value.execute.side_effect = ReadTimeout("enqueue timed out")
+
+    asyncio.run(kaggle_worker.run(max_jobs=3, max_empty_polls=1))
+
+    pilot_client.rpc.return_value.execute.assert_called_once()
+    coverage.assert_called_once()
+    assert report.call_args.args[0] == 1
+    assert report.call_args.args[4] == "Queue refill failed; enqueue outcome may be unknown"
 
 
 def test_normal_run_reports_fetch_errors_instead_of_empty_queue(monkeypatch, pilot_client):
@@ -941,6 +1041,8 @@ def test_run_reports_stop_reason(monkeypatch, pilot_client, scenario, expected_r
     asyncio.run(kaggle_worker.run(**options))
 
     assert expected_reason in report.call_args.args[4]
+    if scenario in ("stop", "quota"):
+        pilot_client.rpc.assert_not_called()
 
 
 @pytest.mark.parametrize("ids", [[], [CREATOR_ID] * 6, ["invalid-id"]])

@@ -127,10 +127,33 @@ The disposable SQL regression suite checks two-candidate selection, the
 remaining queue slot, malformed upload timestamps, rank order, long-running
 failure cooldown, and shared-lock installation. It has not been run locally
 because PostgreSQL is unavailable. Measure automatic dry-run latency in the
-target database before applying jobs. The `run()` API remains opt-in and
-defaults to dry run, but the Kaggle script entry point (`%run kaggle_worker.py`)
-and documented notebook invocation explicitly use `refresh_auto=True` and
-`refresh_dry_run=False`. The worker still processes ordinary queued jobs first;
+target database before applying jobs. The automatic-refresh pilot remains opt-in
+and defaults to dry run. The Kaggle script entry point (`%run kaggle_worker.py`)
+instead uses normal bulk refilling, equivalent to:
+
+```python
+await kaggle_worker.run(max_jobs=6000)
+```
+
+This mode refills eligible 10K+ work through the shared scheduler and does not
+enable the automatic-refresh/snapshot-enrollment pilot. Preview the pilot with:
+
+```python
+await kaggle_worker.run(max_jobs=6000, refresh_auto=True)
+```
+
+After reviewing the preview and applying migrations 088-091, explicitly enable
+automatic refresh and snapshot enrollment with:
+
+```python
+await kaggle_worker.run(max_jobs=6000, refresh_auto=True, refresh_dry_run=False)
+```
+
+Migration 089 enrolls only creators whose automatic refresh jobs are inserted,
+within its existing cohort and daily limits. Pilot mode disables bulk refilling
+and admits at most five eligible jobs within the remaining job budget.
+Previously enrolled creators can still have snapshots collected during bulk runs.
+The worker still processes ordinary queued jobs first;
 automatic refresh is attempted only after that queue drains. If a producer adds
 work between the health check and wrapper call, the worker returns to FIFO polling
 and retries after the queue drains.

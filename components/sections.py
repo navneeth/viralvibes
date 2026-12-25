@@ -20,6 +20,7 @@ from components.base import DivFullySpaced, DivHStacked, maxpx, maxrem, styled_d
 from components.buttons import YouTubeBrandIcon
 from components.cards import accordion, benefit
 from constants import (
+    CREATOR_FRESHNESS_POLICY,
     FLEX_BETWEEN,
     FLEX_CENTER,
     FLEX_COL,
@@ -353,7 +354,7 @@ def _hero_section_unused_placeholder() -> None:  # kept for diff readability
                 # Subheading
                 P(
                     "See what's trending before it peaks. Analyze playlists, spot viral patterns, "
-                    "and understand your audience with real-time YouTube data.",
+                    "and understand your audience with public YouTube data.",
                     cls="text-lg md:text-xl text-gray-300 max-w-2xl leading-relaxed mt-8 animate-in fade-in slide-in-from-top-10 duration-700 delay-100",
                 ),
                 # CTA Buttons
@@ -682,6 +683,10 @@ def features_section():
                 gap=6,
                 cls="max-w-7xl mx-auto",
             ),
+            P(
+                CREATOR_FRESHNESS_POLICY,
+                cls="text-sm text-muted-foreground text-center max-w-3xl mx-auto mt-8",
+            ),
         ),
         cls="py-16 bg-muted",
         id="features-section",
@@ -1004,7 +1009,7 @@ def BottomCTASection() -> Section:
                 P(
                     UkIcon("check", cls="w-4 h-4 text-red-500"),
                     Span(
-                        " No credit card required  ·  Free to start  ·  Updated daily",
+                        " No credit card required  ·  Free to start  ·  Rolling creator updates",
                         cls="text-white/40 text-sm",
                     ),
                     cls="flex items-center gap-1 mt-6",
