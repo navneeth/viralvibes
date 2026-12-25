@@ -484,7 +484,7 @@ are changed. Automatic candidate supply is a separate path provided by migration
 `refresh_auto=True`.
 
 Migration 089 connects that automatic batch to snapshot enrollment. Apply it
-after migration 088 and before the next Kaggle run. Each nightly
+after migration 088 and before enabling the pilot. Each explicitly enabled
 `refresh_auto=True, refresh_dry_run=False` run can select up to five eligible
 creators; only creators whose refresh jobs are actually inserted are enrolled.
 Updated workers then collect snapshots for those jobs without a manual
@@ -495,13 +495,35 @@ Automatic admissions and authenticated profile requests share the 50-per-UTC-
 day limit and 1,000-creator lifetime cohort cap. Automatic runs count only new
 enrollments against those limits; profile requests still also have their
 existing per-user cap. The cohort can grow by at most five new creators per
-nightly run, depending on eligibility. The Kaggle runner attempts this batch
-only after the general FIFO queue has no currently eligible jobs; if it reaches
+pilot run, depending on eligibility. The Kaggle runner attempts this batch
+only after pending and processing jobs drain; if it reaches
 `max_jobs` first, the automatic batch does not run. Apply migrations 089-091, restart
-every creator worker before running Kaggle. The script entry point
-(`%run kaggle_worker.py`) and documented notebook invocation explicitly use
-`refresh_auto=True` and `refresh_dry_run=False`, so the automatic batch is
-attempted after the regular queue drains.
+every creator worker before enabling the pilot.
+
+The script entry point (`%run kaggle_worker.py`) defaults to normal bulk refilling,
+equivalent to:
+
+```python
+await kaggle_worker.run(max_jobs=6000)
+```
+
+This consumes queued jobs and refills eligible 10K+ work through the shared
+scheduler; it does not enable the automatic-refresh/snapshot-enrollment pilot.
+To preview that separate pilot, run:
+
+```python
+await kaggle_worker.run(max_jobs=6000, refresh_auto=True)
+```
+
+After reviewing the preview, explicitly enable enqueue and snapshot enrollment:
+
+```python
+await kaggle_worker.run(max_jobs=6000, refresh_auto=True, refresh_dry_run=False)
+```
+
+Pilot mode disables bulk refilling, consumes the ordinary queue first, and then
+admits at most five eligible refresh jobs within the remaining job budget.
+Snapshot collection for previously enrolled creators still runs in either mode.
 
 Apply the migration, then run this preview in Supabase SQL Editor:
 

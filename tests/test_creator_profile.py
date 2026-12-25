@@ -51,15 +51,17 @@ def test_creator_card_freshness_uses_sync_not_metadata_timestamp(monkeypatch):
         )
     )
 
-    assert "Last updated 2026-12-08T06:08:04+00:00" in markup
+    assert "Last synced 2026-12-08T06:08:04+00:00" in markup
+    assert "Some statistics may be unavailable or retained from earlier syncs." in markup
+    assert "Last updated" not in markup
     assert "2026-12-25" not in markup
 
 
 def test_public_freshness_copy_describes_runs_not_per_channel_guarantees():
     from fasthtml.common import to_xml
 
+    from components.sections import features_section
     from routes.about import about_page_content
-    from routes.homepage import features_section
     from views.creators import render_creators_top_page
     from views.lists import render_global_top_page
 
@@ -81,6 +83,7 @@ def test_public_freshness_copy_describes_runs_not_per_channel_guarantees():
         assert "Data refreshes run nightly." in markup
         assert "Channels are updated on a rolling basis, not every night." in markup
         assert "Smaller channels may be refreshed less frequently." in markup
+        assert "Some statistics may be unavailable or retained from earlier syncs." in markup
         assert "Real-Time Analytics" not in markup
         assert "45 days" not in markup
 
@@ -103,7 +106,7 @@ def test_profile_shows_actual_sync_age_and_rolling_policy(monkeypatch, last_sync
             }
         )
     )
-    assert ("Last updated " + last_synced if last_synced else "Never synced") in markup
+    assert ("Last synced " + last_synced if last_synced else "Never synced") in markup
     assert "Data refreshes run nightly." in markup
     assert "2026-12-25T01:00:00+00:00" not in markup
 
