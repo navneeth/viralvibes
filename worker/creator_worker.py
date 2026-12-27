@@ -550,7 +550,8 @@ def _fetch_pending_jobs(
 
     try:
         # Single query: fresh jobs (next_retry_at IS NULL) OR overdue retry jobs
-        # (next_retry_at IS NOT NULL AND next_retry_at <= now()), ordered by created_at FIFO.
+        # (next_retry_at IS NOT NULL AND next_retry_at <= now()), ordered by
+        # top-creator priority and then created_at FIFO.
         #
         # The previous two-query approach had a critical flaw: with batch_size=1,
         # the retry branch was dead code — `if len(fresh_jobs) < 1` is always False
@@ -561,6 +562,7 @@ def _fetch_pending_jobs(
             .select("id,creator_id,source,retry_count,job_type,input_query")
             .eq("status", JobStatus.PENDING.value)
             .or_(f"next_retry_at.is.null,next_retry_at.lte.{now_iso}")
+            .order("top_creator_priority", desc=True)
             .order("created_at", desc=False)
             .limit(batch_size)
         )

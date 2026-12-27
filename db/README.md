@@ -504,11 +504,13 @@ The script entry point (`%run kaggle_worker.py`) defaults to normal bulk refilli
 equivalent to:
 
 ```python
-await kaggle_worker.run(max_jobs=6000)
+await kaggle_worker.run(max_jobs=8000)
 ```
 
 This consumes queued jobs and refills eligible 10K+ work through the shared
 scheduler; it does not enable the automatic-refresh/snapshot-enrollment pilot.
+Update any separately hosted scheduled notebook that explicitly sets `max_jobs`;
+the script cannot override that argument.
 To preview that separate pilot, run:
 
 ```python

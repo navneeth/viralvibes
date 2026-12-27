@@ -20,8 +20,14 @@ Recovery policy:
   10M+ subscribers, 30 days for 10K-10M, or 540 days below 10K. Failed records
   may retry after 24 hours, subject to the exhausted-job cooldown.
 - Valid channel IDs and absence of an active job are checked before selection.
-- Each daily bootstrap run admits at most 6,500 jobs, with at most 10,000
-  pending/processing jobs.
+- Each six-hour bootstrap run admits at most 6,500 ordinary jobs while the
+  active queue is below 10,000. A separate top-100 lane may admit up to 100
+  jobs above that cap; other queue producers are not universally capped.
+- The eligible global top 100 is ranked by subscriber count, then creator ID.
+  Healthy channels become due after 30 hours to allow processing before 48
+  hours. Existing pending jobs are promoted, including delayed retries, but
+  retries remain delayed until their normal retry time. Pending/partial and
+  exhausted-failure safeguards remain in effect. Processing jobs are not reset.
 - While overdue incomplete work exists, 80% of available slots prioritize
   incomplete and never-synced creators, with incomplete creators selected first.
   After the overdue-incomplete count reaches zero, recovery returns to 16%.
@@ -60,9 +66,13 @@ failure cooldown, availability, deduplication, and serialization rules still app
 Delayed retries and processing jobs do not require the entire queue to drain
 before admitting independent work. No processing jobs are reset.
 
-Run the nightly notebook with `await kaggle_worker.run(max_jobs=6000)` or
+Trial the nightly notebook with `await kaggle_worker.run(max_jobs=8000)` or
 `%run kaggle_worker.py`. Restart the kernel before updating the checkout after
-importing worker modules. The runner stops at the job limit, when all API keys
+importing worker modules. Explicit notebook arguments override the script and
+function defaults: update the scheduled Kaggle notebook itself and ensure it
+pulls the deployed checkout. The repository cannot change a separately hosted
+notebook. Monitor run duration, quota exhaustion, failures, and completed syncs
+before treating 8,000 as sustainable. The runner stops at the job limit, when all API keys
 are exhausted, or after empty polling finds no more ready work. It attempts
 only one refill between ready jobs; a failed or uncertain enqueue stops the run
 without retrying that write. Set `refill_queue=False` for consume-only operation.
@@ -146,6 +156,21 @@ pagination. This release does not change language/category ranking policy.
 
   SELECT * FROM public.enqueue_creator_syncs(7000, 0, 10000, true);
    SELECT * FROM public.get_creator_recovery_health();
+   ```
+
+   For the top-100 lane, apply 118, then run 119 alone in psql autocommit and
+   verify its index is ready and valid, then apply 120. Deploy all updated
+   workers and both bootstrap workflows only after these migrations. Preview
+   and measure the latency of `SELECT * FROM public.enqueue_top_creator_syncs(true);`
+   before dispatch. After dispatch, inspect the top-100 scheduler log for
+   overdue and never-synced counts.
+   The lane is a target, not a 48-hour guarantee: quota, worker availability,
+   retries, stuck processing jobs, and historical measurement still matter.
+
+   ```sql
+   SELECT indisvalid, indisready
+   FROM pg_index
+   WHERE indexrelid = 'public.idx_creator_sync_jobs_pending_top_priority'::regclass;
    ```
 
 4. Measure the dry-run latency and use `EXPLAIN (ANALYZE, BUFFERS)` on a large
