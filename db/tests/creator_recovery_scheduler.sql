@@ -174,6 +174,94 @@ BEGIN
 END $$;
 ROLLBACK;
 \ir ../migrations/102_creator_availability.sql
+\ir ../migrations/118_creator_top_priority_column.sql
+\ir ../migrations/119_creator_top_priority_index.sql
+CREATE FUNCTION public.enqueue_top_creator_syncs(p_dry_run boolean DEFAULT true)
+RETURNS TABLE (top_count bigint, overdue_48h bigint, never_synced bigint,
+               promoted bigint, enqueued bigint, dry_run boolean)
+LANGUAGE sql AS $$ SELECT 0::bigint, 0::bigint, 0::bigint, 0::bigint, 0::bigint, true $$;
+\ir ../migrations/120_creator_top_priority_lane.sql
+\ir ../migrations/120_creator_top_priority_lane.sql
+BEGIN;
+INSERT INTO public.creators(id, channel_id, current_subscribers, sync_status, first_seen_at, last_synced_at)
+SELECT lpad(number::text, 32, '0')::uuid, 'UC' || lpad(number::text, 22, '0'),
+       100000000, 'synced', now() - interval '100 days', now() - interval '31 hours'
+FROM generate_series(20001, 20101) AS number;
+UPDATE public.creators SET last_synced_at = now() - interval '50 hours'
+WHERE id = lpad('20001', 32, '0')::uuid;
+UPDATE public.creators SET sync_status = 'pending', last_synced_at = NULL
+WHERE id = lpad('20003', 32, '0')::uuid;
+UPDATE public.creators SET last_synced_at = now() - interval '29 hours'
+WHERE id = lpad('20004', 32, '0')::uuid;
+UPDATE public.creators SET sync_status = 'synced_partial', sync_completion_attempts = 3
+WHERE id = lpad('20006', 32, '0')::uuid;
+UPDATE public.creators SET sync_status = 'pending', last_synced_at = now() - interval '24 hours'
+WHERE id = lpad('20007', 32, '0')::uuid;
+UPDATE public.creators SET sync_status = 'pending', last_synced_at = now() - interval '4 days'
+WHERE id = lpad('20008', 32, '0')::uuid;
+INSERT INTO public.creator_sync_jobs(creator_id, status, job_type, source, retry_count, completed_at)
+VALUES (lpad('20005', 32, '0')::uuid, 'failed', 'sync_stats', 'priority_enqueue', 3, now()),
+       (lpad('20008', 32, '0')::uuid, 'failed', 'sync_stats', 'video_snapshot_refresh', 3, now());
+INSERT INTO public.creator_sync_jobs(creator_id, status, job_type, next_retry_at)
+VALUES (lpad('20001', 32, '0')::uuid, 'pending', 'sync_stats', NULL),
+       (lpad('20002', 32, '0')::uuid, 'processing', 'sync_stats', NULL),
+       (lpad('20003', 32, '0')::uuid, 'pending', 'sync_stats', now() + interval '1 hour');
+INSERT INTO public.creators(id, channel_id, current_subscribers, sync_status, first_seen_at)
+SELECT lpad(number::text, 32, '0')::uuid, 'UC' || lpad(number::text, 22, '0'),
+       1000, 'synced', now() - interval '1 day'
+FROM generate_series(30000, 40094) AS number;
+INSERT INTO public.creator_sync_jobs(creator_id, status, job_type)
+SELECT id, 'pending', 'sync_stats' FROM public.creators WHERE current_subscribers = 1000;
+DO $$
+DECLARE result record;
+BEGIN
+    SELECT * INTO result FROM public.enqueue_top_creator_syncs(true);
+    IF result.top_count <> 100 OR result.overdue_48h <> 2 OR result.never_synced <> 1
+       OR result.enqueued <> 0 OR result.enqueued_incomplete <> 0 OR result.promoted <> 0
+       OR EXISTS (SELECT 1 FROM public.creator_sync_jobs WHERE top_creator_priority) THEN
+        RAISE EXCEPTION 'Top-100 preview must be read only';
+    END IF;
+    SELECT * INTO result FROM public.enqueue_top_creator_syncs(false);
+    IF result.top_count <> 100 OR result.promoted <> 2 OR result.enqueued <> 2
+       OR result.enqueued_incomplete <> 1
+       OR (SELECT count(*) FROM public.creator_sync_jobs WHERE status IN ('pending', 'processing')) <> 10100 THEN
+        RAISE EXCEPTION 'Top-100 promotion or bounded overflow failed: %', result;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM public.creator_sync_jobs WHERE creator_id = lpad('20003', 32, '0')::uuid
+                   AND top_creator_priority AND next_retry_at > now())
+       OR NOT EXISTS (SELECT 1 FROM public.creator_sync_jobs WHERE creator_id = lpad('20008', 32, '0')::uuid
+                      AND status = 'pending' AND top_creator_priority)
+       OR EXISTS (SELECT 1 FROM public.creator_sync_jobs WHERE creator_id = lpad('20101', 32, '0')::uuid)
+       OR EXISTS (SELECT 1 FROM public.creator_sync_jobs WHERE creator_id IN
+                  (lpad('20004', 32, '0')::uuid, lpad('20005', 32, '0')::uuid,
+                   lpad('20006', 32, '0')::uuid, lpad('20007', 32, '0')::uuid)
+                  AND status IN ('pending', 'processing')) THEN
+        RAISE EXCEPTION 'Top ranking, retry delay, or recovery safeguards failed';
+    END IF;
+    SELECT * INTO result FROM public.enqueue_top_creator_syncs(false);
+    IF result.promoted <> 0 OR result.enqueued <> 0 OR result.enqueued_incomplete <> 0 THEN
+        RAISE EXCEPTION 'Repeated top-100 admission duplicated jobs or exceeded the cap';
+    END IF;
+    UPDATE public.creator_sync_jobs SET status = 'completed'
+    WHERE creator_id IN (lpad('30000', 32, '0')::uuid, lpad('30001', 32, '0')::uuid);
+    SELECT * INTO result FROM public.enqueue_top_creator_syncs(false);
+    IF result.enqueued <> 2 OR result.enqueued_incomplete <> 0 OR
+       (SELECT count(*) FROM public.creator_sync_jobs WHERE status IN ('pending', 'processing')) <> 10100 THEN
+        RAISE EXCEPTION 'Released overflow slots were not reused safely';
+    END IF;
+    UPDATE public.creators SET current_subscribers = 1 WHERE id = lpad('20001', 32, '0')::uuid;
+    PERFORM public.enqueue_top_creator_syncs(false);
+    IF (SELECT top_creator_priority FROM public.creator_sync_jobs
+        WHERE creator_id = lpad('20001', 32, '0')::uuid AND status = 'pending') THEN
+        RAISE EXCEPTION 'A pending job outside the top-100 retained priority';
+    END IF;
+    IF has_function_privilege('anon', 'public.enqueue_top_creator_syncs(boolean)', 'EXECUTE')
+       OR has_function_privilege('authenticated', 'public.enqueue_top_creator_syncs(boolean)', 'EXECUTE')
+       OR NOT has_function_privilege('service_role', 'public.enqueue_top_creator_syncs(boolean)', 'EXECUTE') THEN
+        RAISE EXCEPTION 'Top-100 scheduler must be service-role only';
+    END IF;
+END $$;
+ROLLBACK;
 \ir ../migrations/103_creator_availability_indexes.sql
 BEGIN;
 INSERT INTO public.creators(id, channel_id, sync_status, first_seen_at)

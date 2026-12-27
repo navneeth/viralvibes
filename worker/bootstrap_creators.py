@@ -25,6 +25,9 @@ import argparse
 import logging
 import sys
 
+import httpx
+from postgrest.exceptions import APIError
+
 from db import (
     archive_permanently_failed_creators,
     init_supabase,
@@ -69,6 +72,11 @@ def _parse_args() -> argparse.Namespace:
         "--priority-preview",
         action="store_true",
         help="Preview the shared scheduler without inserting jobs",
+    )
+    parser.add_argument(
+        "--top-100",
+        action="store_true",
+        help="Prioritize due top-100 creators before the shared scheduler",
     )
     parser.add_argument(
         "--check-recovery-health",
@@ -142,6 +150,8 @@ def _parse_args() -> argparse.Namespace:
     args = parser.parse_args()
     if args.priority_preview and args.priority_batch is None:
         parser.error("--priority-preview requires --priority-batch")
+    if args.top_100 and args.priority_batch is None:
+        parser.error("--top-100 requires --priority-batch")
     if args.check_recovery_health and args.priority_batch is None:
         parser.error("--check-recovery-health requires --priority-batch")
     if args.priority_preview and args.snapshot_refresh_apply:
@@ -198,6 +208,7 @@ def main() -> None:
     overdue_incomplete = 0
     exhausted_partial = 0
     category_refresh_failed = False
+    top_scheduler_failed = False
 
     if not args.priority_preview and terminal_creator_auto_archive_enabled():
         archived = archive_permanently_failed_creators()
@@ -236,6 +247,39 @@ def main() -> None:
     # Priority mode replaces this and the legacy stale/retry passes with
     # enqueue_creator_syncs, which also applies the shared queue cap.
     if args.priority_batch is not None:
+        if args.top_100:
+            try:
+                top_response = client.rpc(
+                    "enqueue_top_creator_syncs", {"p_dry_run": args.priority_preview}
+                ).execute()
+                rows = top_response.data
+                if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+                    raise RuntimeError("Top-100 scheduler returned no usable health row")
+                top_health = rows[0]
+                counts = ("overdue_48h", "never_synced", "enqueued", "enqueued_incomplete")
+                if (
+                    any(
+                        type(top_health.get(key)) is not int or top_health[key] < 0
+                        for key in counts
+                    )
+                    or top_health["enqueued_incomplete"] > top_health["enqueued"]
+                    or top_health.get("dry_run") is not args.priority_preview
+                ):
+                    raise RuntimeError("Top-100 scheduler returned invalid admission counts")
+                logger.info("Top-100 scheduler: %s", top_health)
+                if top_health["overdue_48h"] or top_health["never_synced"]:
+                    logger.warning(
+                        "Top-100 freshness exceeds 48 hours or is unknown: %s", top_health
+                    )
+                if not args.priority_preview:
+                    total_queued += top_health["enqueued"]
+                    incomplete_queued += top_health["enqueued_incomplete"]
+            except (APIError, httpx.HTTPError, OSError, RuntimeError, ValueError, AttributeError):
+                top_scheduler_failed = True
+                logger.exception(
+                    "Top-100 scheduler failed; the write may have committed. "
+                    "Not retrying; continuing ordinary admission"
+                )
         response = client.rpc(
             "enqueue_creator_syncs",
             {
@@ -355,13 +399,20 @@ def main() -> None:
             incomplete_queued,
         )
     elif overdue_incomplete:
-        logger.error(
-            "Recovery health check failed: %d incomplete creator(s) are overdue "
-            "and no incomplete jobs were admitted",
-            overdue_incomplete,
-        )
+        if top_scheduler_failed:
+            logger.error(
+                "Recovery health check failed: %d incomplete creator(s) are overdue; "
+                "ordinary admission made no incomplete progress and the top-100 outcome is unknown",
+                overdue_incomplete,
+            )
+        else:
+            logger.error(
+                "Recovery health check failed: %d incomplete creator(s) are overdue "
+                "and no incomplete jobs were admitted",
+                overdue_incomplete,
+            )
         raise SystemExit(1)
-    if category_refresh_failed:
+    if category_refresh_failed or top_scheduler_failed:
         raise SystemExit(1)
 
 

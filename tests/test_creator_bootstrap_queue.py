@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -33,7 +33,10 @@ def test_pending_job_fetch_preserves_fifo_and_optionally_targets_pilot(monkeypat
 
     assert result == jobs
     query.select.assert_called_once_with("id,creator_id,source,retry_count,job_type,input_query")
-    query.order.assert_called_once_with("created_at", desc=False)
+    assert query.order.call_args_list == [
+        call("top_creator_priority", desc=True),
+        call("created_at", desc=False),
+    ]
     query.limit.assert_called_once_with(1)
     query.eq.assert_any_call("status", "pending")
     ready_filter = f"next_retry_at.is.null,next_retry_at.lte.{fixed_now.isoformat()}"
@@ -466,6 +469,191 @@ def test_bootstrap_shared_scheduler_replaces_legacy_passes(monkeypatch, preview,
         {"p_limit": 700, "p_min_subscribers": 0, "p_max_queue": 10000, "p_dry_run": preview},
     )
     legacy.assert_not_called()
+
+
+@pytest.mark.parametrize("preview", [False, True])
+def test_top_100_scheduler_runs_before_bulk_and_reports_freshness(monkeypatch, preview, caplog):
+    client = MagicMock()
+
+    def rpc(name, params=None):
+        response = MagicMock()
+        if name == "enqueue_top_creator_syncs":
+            response.execute.return_value = SimpleNamespace(
+                data=[
+                    {
+                        "top_count": 100,
+                        "overdue_48h": 3,
+                        "never_synced": 0,
+                        "promoted": 2,
+                        "enqueued": 1,
+                        "enqueued_incomplete": 0,
+                        "dry_run": preview,
+                    }
+                ]
+            )
+        else:
+            response.execute.return_value = SimpleNamespace(data=[])
+        return response
+
+    client.rpc.side_effect = rpc
+    monkeypatch.setattr(bootstrap, "init_supabase", lambda: client)
+    monkeypatch.setattr(
+        bootstrap.sys,
+        "argv",
+        ["bootstrap", "--priority-batch", "700", "--top-100", "--no-stats", "--no-categories"]
+        + (["--priority-preview"] if preview else []),
+    )
+
+    bootstrap.main()
+
+    assert client.rpc.call_args_list == [
+        call("enqueue_top_creator_syncs", {"p_dry_run": preview}),
+        call(
+            "enqueue_creator_syncs",
+            {
+                "p_limit": 700,
+                "p_min_subscribers": 0,
+                "p_max_queue": 10000,
+                "p_dry_run": preview,
+            },
+        ),
+    ]
+    assert "Top-100 freshness exceeds 48 hours" in caplog.text
+
+
+def test_top_100_scheduler_requires_shared_scheduler(monkeypatch):
+    monkeypatch.setattr(bootstrap.sys, "argv", ["bootstrap", "--top-100"])
+    with pytest.raises(SystemExit):
+        bootstrap._parse_args()
+
+
+@pytest.mark.parametrize("top_result", ["missing", "error", "network", "invalid_counts"])
+def test_top_100_scheduler_failure_still_admits_bulk(monkeypatch, top_result, caplog):
+    client = MagicMock()
+    caplog.set_level("INFO", logger="vv_bootstrap")
+
+    def rpc(name, params=None):
+        response = MagicMock()
+        if name == "enqueue_top_creator_syncs" and top_result == "error":
+            response.execute.side_effect = RuntimeError("top scheduler unavailable")
+        elif name == "enqueue_top_creator_syncs" and top_result == "network":
+            response.execute.side_effect = bootstrap.httpx.ConnectError("connection lost")
+        elif name == "enqueue_top_creator_syncs" and top_result == "invalid_counts":
+            response.execute.return_value = SimpleNamespace(
+                data=[{"enqueued": 1, "enqueued_incomplete": 2, "dry_run": False}]
+            )
+        elif name == "enqueue_creator_syncs":
+            response.execute.return_value = SimpleNamespace(
+                data=[{"bucket": "3_stale", "selected": 7}]
+            )
+        else:
+            response.execute.return_value = SimpleNamespace(data=[])
+        return response
+
+    client.rpc.side_effect = rpc
+    monkeypatch.setattr(bootstrap, "init_supabase", lambda: client)
+    monkeypatch.setattr(
+        bootstrap.sys,
+        "argv",
+        ["bootstrap", "--priority-batch", "700", "--top-100", "--no-stats", "--no-categories"],
+    )
+    with pytest.raises(SystemExit) as exc_info:
+        bootstrap.main()
+    assert exc_info.value.code == 1
+    assert [entry.args[0] for entry in client.rpc.call_args_list] == [
+        "enqueue_top_creator_syncs",
+        "enqueue_creator_syncs",
+    ]
+    assert "may have committed" in caplog.text
+    assert "7 total creators queued" in caplog.text
+
+
+def test_unknown_top_100_outcome_is_not_reported_as_no_admission(monkeypatch, caplog):
+    client = MagicMock()
+
+    def rpc(name, params=None):
+        response = MagicMock()
+        if name == "enqueue_top_creator_syncs":
+            response.execute.side_effect = bootstrap.httpx.ConnectError("connection lost")
+        elif name == "get_creator_recovery_health":
+            response.execute.return_value = SimpleNamespace(
+                data=[{"overdue_incomplete": 1, "exhausted_partial": 0}]
+            )
+        else:
+            response.execute.return_value = SimpleNamespace(data=[])
+        return response
+
+    client.rpc.side_effect = rpc
+    monkeypatch.setattr(bootstrap, "init_supabase", lambda: client)
+    monkeypatch.setattr(
+        bootstrap.sys,
+        "argv",
+        [
+            "bootstrap",
+            "--priority-batch",
+            "700",
+            "--top-100",
+            "--check-recovery-health",
+            "--no-stats",
+            "--no-categories",
+        ],
+    )
+    with pytest.raises(SystemExit) as exc_info:
+        bootstrap.main()
+    assert exc_info.value.code == 1
+    assert "top-100 outcome is unknown" in caplog.text
+    assert "no incomplete jobs were admitted" not in caplog.text
+
+
+@pytest.mark.parametrize("incomplete,should_fail", [(1, False), (0, True)])
+def test_top_100_counts_only_new_incomplete_admissions(
+    monkeypatch, incomplete, should_fail, caplog
+):
+    client = MagicMock()
+
+    def rpc(name, params=None):
+        response = MagicMock()
+        if name == "enqueue_top_creator_syncs":
+            data = [
+                {
+                    "top_count": 100,
+                    "overdue_48h": 1,
+                    "never_synced": 0,
+                    "promoted": 2,
+                    "enqueued": 1,
+                    "enqueued_incomplete": incomplete,
+                    "dry_run": False,
+                }
+            ]
+        elif name == "get_creator_recovery_health":
+            data = [{"overdue_incomplete": 1, "exhausted_partial": 0}]
+        else:
+            data = []
+        response.execute.return_value = SimpleNamespace(data=data)
+        return response
+
+    client.rpc.side_effect = rpc
+    monkeypatch.setattr(bootstrap, "init_supabase", lambda: client)
+    monkeypatch.setattr(
+        bootstrap.sys,
+        "argv",
+        [
+            "bootstrap",
+            "--priority-batch",
+            "700",
+            "--top-100",
+            "--check-recovery-health",
+            "--no-stats",
+            "--no-categories",
+        ],
+    )
+    if should_fail:
+        with pytest.raises(SystemExit) as exc_info:
+            bootstrap.main()
+        assert exc_info.value.code == 1
+    else:
+        bootstrap.main()
+        assert "Recovery health remains overdue" in caplog.text
 
 
 def test_priority_preview_skips_persistent_maintenance(monkeypatch):

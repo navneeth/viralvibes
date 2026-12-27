@@ -58,6 +58,7 @@ jobs:
 
           python -m worker.bootstrap_creators \
             --priority-batch "${BOOTSTRAP_PRIORITY_BATCH}" \
+            --top-100 \
             --check-recovery-health
 
           echo ""

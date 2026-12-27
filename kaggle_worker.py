@@ -7,7 +7,7 @@ USAGE — run this entire cell once:
 
 Or equivalently:
     import kaggle_worker
-    await kaggle_worker.run(max_jobs=6000)
+    await kaggle_worker.run(max_jobs=8000)
 
 WHY THIS EXISTS
 ───────────────
@@ -389,7 +389,7 @@ class KeyPool:
 
 
 # ── Kaggle-specific loop config ───────────────────────────────────────────────
-_DEFAULT_MAX_JOBS = 5000
+_DEFAULT_MAX_JOBS = 8000
 # Stop after 5 consecutive empty polls instead of 3 — prevents premature exit
 # during burst gaps where the queue drains briefly between job submissions.
 _DEFAULT_MAX_EMPTY_POLLS = 5
@@ -982,4 +982,4 @@ async def run(
 
 # ── Notebook convenience: run directly with %run kaggle_worker.py ─────────────
 if __name__ == "__main__":
-    asyncio.run(run(max_jobs=6000))
+    asyncio.run(run(max_jobs=8000))
