@@ -159,7 +159,10 @@ pagination. This release does not change language/category ranking policy.
    ```
 
    For the top-100 lane, apply 118, then run 119 alone in psql autocommit and
-   verify its index is ready and valid, then apply 120. Deploy all updated
+   verify its index is ready and valid, then apply the current 120. If an earlier
+   version of 120 was already applied, reapply the current version before
+   deploying bootstrap; it replaces the RPC to report incomplete admissions.
+   Deploy all updated
    workers and both bootstrap workflows only after these migrations. Preview
    and measure the latency of `SELECT * FROM public.enqueue_top_creator_syncs(true);`
    before dispatch. After dispatch, inspect the top-100 scheduler log for

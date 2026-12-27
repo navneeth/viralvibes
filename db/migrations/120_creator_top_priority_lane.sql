@@ -1,9 +1,10 @@
 BEGIN;
 
-CREATE OR REPLACE FUNCTION public.enqueue_top_creator_syncs(p_dry_run boolean DEFAULT true)
+DROP FUNCTION IF EXISTS public.enqueue_top_creator_syncs(boolean);
+CREATE FUNCTION public.enqueue_top_creator_syncs(p_dry_run boolean DEFAULT true)
 RETURNS TABLE (
     top_count bigint, overdue_48h bigint, never_synced bigint,
-    promoted bigint, enqueued bigint, dry_run boolean
+    promoted bigint, enqueued bigint, enqueued_incomplete bigint, dry_run boolean
 )
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
@@ -12,6 +13,7 @@ DECLARE
     v_active bigint;
     v_promoted bigint := 0;
     v_enqueued bigint := 0;
+    v_enqueued_incomplete bigint := 0;
 BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended('public.enqueue_creator_syncs', 0));
 
@@ -28,7 +30,7 @@ BEGIN
         ORDER BY creator.current_subscribers DESC, creator.id
         LIMIT 100
     )
-    SELECT creator.id, creator.last_synced_at, creator.current_subscribers,
+    SELECT creator.id, creator.last_synced_at, creator.current_subscribers, creator.sync_status,
            (
                (creator.last_synced_at IS NULL OR creator.last_synced_at <=
                    statement_timestamp() - CASE
@@ -96,16 +98,18 @@ BEGIN
             ORDER BY top.last_synced_at ASC NULLS FIRST, top.current_subscribers DESC, top.id
             LIMIT GREATEST(10100 - v_active, 0)
             ON CONFLICT DO NOTHING
-            RETURNING id
+            RETURNING creator_id
         )
-        SELECT count(*) INTO v_enqueued FROM inserted;
+        SELECT count(*), count(*) FILTER (WHERE top.sync_status IN ('pending', 'synced_partial'))
+        INTO v_enqueued, v_enqueued_incomplete
+        FROM inserted JOIN pg_temp._top_creator_lane AS top ON top.id = inserted.creator_id;
     END IF;
 
     RETURN QUERY
     SELECT count(*)::bigint,
            count(*) FILTER (WHERE top.last_synced_at <= statement_timestamp() - interval '48 hours')::bigint,
            count(*) FILTER (WHERE top.last_synced_at IS NULL)::bigint,
-           v_promoted, v_enqueued, p_dry_run IS DISTINCT FROM false
+           v_promoted, v_enqueued, v_enqueued_incomplete, p_dry_run IS DISTINCT FROM false
     FROM pg_temp._top_creator_lane AS top;
 END;
 $$;
