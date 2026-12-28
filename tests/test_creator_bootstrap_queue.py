@@ -345,6 +345,7 @@ def test_bootstrap_passes_initialized_client_to_queue_helpers(
         "refresh_creator_sync_coverage",
         lambda **kwargs: coverage_calls.append(kwargs) or False,
     )
+    monkeypatch.setattr(bootstrap, "_refresh_creator_freshness_slo", lambda _client: None)
     monkeypatch.setattr(
         bootstrap,
         "refresh_hero_stats_cache",
@@ -664,6 +665,7 @@ def test_priority_preview_skips_persistent_maintenance(monkeypatch):
     monkeypatch.setattr(bootstrap, "refresh_category_stats_cache", maintenance)
     monkeypatch.setattr(bootstrap, "refresh_hero_stats_cache", maintenance)
     monkeypatch.setattr(bootstrap, "refresh_creator_sync_coverage", maintenance)
+    monkeypatch.setattr(bootstrap, "_refresh_creator_freshness_slo", maintenance)
     monkeypatch.setattr(bootstrap, "refresh_total_categories", maintenance)
     monkeypatch.setattr(
         bootstrap.sys,
@@ -687,6 +689,7 @@ def test_no_category_stats_skips_only_category_refresh(monkeypatch):
     monkeypatch.setattr(bootstrap, "refresh_category_stats_cache", category_refresh)
     monkeypatch.setattr(bootstrap, "refresh_hero_stats_cache", hero_refresh)
     monkeypatch.setattr(bootstrap, "refresh_creator_sync_coverage", coverage_refresh)
+    monkeypatch.setattr(bootstrap, "_refresh_creator_freshness_slo", lambda _client: None)
     monkeypatch.setattr(
         bootstrap.sys,
         "argv",
@@ -704,6 +707,44 @@ def test_no_category_stats_skips_only_category_refresh(monkeypatch):
     category_refresh.assert_not_called()
     hero_refresh.assert_called_once_with()
     coverage_refresh.assert_called_once_with(client=client)
+
+
+def test_freshness_snapshot_refresh_requires_confirmed_result():
+    client = MagicMock()
+    client.rpc.return_value.execute.return_value.data = True
+    bootstrap._refresh_creator_freshness_slo(client)
+    client.rpc.assert_called_once_with("refresh_creator_freshness_slo")
+
+    client.rpc.return_value.execute.return_value.data = False
+    with pytest.raises(RuntimeError, match="not refreshed"):
+        bootstrap._refresh_creator_freshness_slo(client)
+
+
+def test_freshness_snapshot_failure_reports_after_other_maintenance(monkeypatch, caplog):
+    client = MagicMock()
+    client.rpc.return_value.execute.return_value.data = []
+    monkeypatch.setattr(bootstrap, "init_supabase", lambda: client)
+    monkeypatch.setattr(bootstrap, "terminal_creator_auto_archive_enabled", lambda: False)
+    monkeypatch.setattr(
+        bootstrap, "refresh_hero_stats_cache", lambda: {"success": True, "materialized_views": []}
+    )
+    monkeypatch.setattr(bootstrap, "refresh_creator_sync_coverage", lambda **_kwargs: True)
+    monkeypatch.setattr(
+        bootstrap, "_refresh_creator_freshness_slo", MagicMock(side_effect=RuntimeError("failed"))
+    )
+    category_refresh = MagicMock()
+    monkeypatch.setattr(bootstrap, "refresh_total_categories", category_refresh)
+    monkeypatch.setattr(
+        bootstrap.sys,
+        "argv",
+        ["bootstrap", "--priority-batch", "700", "--no-category-stats"],
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        bootstrap.main()
+    assert exc_info.value.code == 1
+    category_refresh.assert_called_once()
+    assert "Creator freshness SLO refresh failed" in caplog.text
 
 
 def test_bootstrap_recovery_health_flag_requires_priority_scheduler(monkeypatch):
@@ -817,6 +858,7 @@ def test_bootstrap_reports_category_failure_after_queueing_and_other_maintenance
     monkeypatch.setattr(
         bootstrap, "refresh_creator_sync_coverage", lambda **_kwargs: events.append("coverage")
     )
+    monkeypatch.setattr(bootstrap, "_refresh_creator_freshness_slo", lambda _client: None)
     monkeypatch.setattr(bootstrap, "refresh_total_categories", lambda: events.append("categories"))
     monkeypatch.setattr(
         bootstrap.sys,

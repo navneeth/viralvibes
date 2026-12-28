@@ -11,8 +11,16 @@ from constants import (
     CREATOR_SYNC_READY_WARNING_HOURS,
     CREATOR_SYNC_STALL_HOURS,
 )
-from routes.admin import _fetch_availability_health, _fetch_creator_sync_health
-from views.admin import _AvailabilityDoctorSection, _CreatorSyncHealthSection
+from routes.admin import (
+    _fetch_availability_health,
+    _fetch_creator_freshness_slo,
+    _fetch_creator_sync_health,
+)
+from views.admin import (
+    _AvailabilityDoctorSection,
+    _CreatorFreshnessSLOSection,
+    _CreatorSyncHealthSection,
+)
 
 
 NOW = datetime(2026, 10, 26, 12, tzinfo=timezone.utc)
@@ -52,6 +60,87 @@ def _render(data):
         if len(row) == 2 and all(child.tag == "span" for child in row)
     }
     return " ".join(root.itertext()), rows
+
+
+def _slo_row(**changes):
+    return {
+        "sampled_at": _ago(1),
+        "top_population": 100,
+        "top_fresh_48h": 99,
+        "population_10k": 10000,
+        "fresh_10k_30d": 9000,
+    } | changes
+
+
+def _fetch_slo(rows):
+    client = MagicMock()
+    query = client.table.return_value.select.return_value.eq.return_value
+    query.execute.return_value.data = rows
+    return _fetch_creator_freshness_slo(client, NOW)
+
+
+def test_freshness_slo_reads_snapshot_and_renders_exact_thresholds():
+    data = _fetch_slo([_slo_row()])
+    assert data["creator_freshness_slo"]["age_secs"] == 3600
+    text = " ".join(fromstring(str(_CreatorFreshnessSLOSection(data))).itertext())
+    assert "99 / 100 — Below target" in text
+    assert "9,000 / 10,000 (90.00%) — On target" in text
+    assert "Seven-day sustained performance is not measured" in text
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ({"top_fresh_48h": 100, "fresh_10k_30d": 8999}, "8,999 / 10,000 (89.99%) — Below target"),
+        (
+            {"population_10k": 1000000, "fresh_10k_30d": 899999},
+            "899,999 / 1,000,000 (89.99%) — Below target",
+        ),
+        ({"top_fresh_48h": 100}, "100 / 100 — On target"),
+        ({"top_population": 99, "top_fresh_48h": 99}, "99 / 99 — Unavailable"),
+        ({"population_10k": 0, "fresh_10k_30d": 0}, "0 / 0 — Unavailable"),
+        ({"sampled_at": _ago(13)}, "stale; status unavailable"),
+    ],
+)
+def test_freshness_slo_does_not_infer_health_from_stale_or_incomplete_data(changes, expected):
+    data = _fetch_slo([_slo_row(**changes)])
+    text = " ".join(fromstring(str(_CreatorFreshnessSLOSection(data))).itertext())
+    assert expected in text
+    if "sampled_at" in changes:
+        assert "On target" not in text
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [],
+        [_slo_row(), _slo_row()],
+        [_slo_row(sampled_at="invalid")],
+        [_slo_row(sampled_at=(NOW + timedelta(hours=1)).isoformat())],
+        [_slo_row(top_fresh_48h=101)],
+        [_slo_row(fresh_10k_30d=True)],
+        [_slo_row(population_10k=-1)],
+    ],
+)
+def test_invalid_or_missing_freshness_slo_is_unavailable(rows):
+    data = _fetch_slo(rows)
+    assert data["creator_freshness_slo"] is None
+    assert "Unavailable" in str(_CreatorFreshnessSLOSection(data))
+
+
+def test_freshness_slo_read_failure_is_unavailable():
+    client = MagicMock()
+    client.table.return_value.select.return_value.eq.return_value.execute.side_effect = (
+        RuntimeError("database unavailable")
+    )
+    assert _fetch_creator_freshness_slo(client, NOW)["creator_freshness_slo"] is None
+
+
+def test_missing_freshness_snapshot_still_shows_targets():
+    text = " ".join(fromstring(str(_CreatorFreshnessSLOSection({}))).itertext())
+    assert "Top 100 within 48h (target: 100%)" in text
+    assert "10k+ within 30d (target: 90%)" in text
+    assert "Unavailable" in text
 
 
 def test_availability_doctor_section_shows_counts_and_delayed_queue_gate():

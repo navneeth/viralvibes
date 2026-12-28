@@ -49,6 +49,40 @@ done
 
 ## Current Migrations
 
+### Creator Freshness SLO Dashboard (121)
+
+Apply [121_creator_freshness_slo.sql](121_creator_freshness_slo.sql) before
+deploying the admin dashboard and bootstrap changes. It creates a service-role-only
+snapshot and refresh RPC; it does not enqueue jobs. Scheduled bootstrap refreshes
+the snapshot outside dashboard requests. A failed refresh is logged and fails the
+bootstrap after its other maintenance; the dashboard reports an absent, invalid,
+or older-than-12-hour snapshot as unavailable.
+
+The internal best-effort objectives are: all eligible top-100 creators synced
+within 48 hours, and at least 90% of eligible creators with 10,000 or more
+subscribers synced within 30 days. Eligible means non-archived, not unavailable
+or invalid, and a valid YouTube channel ID; the top 100 also require a positive
+subscriber count and are ordered by subscriber count then ID. Never-synced and
+future-dated rows are not fresh. These are timestamp-based snapshot measures,
+not proof that every field was refreshed or that targets held for seven days.
+Other channels below 10,000 subscribers have no cadence target.
+
+Test on a disposable database before rollout and measure the refresh time and
+query plan against production-scale data. After applying the migration, the first
+scheduled bootstrap populates the card; until then it shows Unavailable.
+
+```sql
+SELECT public.refresh_creator_freshness_slo();
+SELECT * FROM public.creator_freshness_slo_snapshot;
+```
+
+The first statement writes the snapshot; run it only when an immediate census is
+desired. To test the migration on an empty disposable database:
+
+```bash
+psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/tests/creator_freshness_slo.sql
+```
+
 ### Terminal Archival Timeout (092-093)
 
 Migration 092 adds an ordered partial failed-job index. Run its concurrent index

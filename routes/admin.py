@@ -142,6 +142,47 @@ def _count_creators(sc, *, status: str | None = None, extra_filters=None) -> int
     return _count(sc, "creators", _f)
 
 
+def _fetch_creator_freshness_slo(sc, now: datetime | None = None) -> dict:
+    """Read the background census without running a large scan on page load."""
+    data = {"creator_freshness_slo": None}
+    try:
+        response = _db_execute_readonly(
+            lambda: (
+                sc.table("creator_freshness_slo_snapshot")
+                .select("sampled_at,top_population,top_fresh_48h,population_10k,fresh_10k_30d")
+                .eq("singleton", True)
+                .execute()
+            )
+        )
+        rows = response.data or []
+        if not rows:
+            return data
+        if len(rows) != 1 or not isinstance(rows[0], dict):
+            raise ValueError("Freshness SLO snapshot returned invalid rows")
+        row = rows[0]
+        now = now or datetime.now(timezone.utc)  # noqa: UP017
+        sampled_at = parse_iso_utc(row.get("sampled_at"))
+        if sampled_at is None or sampled_at > now:
+            raise ValueError("Freshness SLO snapshot has an invalid timestamp")
+        keys = ("top_population", "top_fresh_48h", "population_10k", "fresh_10k_30d")
+        for key in keys:
+            if type(row.get(key)) is not int or row[key] < 0:
+                raise ValueError(f"Freshness SLO snapshot has an invalid {key}")
+        if (
+            row["top_population"] > 100
+            or row["top_fresh_48h"] > row["top_population"]
+            or row["fresh_10k_30d"] > row["population_10k"]
+        ):
+            raise ValueError("Freshness SLO snapshot counts are inconsistent")
+        data["creator_freshness_slo"] = {
+            **row,
+            "age_secs": int((now - sampled_at).total_seconds()),
+        }
+    except Exception:
+        logger.exception("[Admin] Creator freshness SLO snapshot query failed")
+    return data
+
+
 def _fetch_creator_sync_health(sc, now: datetime) -> dict:
     """Read live queue metrics and an independently refreshed coverage snapshot."""
     data = {
@@ -335,6 +376,7 @@ def _fetch_admin_data() -> dict:
         "creator_sync_unqueued_stale": None,
         "creator_sync_oldest_unqueued_secs": None,
         "creator_sync_last_success_secs": None,
+        "creator_freshness_slo": None,
         "failed_quota": 0,
         "failed_invalid": 0,
         "failed_other": 0,
@@ -379,6 +421,7 @@ def _fetch_admin_data() -> dict:
 
     # ── Creator sync health ───────────────────────────────────────────────────
     data.update(_fetch_creator_sync_health(sc, now))
+    data.update(_fetch_creator_freshness_slo(sc))
     data.update(_fetch_availability_health(sc, now))
 
     # ── Creator inventory ──────────────────────────────────────────────────────
