@@ -1,0 +1,40 @@
+name: Category Stats Canary
+
+on:
+  workflow_dispatch:
+    inputs:
+      category:
+        description: Category to measure (one read-only request)
+        type: choice
+        required: true
+        default: Trailers
+        options:
+          - Trailers
+          - Nonprofits & Activism
+
+permissions:
+  contents: read
+
+concurrency:
+  group: category-stats-canary
+  cancel-in-progress: false
+
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      SUPABASE_TIMEOUT_S: "90"
+      CATEGORY: ${{ inputs.category }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: '.python-version'
+          cache: 'pip'
+      - name: Install dependencies
+        run: pip install -r requirements-backend.txt
+      - name: Measure one category without updating the cache
+        run: python -m worker.category_stats_canary --category "$CATEGORY"

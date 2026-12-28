@@ -2,6 +2,18 @@
 
 Sequential SQL migrations for the ViralVibes database schema.
 
+## Category statistics canary
+
+The manually dispatched **Category Stats Canary** workflow measures one approved
+small category through the worker's service-key API client. It makes one RPC
+without retries or cache writes and reports the category, creator count, and
+elapsed request time. Run it off-peak and monitor database load; a read-only
+request can still be expensive. Avoid overlapping bootstrap maintenance.
+Failure or timeout does not establish that the server stopped immediately.
+Do not retry until database activity is checked.
+The canary does not change the weekly refresh, fix stale cache entries, or
+prove that larger categories will finish within the API statement timeout.
+
 ## Rising Stars Completed Growth RPC (115)
 
 Apply migration 115 after migration 114 and before deploying the matching
