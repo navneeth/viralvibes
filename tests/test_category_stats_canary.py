@@ -24,7 +24,7 @@ def _stats():
     }
 
 
-@pytest.mark.parametrize("category", ["Trailers", "News & Politics"])
+@pytest.mark.parametrize("category", ["Trailers", "News & Politics", "Film & Animation"])
 def test_canary_runs_one_read_only_request(caplog, category):
     client = MagicMock()
     client.rpc.return_value.execute.return_value = SimpleNamespace(data=_stats())

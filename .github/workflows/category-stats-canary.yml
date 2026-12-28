@@ -12,6 +12,7 @@ on:
           - Trailers
           - Nonprofits & Activism
           - News & Politics
+          - Film & Animation
 
 permissions:
   contents: read

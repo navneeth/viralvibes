@@ -7,7 +7,7 @@ import time
 
 from supabase import Client
 
-CANARY_CATEGORIES = ("Trailers", "Nonprofits & Activism", "News & Politics")
+CANARY_CATEGORIES = ("Trailers", "Nonprofits & Activism", "News & Politics", "Film & Animation")
 logger = logging.getLogger("vv_category_stats_canary")
 
 
