@@ -15,6 +15,7 @@ on:
           - Film & Animation
           - Travel & Events
           - Howto & Style
+          - Education
 
 permissions:
   contents: read
