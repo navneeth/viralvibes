@@ -25,7 +25,8 @@ def _stats():
 
 
 @pytest.mark.parametrize(
-    "category", ["Trailers", "News & Politics", "Film & Animation", "Travel & Events"]
+    "category",
+    ["Trailers", "News & Politics", "Film & Animation", "Travel & Events", "Howto & Style"],
 )
 def test_canary_runs_one_read_only_request(caplog, category):
     client = MagicMock()
