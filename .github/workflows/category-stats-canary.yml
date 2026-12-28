@@ -13,6 +13,7 @@ on:
           - Nonprofits & Activism
           - News & Politics
           - Film & Animation
+          - Travel & Events
 
 permissions:
   contents: read
