@@ -382,11 +382,6 @@ def main() -> None:
     elif not args.no_stats:
         logger.info("── Refreshing creator sync coverage snapshot")
         refresh_creator_sync_coverage(client=client)
-        try:
-            _refresh_creator_freshness_slo(client)
-        except Exception:
-            freshness_refresh_failed = True
-            logger.exception("Creator freshness SLO refresh failed; retaining previous snapshot")
 
     # ── 6. Recount total_categories (slow jsonb scan, run infrequently) ───────
     # Separated from Pass 5 because the jsonb unnest over topic_categories
@@ -401,6 +396,13 @@ def main() -> None:
         logger.info(f"   total_categories: {count}")
     else:
         logger.info("── Pass 6: total_categories skipped (--no-categories)")
+
+    if not args.priority_preview and not args.no_stats:
+        try:
+            _refresh_creator_freshness_slo(client)
+        except Exception:
+            freshness_refresh_failed = True
+            logger.exception("Creator freshness SLO refresh failed; retaining previous snapshot")
 
     logger.info(f"✅ Bootstrap complete — {total_queued} total creators queued")
     if exhausted_partial:

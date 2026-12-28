@@ -729,11 +729,15 @@ def test_freshness_snapshot_failure_reports_after_other_maintenance(monkeypatch,
         bootstrap, "refresh_hero_stats_cache", lambda: {"success": True, "materialized_views": []}
     )
     monkeypatch.setattr(bootstrap, "refresh_creator_sync_coverage", lambda **_kwargs: True)
-    monkeypatch.setattr(
-        bootstrap, "_refresh_creator_freshness_slo", MagicMock(side_effect=RuntimeError("failed"))
-    )
-    category_refresh = MagicMock()
+    events = []
+    category_refresh = MagicMock(side_effect=lambda: events.append("categories"))
     monkeypatch.setattr(bootstrap, "refresh_total_categories", category_refresh)
+
+    def fail_freshness_refresh(_client):
+        events.append("freshness")
+        raise RuntimeError("failed")
+
+    monkeypatch.setattr(bootstrap, "_refresh_creator_freshness_slo", fail_freshness_refresh)
     monkeypatch.setattr(
         bootstrap.sys,
         "argv",
@@ -744,6 +748,7 @@ def test_freshness_snapshot_failure_reports_after_other_maintenance(monkeypatch,
         bootstrap.main()
     assert exc_info.value.code == 1
     category_refresh.assert_called_once()
+    assert events == ["categories", "freshness"]
     assert "Creator freshness SLO refresh failed" in caplog.text
 
 
