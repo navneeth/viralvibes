@@ -15,6 +15,7 @@ CANARY_CATEGORIES = (
     "Travel & Events",
     "Howto & Style",
     "Education",
+    "Entertainment",
 )
 logger = logging.getLogger("vv_category_stats_canary")
 

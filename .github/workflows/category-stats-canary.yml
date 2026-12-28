@@ -16,6 +16,7 @@ on:
           - Travel & Events
           - Howto & Style
           - Education
+          - Entertainment
 
 permissions:
   contents: read

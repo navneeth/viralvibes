@@ -33,6 +33,7 @@ def _stats():
         "Travel & Events",
         "Howto & Style",
         "Education",
+        "Entertainment",
     ],
 )
 def test_canary_runs_one_read_only_request(caplog, category):
