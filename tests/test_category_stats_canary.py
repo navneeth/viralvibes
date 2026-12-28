@@ -24,14 +24,15 @@ def _stats():
     }
 
 
-def test_canary_runs_one_read_only_request(caplog):
+@pytest.mark.parametrize("category", ["Trailers", "News & Politics"])
+def test_canary_runs_one_read_only_request(caplog, category):
     client = MagicMock()
     client.rpc.return_value.execute.return_value = SimpleNamespace(data=_stats())
 
     with caplog.at_level("INFO", logger="vv_category_stats_canary"):
-        run_canary(client, "Trailers")
+        run_canary(client, category)
 
-    client.rpc.assert_called_once_with("get_category_box_stats", {"p_category": "Trailers"})
+    client.rpc.assert_called_once_with("get_category_box_stats", {"p_category": category})
     client.rpc.return_value.execute.assert_called_once_with()
     client.table.assert_not_called()
     assert "2 creators" in caplog.text

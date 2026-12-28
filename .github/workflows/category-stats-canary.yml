@@ -11,6 +11,7 @@ on:
         options:
           - Trailers
           - Nonprofits & Activism
+          - News & Politics
 
 permissions:
   contents: read
