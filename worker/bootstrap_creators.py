@@ -54,6 +54,13 @@ setup_logging()
 logger = logging.getLogger("vv_bootstrap")
 
 
+def _refresh_creator_freshness_slo(client) -> None:
+    response = client.rpc("refresh_creator_freshness_slo").execute()
+    if response.data is not True:
+        raise RuntimeError("Freshness snapshot was not refreshed")
+    logger.info("Creator freshness SLO snapshot refreshed")
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Queue never-synced and stale creators for the creator worker.",
@@ -209,6 +216,7 @@ def main() -> None:
     exhausted_partial = 0
     category_refresh_failed = False
     top_scheduler_failed = False
+    freshness_refresh_failed = False
 
     if not args.priority_preview and terminal_creator_auto_archive_enabled():
         archived = archive_permanently_failed_creators()
@@ -389,6 +397,13 @@ def main() -> None:
     else:
         logger.info("── Pass 6: total_categories skipped (--no-categories)")
 
+    if not args.priority_preview and not args.no_stats:
+        try:
+            _refresh_creator_freshness_slo(client)
+        except Exception:
+            freshness_refresh_failed = True
+            logger.exception("Creator freshness SLO refresh failed; retaining previous snapshot")
+
     logger.info(f"✅ Bootstrap complete — {total_queued} total creators queued")
     if exhausted_partial:
         raise SystemExit(1)
@@ -412,7 +427,7 @@ def main() -> None:
                 overdue_incomplete,
             )
         raise SystemExit(1)
-    if category_refresh_failed or top_scheduler_failed:
+    if category_refresh_failed or top_scheduler_failed or freshness_refresh_failed:
         raise SystemExit(1)
 
 

@@ -419,6 +419,77 @@ def _QueueSection(data: dict) -> Div:
     )
 
 
+def _CreatorFreshnessSLOSection(data: dict) -> Div:
+    snapshot = data.get("creator_freshness_slo")
+    if snapshot is None:
+        return Card(
+            H3("Creator Freshness SLO", cls="text-sm font-mono uppercase tracking-widest"),
+            P("Unavailable: freshness snapshot has not been collected or could not be read."),
+            _KVRow("Top 100 within 48h (target: 100%)", "Unavailable"),
+            _KVRow("10k+ within 30d (target: 90%)", "Unavailable"),
+            P(
+                "Internal best-effort targets; seven-day sustained performance is not measured.",
+                cls="text-xs text-muted-foreground mt-3",
+            ),
+            body_cls="p-5",
+            cls="mb-6 border-l-4 border-gray-300",
+        )
+
+    stale = snapshot["age_secs"] > 12 * 3600
+    top_total = snapshot["top_population"]
+    top_fresh = snapshot["top_fresh_48h"]
+    total = snapshot["population_10k"]
+    fresh = snapshot["fresh_10k_30d"]
+    top_status = (
+        "Unavailable"
+        if stale or top_total != 100
+        else "On target" if top_fresh == 100 else "Below target"
+    )
+    catalog_status = (
+        "Unavailable"
+        if stale or total == 0
+        else "On target" if fresh * 10 >= total * 9 else "Below target"
+    )
+    catalog_value = f"{fresh:,} / {total:,}"
+    if total:
+        percent_hundredths = fresh * 10000 // total
+        catalog_value += f" ({percent_hundredths // 100}.{percent_hundredths % 100:02d}%)"
+    return Card(
+        H3("Creator Freshness SLO", cls="text-sm font-mono uppercase tracking-widest mb-2"),
+        P(
+            "Internal best-effort targets, not a contractual guarantee. Results are as of the snapshot.",
+            cls="text-sm text-muted-foreground mb-3",
+        ),
+        P(
+            "Eligible channels are non-archived, not invalid or unavailable, and have a valid "
+            "channel ID. Ranking and tiers use stored subscriber counts.",
+            cls="text-xs text-muted-foreground mb-3",
+        ),
+        _KVRow(
+            "Top 100 within 48h (target: 100%)",
+            f"{top_fresh} / {top_total} — {top_status}",
+            warn=top_status == "Below target",
+        ),
+        _KVRow(
+            "10k+ within 30d (target: 90%)",
+            f"{catalog_value} — {catalog_status}",
+            warn=catalog_status == "Below target",
+        ),
+        _KVRow(
+            "Snapshot age",
+            _fmt_ago(snapshot["age_secs"]) + (" (stale; status unavailable)" if stale else ""),
+            warn=stale,
+        ),
+        P(
+            "Seven-day sustained performance is not measured. A sync timestamp does not guarantee "
+            "every statistic was refreshed successfully. Other channels below 10k have no target.",
+            cls="text-xs text-muted-foreground mt-3",
+        ),
+        body_cls="p-5",
+        cls="mb-6",
+    )
+
+
 def _CreatorSyncHealthSection(data: dict) -> Div:
     available = data.get("creator_sync_health_available", False)
     ready_jobs = data.get("creator_sync_ready_jobs")
@@ -901,6 +972,7 @@ def AdminPage(data: dict, refreshed_at: str = "") -> FT:
             _UsersSection(data),
             _RevenueSection(data),
             _QueueSection(data),
+            _CreatorFreshnessSLOSection(data),
             _CreatorSyncHealthSection(data),
             _AvailabilityDoctorSection(data),
             _InventorySection(data),
