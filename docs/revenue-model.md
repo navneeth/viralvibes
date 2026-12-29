@@ -7,6 +7,13 @@ It excludes sponsorships, affiliates, merchandise, memberships, and profit.
 Cards and profiles use the same `estimate_creator_ad_revenue` row adapter.
 Estimates are computed at render time; no migration or worker resync is needed.
 
+Profiles also show an annualized ad revenue range beneath the monthly range.
+Each raw monthly bound is multiplied by 12 before display formatting; compact
+rounded labels are not used as arithmetic inputs. This is an annualization of
+the same estimate, not verified yearly earnings or a forecast. Zero remains
+zero and unavailable ranges remain unavailable. Both periods share the same
+confidence, model version, exclusions, and methodology disclosure.
+
 The previous model assumed 6% of lifetime views arrived every month and added
 sponsorship/direct income to the headline. It reproduced MrBeast's displayed
 approximately $229 million/month without establishing actual monthly views.

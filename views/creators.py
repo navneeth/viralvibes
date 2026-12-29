@@ -542,7 +542,9 @@ def render_add_creator_status_result(
 # ============================================================================
 
 
-def render_favourite_button(creator_id: str, is_favourited: bool = False) -> Div:
+def render_favourite_button(
+    creator_id: str, is_favourited: bool = False, *, error: str | None = None
+) -> Div:
     """
     Heart-shaped toggle button for marking a creator as a favourite.
 
@@ -553,6 +555,7 @@ def render_favourite_button(creator_id: str, is_favourited: bool = False) -> Div
         creator_id:     UUID of the creator (used in the HTMX target URL).
         is_favourited:  Current state — True renders a filled/red heart,
                         False renders an outlined/grey heart.
+        error:          Optional persistence failure shown below the unchanged button.
 
     The wrapping ``div`` carries the ``id="fav-btn-{creator_id}"`` HTMX swap
     target and is ``inline-flex`` so it does not disrupt flex-row siblings.
@@ -586,8 +589,9 @@ def render_favourite_button(creator_id: str, is_favourited: bool = False) -> Div
             aria_label=aria_label,
             cls=btn_cls,
         ),
+        P(error, role="alert", cls="text-xs text-red-600 mt-1") if error else None,
         id=f"fav-btn-{creator_id}",
-        cls="inline-flex",  # size to content — behaves as an inline sibling in flex rows
+        cls="inline-flex flex-col items-start" if error else "inline-flex",
     )
 
 
@@ -2166,10 +2170,14 @@ def _format_ad_revenue(amount: float | None) -> str:
     return f"${format_number(round(amount))}" if amount is not None else "Unavailable"
 
 
-def _format_ad_revenue_range(estimate: RevenueEstimate) -> str:
+def _format_ad_revenue_range(estimate: RevenueEstimate, *, annualized: bool = False) -> str:
     if estimate.low_usd is None or estimate.high_usd is None:
         return "Unavailable"
-    return f"{_format_ad_revenue(estimate.low_usd)} - {_format_ad_revenue(estimate.high_usd)}"
+    months = 12 if annualized else 1
+    return (
+        f"{_format_ad_revenue(estimate.low_usd * months)} - "
+        f"{_format_ad_revenue(estimate.high_usd * months)}"
+    )
 
 
 def _earnings_methodology_link() -> A:
@@ -4667,6 +4675,21 @@ def render_creator_profile_page(
                     cls="text-sm font-bold text-emerald-600 dark:text-emerald-400",
                 ),
                 cls="mb-2 flex-wrap gap-x-3 gap-y-2",
+            ),
+            Div(
+                DivFullySpaced(
+                    Span("Est. Annual Ad Revenue Range", cls=_CLS_LABEL),
+                    Span(
+                        _format_ad_revenue_range(revenue_estimate, annualized=True),
+                        cls="text-sm font-semibold text-foreground tabular-nums",
+                    ),
+                    cls="flex-wrap gap-x-3 gap-y-1",
+                ),
+                P(
+                    "Monthly estimate x 12; not a forecast.",
+                    cls="text-xs text-muted-foreground mt-1",
+                ),
+                cls="border-t border-emerald-500/20 pt-3 mt-3",
             ),
             P(
                 "Ad revenue only; excludes sponsorships and merchandise. "

@@ -26,6 +26,14 @@ Content authors: see [Content Authoring](docs/content-authoring.md) for blog pos
 - 📱 Responsive design with modern UI components
 - 🔒 Secure newsletter signup with Supabase integration
 
+### Saving creators
+
+Signed-in users can save or unsave creators from profiles and comparisons.
+On comparisons, the header and Verdict controls update together without
+navigating away. Saved Creators (`/me/favourites`) reflects successful changes
+on the next visit; already-open tabs are not live-synchronized. Failed writes
+leave the displayed state unchanged and show an inline error.
+
 ## Technology Stack
 
 ### Frontend
