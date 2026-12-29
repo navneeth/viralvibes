@@ -88,6 +88,45 @@ def test_public_freshness_copy_describes_runs_not_per_channel_guarantees():
         assert "45 days" not in markup
 
 
+def test_annual_revenue_uses_raw_monthly_bounds_before_formatting(monkeypatch):
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from utils.revenue_model import RevenueProfile, estimate_monthly_ad_revenue
+    from views import creators as creator_views
+
+    estimate = replace(
+        estimate_monthly_ad_revenue(RevenueProfile()),
+        low_usd=83.34,
+        high_usd=166.66,
+    )
+    formatter = Mock(wraps=creator_views._format_ad_revenue)
+    monkeypatch.setattr(creator_views, "_format_ad_revenue", formatter)
+
+    assert creator_views._format_ad_revenue_range(estimate, annualized=True) == "$1.0K - $2.0K"
+    assert [call.args[0] for call in formatter.call_args_list] == pytest.approx([1000.08, 1999.92])
+
+
+@pytest.mark.parametrize(
+    "low,high,expected",
+    [
+        (0.0, 0.0, "$0 - $0"),
+        (None, None, "Unavailable"),
+        (None, 100.0, "Unavailable"),
+        (100.0, None, "Unavailable"),
+    ],
+)
+def test_annual_revenue_preserves_zero_and_unavailable_bounds(low, high, expected):
+    from dataclasses import replace
+
+    from utils.revenue_model import RevenueProfile, estimate_monthly_ad_revenue
+    from views.creators import _format_ad_revenue_range
+
+    estimate = replace(estimate_monthly_ad_revenue(RevenueProfile()), low_usd=low, high_usd=high)
+
+    assert _format_ad_revenue_range(estimate, annualized=True) == expected
+
+
 @pytest.mark.parametrize("last_synced", [None, "2026-12-08T06:08:04+00:00"])
 def test_profile_shows_actual_sync_age_and_rolling_policy(monkeypatch, last_synced):
     from fasthtml.common import to_xml
@@ -1292,14 +1331,27 @@ class TestCreatorProfile:
 
     def test_profile_displays_earnings_range_and_methodology_link(self, client, monkeypatch):
         from utils.revenue_model import estimate_creator_ad_revenue
-        from views.creators import _format_ad_revenue_range
+        from views.creators import _format_ad_revenue, _format_ad_revenue_range
 
         self._patch_profile_db(monkeypatch)
         response = client.get(f"/creator/{FAKE_CREATOR_UUID}")
-        expected_range = _format_ad_revenue_range(estimate_creator_ad_revenue(FAKE_CREATOR))
+        estimate = estimate_creator_ad_revenue(FAKE_CREATOR)
+        assert estimate.low_usd is not None and estimate.high_usd is not None
+        expected_range = _format_ad_revenue_range(estimate)
+        expected_annual_range = (
+            f"{_format_ad_revenue(estimate.low_usd * 12)} - "
+            f"{_format_ad_revenue(estimate.high_usd * 12)}"
+        )
 
         assert response.status_code == 200
         assert expected_range in response.text
+        assert "Est. Monthly Ad Revenue Range" in response.text
+        assert "Est. Annual Ad Revenue Range" in response.text
+        assert expected_annual_range in response.text
+        assert "Monthly estimate x 12; not a forecast." in response.text
+        assert f"Confidence: {estimate.confidence.replace('_', ' ')}." in response.text
+        assert f"Model: {estimate.model_version}." in response.text
+        assert "The range is not a confidence interval." in response.text
         assert 'href="/methodology"' in response.text
         title = response.text.split("<title>", 1)[1].split("</title>", 1)[0]
         assert not re.search(r"\$\s?[\d,]+", title)

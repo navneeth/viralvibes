@@ -60,7 +60,11 @@ from services.creator_search_intent import classify_creator_search, normalize_ha
 from utils.blueprint import score_all_actions, signals_from_row
 from utils.creator_metrics import get_country_flag, get_language_emoji, get_language_name
 from views.blueprint import render_blueprint_page
-from views.compare import render_compare_page, render_compare_pick_page
+from views.compare import (
+    render_compare_favourite_button,
+    render_compare_page,
+    render_compare_pick_page,
+)
 from views.creators import (
     creator_profile_url,
     get_topic_category_emoji,
@@ -943,7 +947,8 @@ def toggle_favourite_route(request, sess, creator_id: str):
 
     If the creator is not currently favourited it is added; if it is already
     favourited it is removed.  Returns the updated FavouriteButton fragment
-    so HTMX can swap it in-place.
+    so HTMX can swap it in-place. Compare requests also update the Verdict
+    control out-of-band. Failed writes preserve the state and show an alert.
 
     AUTH: When the session carries no ``auth`` token the endpoint returns an
     HTMX OOB tuple: the unchanged heart button (primary swap) and an
@@ -953,6 +958,31 @@ def toggle_favourite_route(request, sess, creator_id: str):
     """
     from views.creators import render_favourite_button
 
+    compare_side = request.query_params.get("compare_side")
+    if compare_side is not None and compare_side not in ("a", "b"):
+        logger.warning("[Favourites] Invalid compare side: %s", compare_side)
+        return Response("Invalid comparison side", status_code=400)
+
+    def buttons(is_favourited: bool, error: str | None = None):
+        if compare_side is None:
+            return (render_favourite_button(creator_id, is_favourited, error=error),)
+        side = "a" if compare_side == "a" else "b"
+        creator_name = request.query_params.get("creator_name") or "Creator"
+        return (
+            render_compare_favourite_button(
+                creator_id, creator_name, is_favourited, side=side, error=error
+            ),
+            render_compare_favourite_button(
+                creator_id,
+                creator_name,
+                is_favourited,
+                side=side,
+                verdict=True,
+                error=error,
+                oob=True,
+            ),
+        )
+
     auth = sess.get("auth") if sess else None
     user_id = sess.get("user_id") if sess else None
     auth_error = require_auth(auth)
@@ -961,11 +991,14 @@ def toggle_favourite_route(request, sess, creator_id: str):
 
         # Return the unchanged button as the primary HTMX swap target, and
         # inject the auth modal out-of-band so no hard redirect is needed.
-        # safe_local_return_url strips scheme/host and rejects external URLs,
-        # preventing an open-redirect via a spoofed Referer header.
-        return_url = safe_local_return_url(request.headers.get("referer"), default="/creators")
+        referer = request.headers.get("referer")
+        if compare_side is not None:
+            origin = str(request.base_url).rstrip("/")
+            if referer and referer.startswith(origin + "/"):
+                referer = referer[len(origin) :]
+        return_url = safe_local_return_url(referer, default="/creators")
         return (
-            render_favourite_button(creator_id, is_favourited=False),
+            *buttons(False),
             Div(
                 AuthModal(
                     return_url=return_url,
@@ -988,11 +1021,13 @@ def toggle_favourite_route(request, sess, creator_id: str):
 
     currently_favourited = is_creator_favourited(user_id, creator_id)
     if currently_favourited:
-        remove_favourite_creator(user_id, creator_id)
-        new_state = False
+        success = remove_favourite_creator(user_id, creator_id)
     else:
-        add_favourite_creator(user_id, creator_id)
-        new_state = True
+        success = add_favourite_creator(user_id, creator_id)
+    if not success:
+        logger.error("[Favourites] Failed to toggle creator %s for user %s", creator_id, user_id)
+        return buttons(currently_favourited, error="Unable to update favourites. Please try again.")
+    new_state = not currently_favourited
 
     logger.info(
         "[Favourites] User %s toggled creator %s → %s",
@@ -1000,7 +1035,7 @@ def toggle_favourite_route(request, sess, creator_id: str):
         creator_id,
         "on" if new_state else "off",
     )
-    return render_favourite_button(creator_id, is_favourited=new_state)
+    return buttons(new_state)
 
 
 def compare_creators_route(request, user_id: str | None = None):

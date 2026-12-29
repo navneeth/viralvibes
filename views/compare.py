@@ -6,6 +6,9 @@ Route: GET /compare?a=<creator_id>&b=<creator_id>
 
 from __future__ import annotations
 
+from typing import Literal
+from urllib.parse import urlencode
+
 from fasthtml.common import *
 from monsterui.all import *
 
@@ -84,6 +87,59 @@ def _insight_callout(*text_parts: str) -> Div:
         Span("💡", cls="text-base shrink-0 mt-0.5"),
         P(" ".join(text_parts), cls="text-sm text-foreground leading-snug"),
         cls="flex gap-2 items-start p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 mt-3",
+    )
+
+
+def render_compare_favourite_button(
+    creator_id: str,
+    creator_name: str,
+    is_favourited: bool = False,
+    *,
+    side: Literal["a", "b"],
+    verdict: bool = False,
+    error: str | None = None,
+    oob: bool = False,
+) -> Div:
+    """Render a compare toggle; both placements target the header response."""
+    label = "Saved" if is_favourited else "Save"
+    if verdict:
+        colour = "blue" if side == "a" else "violet"
+        btn_cls = f"px-4 py-2 rounded-xl bg-{colour}-600 hover:bg-{colour}-700 text-white text-sm"
+        label = f"{label} {creator_name}"
+    else:
+        btn_cls = "px-3 py-1.5 rounded-lg text-xs border " + (
+            "bg-red-50 border-red-300 text-red-600"
+            if is_favourited
+            else "bg-accent border-border text-muted-foreground "
+            "hover:bg-red-50 hover:border-red-300 hover:text-red-600"
+        )
+    target_id = f"compare-fav-header-{side}"
+    params = urlencode({"compare_side": side, "creator_name": creator_name})
+    return Div(
+        Button(
+            UkIcon("heart", cls="w-3.5 h-3.5 mr-1" + (" fill-current" if is_favourited else "")),
+            label,
+            type="button",
+            hx_post=f"/creator/{creator_id}/favourite?{params}",
+            hx_target=f"#{target_id}",
+            hx_swap="outerHTML",
+            hx_sync=f"#{target_id}:drop",
+            hx_disabled_elt=f".compare-fav-{side}",
+            aria_pressed=str(is_favourited).lower(),
+            aria_label=(
+                f"Remove {creator_name} from favourites"
+                if is_favourited
+                else f"Add {creator_name} to favourites"
+            ),
+            cls=(
+                f"compare-fav-{side} inline-flex items-center font-semibold "
+                f"transition-colors disabled:opacity-50 {btn_cls}"
+            ),
+        ),
+        P(error, role="alert", cls="text-xs text-red-600 mt-1") if error else None,
+        id=f"compare-fav-verdict-{side}" if verdict else target_id,
+        hx_swap_oob="true" if oob else None,
+        cls="inline-flex flex-col items-start",
     )
 
 
@@ -575,11 +631,11 @@ def render_compare_page(
     def _ex(c: dict, key: str, default=None):
         return safe_get_value(c, key, default)
 
-    id_a = _ex(a, "id", "")
-    id_b = _ex(b, "id", "")
+    id_a = str(_ex(a, "id", "") or "")
+    id_b = str(_ex(b, "id", "") or "")
 
-    name_a = _ex(a, "channel_name", "Creator A")
-    name_b = _ex(b, "channel_name", "Creator B")
+    name_a = str(_ex(a, "channel_name") or "Creator A")
+    name_b = str(_ex(b, "channel_name") or "Creator B")
 
     thumb_a = _ex(a, "channel_thumbnail_url") or ""
     thumb_b = _ex(b, "channel_thumbnail_url") or ""
@@ -673,17 +729,6 @@ def render_compare_page(
         is_fav,
         align,
     ):
-        fav_icon = "heart" if not is_fav else "heart"
-        fav_label = "Save" if not is_fav else "Saved"
-        fav_btn_cls = (
-            "inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold border "
-            + (
-                "bg-red-50 border-red-300 text-red-600"
-                if is_fav
-                else "bg-accent border-border text-muted-foreground hover:bg-red-50 hover:border-red-300 hover:text-red-600"
-            )
-            + " transition-colors no-underline"
-        )
         text_align = "text-right" if align == "right" else "text-left"
         items_align = "items-end" if align == "right" else "items-start"
 
@@ -719,11 +764,8 @@ def render_compare_page(
                 ),
                 Div(
                     YoutubeChannelButton(channel_url, variant="solid", size="sm"),
-                    A(
-                        UkIcon(fav_icon, cls="w-3.5 h-3.5 mr-1"),
-                        fav_label,
-                        href=f"/creator/{cid}/favourite",
-                        cls=fav_btn_cls,
+                    render_compare_favourite_button(
+                        cid, name, is_fav, side="b" if align == "right" else "a"
                     ),
                     A(
                         "Profile →",
@@ -1105,18 +1147,8 @@ def render_compare_page(
         ),
         # Action buttons
         Div(
-            A(
-                UkIcon("heart", cls="w-3.5 h-3.5 mr-1.5"),
-                f"Save {name_a}",
-                href=f"/creator/{id_a}/favourite",
-                cls="inline-flex items-center px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold no-underline transition-colors",
-            ),
-            A(
-                UkIcon("heart", cls="w-3.5 h-3.5 mr-1.5"),
-                f"Save {name_b}",
-                href=f"/creator/{id_b}/favourite",
-                cls="inline-flex items-center px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-sm font-semibold no-underline transition-colors",
-            ),
+            render_compare_favourite_button(id_a, name_a, is_fav_a, side="a", verdict=True),
+            render_compare_favourite_button(id_b, name_b, is_fav_b, side="b", verdict=True),
             *(
                 [
                     A(
@@ -1177,5 +1209,6 @@ def render_compare_page(
         output_section,
         CreatorProvenanceFooter(),
         verdict_section,
+        Div(id="auth-modal-mount"),
         cls="max-w-4xl mx-auto px-4 pb-16 pt-6",
     )

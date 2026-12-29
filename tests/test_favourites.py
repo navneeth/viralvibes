@@ -15,11 +15,16 @@ Coverage:
   11. DB: get_user_favourite_creators    — returns ordered creator dicts
 """
 
+import json
+from base64 import b64encode
+from html.parser import HTMLParser
+from unittest.mock import Mock
+
 import pytest
+from starlette.middleware.sessions import SessionMiddleware
 from starlette.testclient import TestClient
 
 import main
-
 
 # ---------------------------------------------------------------------------
 # Shared test data
@@ -71,27 +76,21 @@ def client():
 
 @pytest.fixture
 def auth_client():
-    """Authenticated test client — injects a fake session directly into the ASGI scope."""
-
-    class _SessionInjectingApp:
-        """Minimal ASGI middleware that injects a session dict without needing a real cookie."""
-
-        def __init__(self, app, session_data):
-            self.app = app
-            self.session_data = session_data
-
-        async def __call__(self, scope, receive, send):
-            if scope["type"] == "http":
-                scope["session"] = self.session_data.copy()
-            await self.app(scope, receive, send)
-
+    """Authenticate through the application's real session middleware."""
     fake_session = {
         "auth": {"email": "test@example.com"},
         "user_id": FAKE_USER_ID,
         "user_email": "test@example.com",
         "user_name": "Test User",
     }
-    return TestClient(_SessionInjectingApp(main.app, fake_session))
+    client = TestClient(main.app)
+    configuration = next(item for item in main.app.user_middleware if item.cls is SessionMiddleware)
+    middleware = SessionMiddleware(main.app, **configuration.kwargs)
+    client.cookies.set(
+        middleware.session_cookie,
+        middleware.signer.sign(b64encode(json.dumps(fake_session).encode())).decode(),
+    )
+    return client
 
 
 # ---------------------------------------------------------------------------
@@ -163,6 +162,228 @@ class TestFavouriteToggle:
         assert r.status_code == 200
         # The wrapper div must carry the correct id= attribute
         assert f"fav-btn-{FAKE_CREATOR_UUID}" in r.text
+
+
+class _FavouriteMarkup(HTMLParser):
+    def __init__(self, markup):
+        super().__init__()
+        self.tags = []
+        self.text = []
+        self.feed(markup)
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.append((tag, dict(attrs)))
+
+    def handle_data(self, data):
+        self.text.append(data)
+
+    @property
+    def buttons(self):
+        return [
+            attrs
+            for tag, attrs in self.tags
+            if tag == "button" and "/favourite" in attrs.get("hx-post", "")
+        ]
+
+
+class TestCompareFavourites:
+    def _patch_db(self, monkeypatch):
+        import routes.creators as rc
+
+        creators = {
+            FAKE_CREATOR_UUID: FAKE_CREATOR,
+            FAKE_CREATOR_UUID_2: {
+                **FAKE_CREATOR,
+                "id": FAKE_CREATOR_UUID_2,
+                "channel_name": "Second Channel",
+            },
+        }
+        saved = set()
+
+        def add(user_id, creator_id):
+            assert user_id == FAKE_USER_ID
+            saved.add(creator_id)
+            return True
+
+        def remove(user_id, creator_id):
+            assert user_id == FAKE_USER_ID
+            saved.remove(creator_id)
+            return True
+
+        monkeypatch.setattr(rc, "get_creator_stats", creators.get)
+        monkeypatch.setattr(rc, "_get_context_ranks", lambda *args: {})
+        monkeypatch.setattr(rc, "is_creator_favourited", lambda uid, cid: cid in saved)
+        monkeypatch.setattr(rc, "add_favourite_creator", add)
+        monkeypatch.setattr(rc, "remove_favourite_creator", remove)
+        monkeypatch.setattr(
+            main, "get_user_favourite_creators", lambda uid: [creators[cid] for cid in saved]
+        )
+        return saved
+
+    def test_compare_controls_use_post_and_agree_on_initial_state(self, auth_client, monkeypatch):
+        saved = self._patch_db(monkeypatch)
+        saved.add(FAKE_CREATOR_UUID)
+
+        response = auth_client.get(f"/compare?a={FAKE_CREATOR_UUID}&b={FAKE_CREATOR_UUID_2}")
+        markup = _FavouriteMarkup(response.text)
+
+        assert response.status_code == 200
+        assert len(markup.buttons) == 4
+        for side, expected in (("a", "true"), ("b", "false")):
+            buttons = [
+                attrs
+                for attrs in markup.buttons
+                if attrs["hx-target"] == f"#compare-fav-header-{side}"
+            ]
+            assert len(buttons) == 2
+            assert all(button["aria-pressed"] == expected for button in buttons)
+            assert all(
+                button["hx-sync"] == f"#compare-fav-header-{side}:drop" for button in buttons
+            )
+        assert "Saved Favourite Channel" in "".join(markup.text)
+        assert not any(
+            tag == "a" and attrs.get("href", "").endswith("/favourite")
+            for tag, attrs in markup.tags
+        )
+        ids = [attrs["id"] for _, attrs in markup.tags if "id" in attrs]
+        assert len(ids) == len(set(ids))
+        assert "auth-modal-mount" in ids
+
+    @pytest.mark.parametrize(
+        "side,creator_id,name",
+        [
+            ("a", FAKE_CREATOR_UUID, "Favourite Channel"),
+            ("b", FAKE_CREATOR_UUID_2, "Second Channel"),
+        ],
+    )
+    def test_compare_save_and_unsave_persist_and_update_both_controls(
+        self, auth_client, monkeypatch, side, creator_id, name
+    ):
+        saved = self._patch_db(monkeypatch)
+        page = auth_client.get(f"/compare?a={FAKE_CREATOR_UUID}&b={FAKE_CREATOR_UUID_2}")
+        button = next(
+            attrs
+            for attrs in _FavouriteMarkup(page.text).buttons
+            if attrs["hx-target"] == f"#compare-fav-header-{side}"
+        )
+
+        for expected_state in (True, False):
+            response = auth_client.post(
+                button["hx-post"], headers={"HX-Request": "true"}, follow_redirects=False
+            )
+            markup = _FavouriteMarkup(response.text)
+            assert response.status_code == 200
+            assert "location" not in response.headers
+            assert (creator_id in saved) is expected_state
+            assert len(markup.buttons) == 2
+            assert all(
+                attrs["aria-pressed"] == str(expected_state).lower() for attrs in markup.buttons
+            )
+            assert any(
+                attrs.get("id") == f"compare-fav-verdict-{side}"
+                and attrs.get("hx-swap-oob") == "true"
+                for _, attrs in markup.tags
+            )
+            favourites = auth_client.get("/me/favourites")
+            assert (name in favourites.text) is expected_state
+
+    @pytest.mark.parametrize("surface", ["profile", "compare"])
+    @pytest.mark.parametrize("currently_saved", [False, True])
+    def test_failed_write_keeps_previous_state_and_shows_error(
+        self, auth_client, monkeypatch, caplog, surface, currently_saved
+    ):
+        import routes.creators as rc
+
+        monkeypatch.setattr(rc, "is_creator_favourited", lambda uid, cid: currently_saved)
+        operation = "remove_favourite_creator" if currently_saved else "add_favourite_creator"
+        write = Mock(return_value=False)
+        monkeypatch.setattr(rc, operation, write)
+        params = (
+            {"compare_side": "a", "creator_name": "Favourite Channel"}
+            if surface == "compare"
+            else {}
+        )
+        response = auth_client.post(
+            f"/creator/{FAKE_CREATOR_UUID}/favourite",
+            params=params,
+            headers={"HX-Request": "true"},
+        )
+        markup = _FavouriteMarkup(response.text)
+
+        write.assert_called_once_with(FAKE_USER_ID, FAKE_CREATOR_UUID)
+        assert "Unable to update favourites. Please try again." in "".join(markup.text)
+        assert any(attrs.get("role") == "alert" for _, attrs in markup.tags)
+        assert "Failed to toggle creator" in caplog.text
+        if surface == "compare":
+            assert len(markup.buttons) == 2
+            assert all(
+                attrs["aria-pressed"] == str(currently_saved).lower() for attrs in markup.buttons
+            )
+        else:
+            assert len(markup.buttons) == 1
+            assert markup.buttons[0]["hx-target"] == f"#fav-btn-{FAKE_CREATOR_UUID}"
+            assert (">Saved<" in response.text) is currently_saved
+
+    @pytest.mark.parametrize("same_origin", [True, False])
+    def test_signed_out_compare_save_opens_auth_modal_without_writing(
+        self, client, monkeypatch, same_origin
+    ):
+        import routes.creators as rc
+
+        monkeypatch.setenv("TESTING", "0")
+        read = Mock()
+        write = Mock()
+        monkeypatch.setattr(rc, "is_creator_favourited", read)
+        monkeypatch.setattr(rc, "add_favourite_creator", write)
+        return_url = f"/compare?a={FAKE_CREATOR_UUID}&b={FAKE_CREATOR_UUID_2}"
+        response = client.post(
+            f"/creator/{FAKE_CREATOR_UUID}/favourite",
+            params={"compare_side": "b", "creator_name": "Second Channel"},
+            headers={
+                "HX-Request": "true",
+                "referer": (
+                    f"http://testserver{return_url}"
+                    if same_origin
+                    else f"http://testserver.example.com{return_url}"
+                ),
+            },
+        )
+        markup = _FavouriteMarkup(response.text)
+
+        assert response.status_code == 200
+        assert len(markup.buttons) == 2
+        assert all(attrs["aria-pressed"] == "false" for attrs in markup.buttons)
+        assert any(
+            attrs.get("id") == "auth-modal-mount" and attrs.get("hx-swap-oob") == "innerHTML"
+            for _, attrs in markup.tags
+        )
+        assert "Sign in to save this creator" in "".join(markup.text)
+        from urllib.parse import parse_qs, urlsplit
+
+        signup_url = next(
+            attrs["href"]
+            for tag, attrs in markup.tags
+            if tag == "a" and attrs.get("href", "").startswith("/signup?")
+        )
+        assert parse_qs(urlsplit(signup_url).query)["return_url"] == [
+            return_url if same_origin else "/creators"
+        ]
+        read.assert_not_called()
+        write.assert_not_called()
+
+    def test_invalid_compare_side_does_not_write(self, auth_client, monkeypatch, caplog):
+        import routes.creators as rc
+
+        write = Mock()
+        monkeypatch.setattr(rc, "add_favourite_creator", write)
+        response = auth_client.post(
+            f"/creator/{FAKE_CREATOR_UUID}/favourite", params={"compare_side": "unknown"}
+        )
+
+        assert response.status_code == 400
+        assert "Invalid comparison side" in response.text
+        assert "Invalid compare side" in caplog.text
+        write.assert_not_called()
 
 
 # ===========================================================================
