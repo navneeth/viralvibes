@@ -219,15 +219,14 @@ class YouTubeResolver:
 
     async def resolve_handle_to_channel_id(self, handle: str) -> Optional[str]:
         """
-        Resolve @handle, /user/, /c/ to actual channel ID.
+        Resolve a YouTube handle or legacy username to its exact channel ID.
 
-        Tries the low-cost channels.list filters before the expensive search API:
+        Uses exact channels.list filters only:
         1. forHandle for current YouTube handles (1 quota unit)
         2. forUsername for legacy usernames (1 quota unit)
-        3. Search API as a fallback for custom URLs (100 quota units)
 
         Args:
-            handle: YouTube handle (@username, username, or custom URL)
+            handle: YouTube handle (@username or username)
 
         Returns:
             Channel ID (UCxxxxxx) if found, None otherwise
@@ -244,7 +243,7 @@ class YouTubeResolver:
 
         logger.debug(f"[YouTubeResolver] Resolving handle: {handle}")
 
-        # Current handles should resolve without search.list's 100-unit cost.
+        # Current handles use an exact filter; never substitute a broad search result.
         try:
             request = youtube.channels().list(
                 part="id,snippet",
@@ -287,26 +286,6 @@ class YouTubeResolver:
             if status != 400:
                 raise
             logger.debug("[YouTubeResolver] forUsername rejected the filter (HTTP %s)", status)
-
-        # Last resort for legacy custom URLs not accepted by either channels.list filter.
-        try:
-            request = youtube.search().list(
-                part="snippet",
-                q=handle,
-                type="channel",
-                maxResults=1,
-            )
-            response = await self._execute_async(request)
-
-            if response.get("items"):
-                channel_id = response["items"][0]["snippet"]["channelId"]
-                channel_name = response["items"][0]["snippet"]["title"]
-                logger.info(
-                    f"[YouTubeResolver] ✅ Resolved @{handle} → {channel_id} ({channel_name})"
-                )
-                return channel_id
-        except HttpError:
-            raise
 
         logger.warning(f"[YouTubeResolver] ❌ Could not resolve: {handle}")
         return None

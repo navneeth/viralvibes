@@ -36,7 +36,7 @@ def test_recent_upload_signal_counts_90_day_window_and_caps_at_three():
     assert signal["recent_uploads_90d_checked_at"] == now.isoformat()
 
 
-def test_handle_resolver_uses_for_handle_before_search(monkeypatch):
+def test_handle_resolver_uses_exact_for_handle_lookup(monkeypatch):
     from services.channel_utils import YouTubeResolver
 
     response = {"items": [{"id": "UC" + "A" * 22, "snippet": {"title": "Creator"}}]}
@@ -53,6 +53,25 @@ def test_handle_resolver_uses_for_handle_before_search(monkeypatch):
     youtube.channels.return_value.list.assert_called_once_with(
         part="id,snippet", forHandle="Creator"
     )
+    youtube.search.return_value.list.assert_not_called()
+
+
+def test_unresolved_handle_does_not_fall_back_to_fuzzy_search(monkeypatch):
+    from services.channel_utils import YouTubeResolver
+
+    youtube = MagicMock()
+    resolver = YouTubeResolver(api_key="test")
+    monkeypatch.setattr(resolver, "_get_youtube_client", lambda: youtube)
+    monkeypatch.setattr(
+        resolver,
+        "_execute_async",
+        AsyncMock(side_effect=[{"items": []}, {"items": []}]),
+    )
+
+    channel_id = asyncio.run(resolver.resolve_handle_to_channel_id("MissingCreator"))
+
+    assert channel_id is None
+    assert youtube.channels.return_value.list.call_count == 2
     youtube.search.return_value.list.assert_not_called()
 
 

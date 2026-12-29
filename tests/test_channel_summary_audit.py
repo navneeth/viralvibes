@@ -349,19 +349,15 @@ def test_youtube_resolver_uses_finite_http_timeout(monkeypatch):
     assert build.call_args.kwargs["http"].timeout == channel_utils.YOUTUBE_HTTP_TIMEOUT_SECONDS
 
 
-def test_handle_search_api_errors_propagate():
+def test_exact_handle_api_errors_propagate():
     resolver = YouTubeResolver(api_key="test-key")
     youtube = MagicMock()
     resolver._get_youtube_client = MagicMock(return_value=youtube)
     resolver._execute_async = AsyncMock(
-        side_effect=[
-            {"items": []},
-            {"items": []},
-            HttpError(
-                resp=SimpleNamespace(status=503, reason="Temporary"),
-                content=b"temporary outage",
-            ),
-        ]
+        side_effect=HttpError(
+            resp=SimpleNamespace(status=503, reason="Temporary"),
+            content=b"temporary outage",
+        )
     )
 
     with pytest.raises(HttpError):
