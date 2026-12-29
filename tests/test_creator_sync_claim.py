@@ -71,7 +71,10 @@ def test_unresolved_handle_does_not_fall_back_to_fuzzy_search(monkeypatch):
     channel_id = asyncio.run(resolver.resolve_handle_to_channel_id("MissingCreator"))
 
     assert channel_id is None
-    assert youtube.channels.return_value.list.call_count == 2
+    assert [call.kwargs for call in youtube.channels.return_value.list.call_args_list] == [
+        {"part": "id,snippet", "forHandle": "MissingCreator"},
+        {"part": "id,snippet", "forUsername": "MissingCreator"},
+    ]
     youtube.search.return_value.list.assert_not_called()
 
 

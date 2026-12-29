@@ -24,15 +24,15 @@ Quota strategy
 YouTube Data API v3 costs vary significantly by operation:
   - channels.list by UC ID    →   1 unit  (free lookup)
   - channels.list by @handle  →   1 unit  (cheap)
-  - search.list by name       → 100 units (expensive — avoid where possible)
+    - search.list by name       : 100 units (exact checks can add up to 2 more)
 
 Wikipedia and Wikidata sources require NO YouTube API calls at all.
 They return UC IDs directly, so seeding from them is completely free.
 
 This script minimises quota usage by resolving in priority order:
   1. UC IDs detected directly in CSV   → 0 API calls
-  2. @handles detected in CSV          → 1 unit each (channels.list)
-  3. Plain names                        → 100 units each (search.list)
+    2. @handles detected in CSV          : up to 2 exact-filter units
+    3. Plain names                        : up to 102 units including search.list
 
 For plain-name rows the script stops resolving once the remaining
 quota budget (--quota-budget, default 2000 units) would be exceeded,
@@ -63,11 +63,11 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
+from urllib.parse import urlparse
 
 import requests
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
-from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -148,8 +148,8 @@ class SeedStats:
 _NAME_COLUMNS = ("Channel Name", "channel_name", "Name", "name", "Creator", "creator")
 _ID_COLUMNS = ("Channel ID", "channel_id", "ID", "id")
 _URL_COLUMNS = ("Channel URL", "channel_url", "URL", "url", "Link", "link")
-_SEARCH_COST = 100  # YouTube search.list quota units per call
-_HANDLE_COST = 1  # YouTube channels.list quota units per call
+_SEARCH_COST = 102  # Two exact channels.list filters plus search.list (100 units)
+_HANDLE_COST = 2  # forHandle and legacy forUsername exact filters
 
 
 def _detect_column(fieldnames: List[str], candidates: Tuple[str, ...]) -> Optional[str]:
@@ -189,8 +189,8 @@ async def resolve_csv(
 
     Resolution priority (to minimise quota):
       1. Direct UC channel IDs in ID or URL columns → 0 units
-      2. @handles → 1 unit each (channels.list, not search.list)
-      3. Plain names → 100 units each (search.list) — stop if budget exceeded
+            2. @handles → up to 2 units each (exact channels.list filters)
+            3. Plain names → up to 102 units each — stop if budget exceeded
 
     Returns (creators, partial_stats) where partial_stats tracks quota usage
     and skipped rows for inclusion in the final summary.
@@ -245,7 +245,7 @@ async def resolve_csv(
                 )
                 break
 
-        # ── Step 2: @handle resolution (1 unit) ───────────────────────────────
+        # ── Step 2: @handle resolution (up to 2 units) ────────────────────────
         if not channel_id and channel_name:
             kind = _classify_identifier(channel_name, validator)
 
@@ -262,7 +262,10 @@ async def resolve_csv(
                     if channel_id:
                         remaining_budget -= _HANDLE_COST
                         stats.quota_units_used += _HANDLE_COST
-                        logger.debug(f"  [{rank}] {channel_name} → {channel_id} (handle, 1 unit)")
+                        logger.debug(
+                            f"  [{rank}] {channel_name} → {channel_id} "
+                            f"(exact handle, up to {_HANDLE_COST} units)"
+                        )
                     else:
                         logger.warning(f"  [{rank}] Could not resolve handle: {channel_name}")
                         stats.unresolvable += 1
@@ -278,14 +281,15 @@ async def resolve_csv(
             else:  # plain name — expensive search
                 if remaining_budget >= _SEARCH_COST:
                     if not dry_run:
-                        channel_id = await resolver.resolve_handle_to_channel_id(channel_name)
+                        channel_id = await resolver.discover_channel_by_name(channel_name)
                     else:
                         channel_id = f"DRY_RUN_{rank}"
                     if channel_id:
                         remaining_budget -= _SEARCH_COST
                         stats.quota_units_used += _SEARCH_COST
                         logger.debug(
-                            f"  [{rank}] {channel_name!r} → {channel_id} (search, 100 units)"
+                            f"  [{rank}] {channel_name!r} → {channel_id} "
+                            f"(exact filters + search, up to {_SEARCH_COST} units)"
                             f" | budget remaining: {remaining_budget}"
                         )
                     else:
@@ -588,8 +592,7 @@ async def fetch_wikidata(validator: ChannelIDValidator) -> List[DiscoveredCreato
         rank += 1
 
     logger.info(
-        f"✅ Wikidata: {len(creators)} creators found "
-        f"({skipped_invalid} non-UC entries skipped)"
+        f"✅ Wikidata: {len(creators)} creators found ({skipped_invalid} non-UC entries skipped)"
     )
     if len(creators) < 50:
         logger.warning(
@@ -869,7 +872,7 @@ async def fetch_wikidata_extended(
             seen=seen,
             start_rank=rank,
         )
-        logger.info(f"    → {len(batch)} new creators " f"({skipped} non-UC entries skipped)")
+        logger.info(f"    → {len(batch)} new creators ({skipped} non-UC entries skipped)")
         all_creators.extend(batch)
         rank += len(batch)
 
@@ -1006,8 +1009,8 @@ def _parse_args():
         metavar="UNITS",
         help=(
             "Max YouTube API quota units to spend on name→ID resolution. "
-            "Searches cost 100 units each; handle lookups cost 1. "
-            "Default: 2000 (= 20 searches or 2000 handle lookups)."
+            "Name discovery can cost up to 102 units; handle lookups cost up to 2. "
+            "Default: 2000 (= 19 name discoveries or 1000 handle lookups)."
         ),
     )
     parser.add_argument(

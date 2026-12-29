@@ -363,6 +363,37 @@ def test_exact_handle_api_errors_propagate():
     with pytest.raises(HttpError):
         asyncio.run(resolver.resolve_handle_to_channel_id("@testcreator"))
 
+    youtube.channels.return_value.list.assert_called_once_with(
+        part="id,snippet", forHandle="testcreator"
+    )
+    resolver._execute_async.assert_awaited_once()
+
+
+def test_discovery_uses_name_search_only_after_exact_filters_miss():
+    resolver = YouTubeResolver(api_key="test-key")
+    youtube = MagicMock()
+    resolver._get_youtube_client = MagicMock(return_value=youtube)
+    channel_id = "UC1234567890123456789012"
+    resolver._execute_async = AsyncMock(
+        side_effect=[
+            {"items": []},
+            {"items": []},
+            {"items": [{"id": {"channelId": channel_id}}]},
+        ]
+    )
+
+    result = asyncio.run(resolver.discover_channel_by_name("Example Creator"))
+
+    assert result == channel_id
+    assert [call.kwargs for call in youtube.channels.return_value.list.call_args_list] == [
+        {"part": "id,snippet", "forHandle": "Example Creator"},
+        {"part": "id,snippet", "forUsername": "Example Creator"},
+    ]
+    youtube.search.return_value.list.assert_called_once_with(
+        part="snippet", q="Example Creator", type="channel", maxResults=1
+    )
+    assert resolver._execute_async.await_count == 3
+
 
 def test_recent_upload_evidence_pages_past_private_entries():
     resolver = YouTubeResolver(api_key="test-key")

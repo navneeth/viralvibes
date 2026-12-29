@@ -290,6 +290,30 @@ class YouTubeResolver:
         logger.warning(f"[YouTubeResolver] ❌ Could not resolve: {handle}")
         return None
 
+    async def discover_channel_by_name(self, channel_name: str) -> str | None:
+        """Resolve exact identifiers first, then discover a channel by name."""
+        channel_name = channel_name.strip()
+        if not channel_name:
+            return None
+
+        channel_id = await self.resolve_handle_to_channel_id(channel_name)
+        if channel_id:
+            return channel_id
+
+        response = await self._execute_async(
+            self._get_youtube_client()
+            .search()
+            .list(part="snippet", q=channel_name, type="channel", maxResults=1)
+        )
+        items = response.get("items") or []
+        if not items:
+            return None
+
+        channel_id = (items[0].get("id") or {}).get("channelId")
+        if channel_id:
+            logger.info("[YouTubeResolver] Discovered %r -> %s", channel_name, channel_id)
+        return channel_id
+
     async def check_channel_availability(self, channel_ids: list[str]) -> set[str]:
         """Return the IDs YouTube returned for a complete batch of up to 50 IDs."""
         if not channel_ids or len(channel_ids) > 50 or len(set(channel_ids)) != len(channel_ids):
