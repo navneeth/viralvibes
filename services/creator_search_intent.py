@@ -30,7 +30,6 @@ class SearchIntent:
 # this PR.
 HANDLE_BODY_RE = re.compile(r"^[a-zA-Z0-9._-]{1,100}$")
 CHANNEL_ID_RE = re.compile(r"^UC[a-zA-Z0-9_-]{22}$")
-URL_HANDLE_RE = re.compile(r"(?:youtube\.com/(?:@|channel/)|youtu\.be/)([A-Za-z0-9._-]+)", re.I)
 # Right shape/length for a channel id but wrong case (e.g. a real UC id that
 # got lowercased somewhere upstream). Channel ids are case-sensitive, so this
 # is deliberately excluded from CHANNEL_ID_RE. It's also excluded from
@@ -54,8 +53,8 @@ def normalize_handle(handle_or_slug: str) -> str:
     return value.lstrip("@").lower()
 
 
-def _extract_youtube_target(raw: str) -> str | None:
-    """Extract a candidate handle or channel id from a YouTube URL string.
+def _extract_youtube_target(raw: str) -> tuple[SearchIntentKind, str] | None:
+    """Extract a typed handle or channel ID from an unambiguous YouTube URL.
 
     Only returns a value for URL shapes that unambiguously identify a
     single handle or channel id (``/@handle``, ``/channel/UC...``). Any
@@ -67,31 +66,36 @@ def _extract_youtube_target(raw: str) -> str | None:
     if not raw:
         return None
 
-    parsed = urlparse(raw)
-    if parsed.scheme and parsed.netloc:
+    try:
+        parsed = urlparse(raw)
+        if parsed.scheme and parsed.scheme.lower() not in {"http", "https"}:
+            if parsed.netloc:
+                return None
+            parsed = urlparse(f"//{raw}")
+        if not parsed.netloc:
+            parsed = urlparse(f"//{raw}")
         host = (parsed.hostname or "").lower()
-        is_youtube_host = (
-            host == "youtu.be" or host == "youtube.com" or host.endswith(".youtube.com")
-        )
-        if is_youtube_host:
-            if parsed.path.startswith("/@"):
-                return parsed.path[2:]
-            if parsed.path.startswith("/channel/"):
-                return parsed.path[len("/channel/") :]
-            return None  # /c/, /user/, /results, etc. — not a single identifier
+    except ValueError:
+        return None
 
-    match = URL_HANDLE_RE.search(raw)
-    if match:
-        return match.group(1)
+    is_youtube_host = host == "youtube.com" or host.endswith(".youtube.com")
+    if is_youtube_host:
+        if parsed.path.startswith("/@"):
+            return SearchIntentKind.EXACT_HANDLE, parsed.path[2:].split("/", 1)[0]
+        if parsed.path.startswith("/channel/"):
+            return SearchIntentKind.CHANNEL_ID, parsed.path[len("/channel/") :].split("/", 1)[0]
     return None
 
 
 def _is_youtube_url_candidate(text: str) -> bool:
-    parsed = urlparse(text)
-    host = parsed.hostname
-    if host is None:
-        parsed = urlparse(f"//{text}")
+    try:
+        parsed = urlparse(text)
         host = parsed.hostname
+        if host is None:
+            parsed = urlparse(f"//{text}")
+            host = parsed.hostname
+    except ValueError:
+        return False
     if host is None:
         return False
 
@@ -130,14 +134,22 @@ def classify_creator_search(raw: str) -> SearchIntent:
     if _is_youtube_url_candidate(text) or "/@" in text:
         extracted = _extract_youtube_target(text)
         if extracted:
-            if CHANNEL_ID_RE.fullmatch(extracted):
+            target_kind, target = extracted
+            if target_kind is SearchIntentKind.CHANNEL_ID:
+                if not CHANNEL_ID_RE.fullmatch(target):
+                    return SearchIntent(
+                        kind=SearchIntentKind.TEXT_SEARCH,
+                        raw=text,
+                        normalized=None,
+                        display=text,
+                    )
                 return SearchIntent(
                     kind=SearchIntentKind.CHANNEL_ID,
                     raw=text,
-                    normalized=extracted,
-                    display=extracted,
+                    normalized=target,
+                    display=target,
                 )
-            normalized = normalize_handle(extracted)
+            normalized = normalize_handle(target)
             if HANDLE_BODY_RE.fullmatch(normalized):
                 return SearchIntent(
                     kind=SearchIntentKind.EXACT_HANDLE,
@@ -209,3 +221,13 @@ def classify_creator_search(raw: str) -> SearchIntent:
         normalized=None,
         display=text,
     )
+
+
+def normalize_creator_identifier(raw: str) -> str | None:
+    """Return the queue's canonical form for a handle, channel ID, or channel URL."""
+    intent = classify_creator_search(raw)
+    if intent.kind is SearchIntentKind.EXACT_HANDLE and intent.normalized:
+        return f"@{intent.normalized}"
+    if intent.kind is SearchIntentKind.CHANNEL_ID and intent.normalized:
+        return intent.normalized
+    return None
