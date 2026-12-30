@@ -126,9 +126,16 @@ class TestValidateCreatorInput:
         ok, _ = self.validate("")
         assert ok is False
 
-    def test_full_youtube_url_invalid(self):
-        ok, _ = self.validate("https://youtube.com/@MrBeast")
-        assert ok is False
+    def test_full_youtube_handle_url_normalizes(self):
+        ok, normalized = self.validate("https://youtube.com/@MrBeast")
+        assert ok is True
+        assert normalized == "@mrbeast"
+
+    def test_youtube_channel_url_normalizes_to_case_preserved_id(self):
+        channel_id = "UCX6OQ3DkcsbYNE6H8uQQuVA"
+        ok, normalized = self.validate(f"https://www.youtube.com/channel/{channel_id}/videos")
+        assert ok is True
+        assert normalized == channel_id
 
     def test_strips_whitespace(self):
         ok, norm = self.validate("  @MrBeast  ")
@@ -166,7 +173,7 @@ class TestQueueCreatorAddRequest:
         monkeypatch.setattr(db_module, "supabase_client", object())  # won't be called
 
         ok, msg, creator_id = db_module.queue_creator_add_request(
-            "https://youtube.com/@channel", "user-1"
+            "https://youtube.com/c/OldCustomName", "user-1"
         )
         assert ok is False
         assert "invalid" in msg.lower()

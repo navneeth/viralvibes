@@ -21,6 +21,9 @@ services:
         sync: false
       - key: NEXT_PUBLIC_SUPABASE_ANON_KEY
         sync: false
+      # Allow production-scale creator queue RPCs more than the 10s client default.
+      - key: SUPABASE_TIMEOUT_S
+        value: "30"
       - key: YOUTUBE_COOKIES
         sync: false
 

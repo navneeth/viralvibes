@@ -45,6 +45,7 @@ from constants import (
     USER_FAVOURITE_LISTS_TABLE,
     JobStatus,
 )
+from services.creator_search_intent import normalize_creator_identifier
 from utils import (
     compute_dashboard_id,
     deserialize_dataframe,
@@ -1433,23 +1434,16 @@ def _validate_creator_input(q: str) -> tuple[bool, str]:
     """
     Validate a raw user input string as a YouTube channel identifier.
 
-    Accepts:
-        - Canonical channel ID: UC followed by exactly 22 base64url chars
-        - @handle: starting with @ followed by 1–100 alphanumeric/._- chars
+    Accepts canonical channel IDs, handles, and unambiguous YouTube
+    ``/@handle`` or ``/channel/UC...`` links.
 
-    Returns:
-        (is_valid, normalised_input)  — normalised lowercases handles, leaves UC IDs as-is.
+    Returns the queue's canonical input form: lowercased ``@handle`` or
+    case-preserved channel ID.
     """
     q = q.strip()
-    if ChannelIDValidator.is_valid(q):
-        return True, q
-    # Strings that start with "UC" but fail the strict regex are malformed
-    # channel IDs — reject them rather than silently treating as a handle.
-    if q.upper().startswith("UC") and not q.startswith("@"):
-        return False, q
-    handle = q if q.startswith("@") else f"@{q}"
-    if _HANDLE_RE.match(handle):
-        return True, handle.lower()
+    normalized = normalize_creator_identifier(q)
+    if normalized and (ChannelIDValidator.is_valid(normalized) or _HANDLE_RE.fullmatch(normalized)):
+        return True, normalized
     return False, q
 
 
@@ -1460,7 +1454,7 @@ def queue_creator_add_request(
     source: str = "user_add",
 ) -> tuple[bool, str, Optional[str]]:
     """
-    Submit a user request to add a creator by @handle or channel ID.
+    Submit a user request to add a creator by handle, channel ID, or channel URL.
 
     This writes a ``job_type='resolve_and_add'`` row to ``creator_sync_jobs``
     with ``creator_id=NULL``.  The worker resolves the input to a real channel,
@@ -1481,7 +1475,7 @@ def queue_creator_add_request(
            ``PUBLIC_CREATOR_ADD_REQUEST_WINDOW_HOURS`` hours.
 
     Args:
-        input_query: Raw user input — "@MrBeast" or "UCX6OQ3DkcsbYNE6H8uQQuVA".
+        input_query: Raw handle, channel ID, or YouTube channel URL.
         user_id:     Authenticated user UUID, or None for a bounded public flow.
         source:      Job source; public callers must use a dedicated source.
 
@@ -1500,8 +1494,8 @@ def queue_creator_add_request(
         return (
             False,
             (
-                "Invalid input — please enter a YouTube @handle (e.g. @MrBeast) "
-                "or a channel ID starting with UC."
+                "Invalid input. Enter a YouTube channel link, @handle "
+                "(e.g. @MrBeast), or channel ID."
             ),
             None,
         )

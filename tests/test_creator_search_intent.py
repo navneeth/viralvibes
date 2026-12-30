@@ -81,6 +81,11 @@ def test_handle_with_slash_is_invalid():
     assert intent.kind is SearchIntentKind.INVALID_HANDLE
 
 
+def test_malformed_bracketed_url_falls_back_to_text_search():
+    intent = classify_creator_search("http://[::1/@bad")
+    assert intent.kind is SearchIntentKind.TEXT_SEARCH
+
+
 def test_handle_length_bound_matches_production_not_youtube_real_rule():
     """HANDLE_BODY_RE intentionally matches db._HANDLE_RE's existing bound
     (1-100 chars), not YouTube's real handle rule (3-30), until a length
@@ -88,3 +93,14 @@ def test_handle_length_bound_matches_production_not_youtube_real_rule():
     assert classify_creator_search("@ab").kind is SearchIntentKind.EXACT_HANDLE
     assert classify_creator_search("@" + "a" * 50).kind is SearchIntentKind.EXACT_HANDLE
     assert classify_creator_search("@" + "a" * 101).kind is SearchIntentKind.INVALID_HANDLE
+
+
+def test_normalize_creator_identifier_accepts_youtube_channel_url():
+    from services.creator_search_intent import normalize_creator_identifier
+
+    assert (
+        normalize_creator_identifier(
+            "https://www.youtube.com/channel/UCX6OQ3DkcsbYNE6H8uQQuVA/videos"
+        )
+        == "UCX6OQ3DkcsbYNE6H8uQQuVA"
+    )
