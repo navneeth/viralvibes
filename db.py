@@ -1441,6 +1441,8 @@ def _validate_creator_input(q: str) -> tuple[bool, str]:
     case-preserved channel ID.
     """
     q = q.strip()
+    if not q.startswith("@") and q.upper().startswith("UC") and not ChannelIDValidator.is_valid(q):
+        return False, q
     normalized = normalize_creator_identifier(q)
     if normalized and (ChannelIDValidator.is_valid(normalized) or _HANDLE_RE.fullmatch(normalized)):
         return True, normalized

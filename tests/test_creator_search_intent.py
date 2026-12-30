@@ -19,6 +19,18 @@ def test_bare_handle_matches_at_prefixed_behavior():
     assert intent.display == "@mrbeast"
 
 
+def test_bare_handle_starting_with_uc_keeps_exact_handle_intent():
+    intent = classify_creator_search("ucla")
+    assert intent.kind is SearchIntentKind.EXACT_HANDLE
+    assert intent.normalized == "ucla"
+
+
+def test_at_handle_url_keeps_handle_intent_for_uc_shaped_handle():
+    intent = classify_creator_search("https://youtube.com/@UCExample")
+    assert intent.kind is SearchIntentKind.EXACT_HANDLE
+    assert intent.normalized == "ucexample"
+
+
 def test_channel_id_is_strict_and_not_prefixed():
     intent = classify_creator_search("UCX6OQ3DkcsbYNE6H8uQQuVA")
     assert intent.kind is SearchIntentKind.CHANNEL_ID
@@ -54,6 +66,11 @@ def test_channel_id_url_extracts_to_channel_id():
     assert intent.kind is SearchIntentKind.CHANNEL_ID
     assert intent.normalized == "UCX6OQ3DkcsbYNE6H8uQQuVA"
     assert intent.display == "UCX6OQ3DkcsbYNE6H8uQQuVA"
+
+
+def test_channel_path_does_not_treat_handle_like_value_as_handle():
+    intent = classify_creator_search("https://youtube.com/channel/ucla")
+    assert intent.kind is SearchIntentKind.TEXT_SEARCH
 
 
 def test_legacy_custom_url_path_is_text_search_not_invalid():
@@ -104,3 +121,9 @@ def test_normalize_creator_identifier_accepts_youtube_channel_url():
         )
         == "UCX6OQ3DkcsbYNE6H8uQQuVA"
     )
+
+
+def test_normalize_creator_identifier_rejects_handle_like_channel_path():
+    from services.creator_search_intent import normalize_creator_identifier
+
+    assert normalize_creator_identifier("https://youtube.com/channel/ucla") is None

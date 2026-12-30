@@ -108,6 +108,11 @@ class TestValidateCreatorInput:
         assert ok is True
         assert norm == "@mrbeast"
 
+    def test_bare_uc_prefixed_value_remains_invalid_for_add_queue(self):
+        ok, normalized = self.validate("ucla")
+        assert ok is False
+        assert normalized == "ucla"
+
     def test_handle_lowercased(self):
         ok, norm = self.validate("@CAPS_CHANNEL")
         assert ok is True

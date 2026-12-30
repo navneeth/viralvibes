@@ -140,9 +140,16 @@ Process one playlist without database writes:
 python -m scripts.cli process "https://youtube.com/playlist?list=PLAYLIST_ID" --dry-run
 ```
 
-The continuous legacy loop can be started with `python run_worker.py` or
-`python -m scripts.cli run`; it consumes `playlist_jobs`, not
-`creator_sync_jobs`.
+Run the continuous legacy playlist worker with:
+
+```sh
+python -m worker.worker
+```
+
+That module calls `init()` to assign its Supabase client before starting the
+loop. `run_worker.py` and `python -m scripts.cli run` do not perform that worker
+initialization, so prefer the module entry point. This loop consumes
+`playlist_jobs`, not `creator_sync_jobs`.
 
 ## Configuration
 

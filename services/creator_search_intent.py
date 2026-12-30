@@ -53,8 +53,8 @@ def normalize_handle(handle_or_slug: str) -> str:
     return value.lstrip("@").lower()
 
 
-def _extract_youtube_target(raw: str) -> str | None:
-    """Extract a candidate handle or channel id from a YouTube URL string.
+def _extract_youtube_target(raw: str) -> tuple[SearchIntentKind, str] | None:
+    """Extract a typed handle or channel ID from an unambiguous YouTube URL.
 
     Only returns a value for URL shapes that unambiguously identify a
     single handle or channel id (``/@handle``, ``/channel/UC...``). Any
@@ -81,9 +81,9 @@ def _extract_youtube_target(raw: str) -> str | None:
     is_youtube_host = host == "youtube.com" or host.endswith(".youtube.com")
     if is_youtube_host:
         if parsed.path.startswith("/@"):
-            return parsed.path[2:].split("/", 1)[0]
+            return SearchIntentKind.EXACT_HANDLE, parsed.path[2:].split("/", 1)[0]
         if parsed.path.startswith("/channel/"):
-            return parsed.path[len("/channel/") :].split("/", 1)[0]
+            return SearchIntentKind.CHANNEL_ID, parsed.path[len("/channel/") :].split("/", 1)[0]
     return None
 
 
@@ -134,28 +134,22 @@ def classify_creator_search(raw: str) -> SearchIntent:
     if _is_youtube_url_candidate(text) or "/@" in text:
         extracted = _extract_youtube_target(text)
         if extracted:
-            if CHANNEL_ID_RE.fullmatch(extracted):
+            target_kind, target = extracted
+            if target_kind is SearchIntentKind.CHANNEL_ID:
+                if not CHANNEL_ID_RE.fullmatch(target):
+                    return SearchIntent(
+                        kind=SearchIntentKind.TEXT_SEARCH,
+                        raw=text,
+                        normalized=None,
+                        display=text,
+                    )
                 return SearchIntent(
                     kind=SearchIntentKind.CHANNEL_ID,
                     raw=text,
-                    normalized=extracted,
-                    display=extracted,
+                    normalized=target,
+                    display=target,
                 )
-            if _CHANNEL_ID_SHAPE_CI_RE.fullmatch(extracted):
-                return SearchIntent(
-                    kind=SearchIntentKind.TEXT_SEARCH,
-                    raw=text,
-                    normalized=None,
-                    display=text,
-                )
-            if "/channel/" in text.lower() and extracted.upper().startswith("UC"):
-                return SearchIntent(
-                    kind=SearchIntentKind.TEXT_SEARCH,
-                    raw=text,
-                    normalized=None,
-                    display=text,
-                )
-            normalized = normalize_handle(extracted)
+            normalized = normalize_handle(target)
             if HANDLE_BODY_RE.fullmatch(normalized):
                 return SearchIntent(
                     kind=SearchIntentKind.EXACT_HANDLE,
@@ -204,7 +198,7 @@ def classify_creator_search(raw: str) -> SearchIntent:
             error="Handles must be 1–100 characters and use letters, numbers, dots, underscores, or dashes.",
         )
 
-    if text.upper().startswith("UC"):
+    if _CHANNEL_ID_SHAPE_CI_RE.fullmatch(text):
         return SearchIntent(
             kind=SearchIntentKind.TEXT_SEARCH,
             raw=text,
