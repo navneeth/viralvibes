@@ -1,13 +1,14 @@
 """
-AddCreatorForm — reusable HTMX form for submitting a missing YouTube creator.
+AddCreatorForm — reusable HTMX form for requesting a missing YouTube creator.
 
 Used in three contexts across the product:
   - "handle not found" banner above search results       (compact, pre-filled)
   - empty-state card when @handle returns no results     (card, pre-filled)
   - empty-state card when a name/filter search misses    (card, open input)
 
-The form always posts to POST /creators/request and renders its response into
-a #creator-add-result slot injected below the submit button.
+Requests accept an @handle, channel ID, or unambiguous YouTube channel URL.
+The form posts to POST /creators/request and renders its response into a
+#creator-add-result slot below the submit button.
 """
 
 from __future__ import annotations
@@ -60,6 +61,7 @@ def AddCreatorForm(
     is_authenticated: bool,
     *,
     prefill: str = "",
+    input_value: str = "",
     return_url: str = "/creators",
     button_label: str = "",
     size: Literal["sm", "md"] = "sm",
@@ -72,6 +74,7 @@ def AddCreatorForm(
         is_authenticated: Whether the current user is logged in.
         prefill:          Pre-fill and hide the input (one-click submit).
                           When empty an open text ``<input>`` is shown instead.
+        input_value:      Initial text for the open-input variant.
         return_url:       Login redirect target for unauthenticated users.
         button_label:     Submit button text.  Defaults to ``"Add {prefill}"``
                           when *prefill* is set, otherwise ``"Submit"``.
@@ -129,8 +132,11 @@ def AddCreatorForm(
             Input(
                 type="text",
                 name="q",
-                placeholder="@handle or channel ID…",
+                value=input_value,
+                placeholder="YouTube channel link, @handle, or channel ID",
+                aria_label="YouTube channel link, @handle, or channel ID",
                 autocomplete="off",
+                required=True,
                 cls=_INPUT_CLS,
             ),
             Button(

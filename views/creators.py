@@ -912,6 +912,8 @@ def render_creators_page(
     favourite_ids: set[str] | None = None,
     handle_not_found: bool = False,
     exact_handle_not_found: bool = False,
+    identifier_not_found: bool = False,
+    exact_identifier_not_found: bool = False,
     handle_add_state: str = "",
     compare_a_id: str = "",
     degraded: bool = False,
@@ -928,6 +930,9 @@ def render_creators_page(
         grade_filter: Quality grade filter (all, A+, A, B+, B, C)
         stats: Aggregate statistics dict from backend
     """
+    handle_not_found = identifier_not_found or handle_not_found
+    exact_handle_not_found = exact_identifier_not_found or exact_handle_not_found
+
     # Grade counts for the filter modal badge ("X creators available").
     # Computed from the current page — a full-DB per-grade count would require
     # an extra query.  Acceptable approximation for the badge display.
@@ -1076,6 +1081,7 @@ def render_creators_page(
                 degraded=degraded,
                 handle_add_state=handle_add_state,
                 exact_handle_not_found=exact_handle_not_found,
+                exact_identifier_not_found=exact_identifier_not_found,
                 database_size_estimate=database_size_estimate,
             )
         ),
@@ -3162,6 +3168,45 @@ def _render_exact_handle_miss_banner(search: str) -> Div:
     )
 
 
+def _render_search_recovery(search: str, is_authenticated: bool = True) -> Div:
+    """Render a compact recovery disclosure for name searches with no exact ID."""
+    query = search.strip() or "creator"
+    youtube_search_url = "https://www.youtube.com/results?search_query=" + quote_plus(query)
+    action = AddCreatorForm(
+        is_authenticated,
+        prefill="",
+        input_value=query,
+        return_url=f"/creators?search={quote_plus(query)}",
+        button_label="Request channel",
+        size="sm",
+        align="start",
+    )
+    return Div(
+        Details(
+            Summary(
+                "Can't find the right channel? Request it",
+                cls="cursor-pointer text-sm font-medium text-foreground",
+            ),
+            P(
+                "You can paste a YouTube channel link, @handle, or channel ID.",
+                cls="text-sm text-muted-foreground mt-2",
+            ),
+            action,
+            P(
+                A(
+                    "Search YouTube directly",
+                    href=youtube_search_url,
+                    target="_blank",
+                    rel="noopener noreferrer",
+                    cls="text-sm text-primary hover:underline",
+                ),
+                cls="mt-2",
+            ),
+        ),
+        cls="mt-4",
+    )
+
+
 def _render_empty_state(
     search: str,
     grade_filter: str,
@@ -3170,6 +3215,8 @@ def _render_empty_state(
     degraded: bool = False,
     handle_add_state: str = "",
     exact_handle_not_found: bool = False,
+    exact_identifier_not_found: bool = False,
+    identifier_not_found: bool = False,
     database_size_estimate: int = 0,
 ) -> Div:
     """Empty state when no creators found.
@@ -3183,6 +3230,8 @@ def _render_empty_state(
     2. Name search / filters, no results → inline handle submit form
     3. Truly empty DB → encourage playlist analysis
     """
+
+    exact_handle_not_found = exact_identifier_not_found or exact_handle_not_found
 
     # ── shared "back to all" link ────────────────────────────────────────────
     back_link = A(
@@ -3256,6 +3305,35 @@ def _render_empty_state(
             cls="bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900 max-w-md mx-auto",
         )
 
+    channel_id_match = re.fullmatch(r"^UC[A-Za-z0-9_-]{22}$", search.strip())
+    if channel_id_match and (identifier_not_found or exact_identifier_not_found):
+        channel_id = search.strip()
+        add_form = AddCreatorForm(
+            is_authenticated,
+            prefill=channel_id,
+            return_url=f"/creators?search={quote_plus(search)}",
+            button_label=f"Add {channel_id} to ViralVibes",
+            size="md",
+            align="center",
+        )
+        return Card(
+            Div(
+                Span("👀", cls="text-5xl block text-center mb-3"),
+                H2(
+                    f"{channel_id} isn't in our database yet",
+                    cls="text-center text-xl font-bold mb-1",
+                ),
+                P(
+                    "We'll sync this channel automatically once it is added.",
+                    cls="text-center text-sm text-muted-foreground mb-5",
+                ),
+                Div(add_form, cls="flex justify-center"),
+                Div(back_link, cls="flex justify-center mt-5"),
+                cls="p-10 space-y-0",
+            ),
+            cls="bg-background border border-border max-w-sm mx-auto",
+        )
+
     # ────────────────────────────────────────────────────────────────────────
     # FLOW 1 — handle-intent search, no match in DB
     # Triggers on "@mrbeast" AND bare "mrbeast" (same user intent, different
@@ -3263,6 +3341,26 @@ def _render_empty_state(
     # ────────────────────────────────────────────────────────────────────────
     # Strip once so "  @mrbeast" and "  mrbeast" both hit the handle path.
     _s = search.strip()
+    if exact_identifier_not_found and _s and not _s.startswith("@"):
+        return Card(
+            Div(
+                Span("👀", cls="text-5xl block text-center mb-3"),
+                H2(
+                    f'No creators match "{_s}"',
+                    cls="text-center text-xl font-bold mb-1",
+                ),
+                P(
+                    "No exact creator handle matched either. If you know the channel, "
+                    "you can request it below.",
+                    cls="text-center text-sm text-muted-foreground mb-5",
+                ),
+                _render_search_recovery(search, is_authenticated),
+                Div(back_link, cls="flex justify-center mt-5"),
+                cls="p-10 space-y-0",
+            ),
+            cls="bg-background border border-border max-w-md mx-auto",
+        )
+
     if exact_handle_not_found and _s and not _s.startswith("@"):
         return Card(
             Div(
@@ -3283,7 +3381,7 @@ def _render_empty_state(
         )
     _is_handle_intent = _s and (_s.startswith("@") or bool(_HANDLE_LIKE_RE.match(_s)))
     if _is_handle_intent:
-        prefill = _s if _s.startswith("@") else f"@{_s}"
+        prefill = f"@{_s.lstrip('@').lower()}"
         add_form = AddCreatorForm(
             is_authenticated,
             prefill=prefill,
@@ -3332,11 +3430,15 @@ def _render_empty_state(
     # ────────────────────────────────────────────────────────────────────────
     if has_active_filters:
         label = f'No creators match "{search}"' if search else "No creators match these filters"
-        submit_area = AddCreatorForm(
-            is_authenticated,
-            prefill="",
-            return_url=f"/creators?search={quote_plus(search)}" if search else "/creators",
-            size="sm",
+        submit_area = (
+            _render_search_recovery(search, is_authenticated)
+            if search
+            else AddCreatorForm(
+                is_authenticated,
+                prefill="",
+                return_url="/creators",
+                size="sm",
+            )
         )
 
         return Card(
@@ -3344,7 +3446,11 @@ def _render_empty_state(
                 Span("🔍", cls="text-5xl block text-center mb-3"),
                 H2(label, cls="text-center text-xl font-bold mb-1"),
                 P(
-                    "Know their @handle? Submit it and they'll be added automatically.",
+                    (
+                        "If you know the channel, request it below."
+                        if search
+                        else "Know their @handle? Submit it and they'll be added automatically."
+                    ),
                     cls="text-center text-sm text-muted-foreground mb-5",
                 ),
                 submit_area,

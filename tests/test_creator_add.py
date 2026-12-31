@@ -17,7 +17,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from starlette.testclient import TestClient
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -272,6 +271,32 @@ class TestQueueCreatorAddRequest:
         assert creator_id is None
         rate_limit_query.eq.assert_any_call("requested_by", "user-1")
         rate_limit_query.eq.assert_any_call("job_type", "resolve_and_add")
+
+    def test_youtube_url_queues_canonical_handle(self, monkeypatch):
+        import db as db_module
+
+        insert_query = _chainable(_make_supabase_resp(data=[{"id": 42}]))
+        rate_limit_query = _chainable(_make_supabase_resp(data=[], count=0))
+        jobs_call_count = {"n": 0}
+
+        def make_table(name):
+            if name == db_module.CREATOR_TABLE:
+                return _chainable(_make_supabase_resp(data=[]))
+            jobs_call_count["n"] += 1
+            if jobs_call_count["n"] == 1:
+                return _chainable(_make_supabase_resp(data=[]))
+            if jobs_call_count["n"] == 2:
+                return rate_limit_query
+            return insert_query
+
+        monkeypatch.setattr(db_module, "supabase_client", SimpleNamespace(table=make_table))
+
+        queued, message, _ = db_module.queue_creator_add_request(
+            "https://youtube.com/@MrBeast", "user-1"
+        )
+
+        assert (queued, message) == (True, "queued")
+        assert insert_query.insert.call_args.args[0]["input_query"] == "@mrbeast"
 
     def test_public_checker_queues_without_fabricated_user(self, monkeypatch):
         import db as db_module
@@ -720,6 +745,7 @@ class TestCreatorsRequestEndpoint:
 class TestCreatorSearchPendingAdd:
     def test_pending_handle_search_renders_immediate_status_poll(self):
         from fasthtml.common import to_xml
+
         from views.creators import _render_empty_state
 
         html = to_xml(
@@ -732,11 +758,12 @@ class TestCreatorSearchPendingAdd:
             )
         )
 
-        assert "/creators/add-status?q=%40MrBeast" in html
+        assert "/creators/add-status?q=%40mrbeast" in html
         assert 'hx-trigger="load, every 15s"' in html
 
     def test_anonymous_pending_handle_search_is_static(self):
         from fasthtml.common import to_xml
+
         from views.creators import _render_empty_state
 
         html = to_xml(
@@ -754,6 +781,7 @@ class TestCreatorSearchPendingAdd:
 
     def test_failed_handle_search_shows_failure_and_retry_cta(self):
         from fasthtml.common import to_xml
+
         from views.creators import _render_empty_state
 
         html = to_xml(
@@ -767,7 +795,95 @@ class TestCreatorSearchPendingAdd:
         )
 
         assert "couldn't find that creator" in html.lower()
-        assert "Add @MrBeast to ViralVibes" in html
+        assert "Add @mrbeast to ViralVibes" in html
+
+    def test_bare_term_miss_offers_blank_request_not_handle_add(self):
+        from fasthtml.common import to_xml
+
+        from views.creators import _render_empty_state
+
+        html = to_xml(
+            _render_empty_state(
+                "MissingStudio",
+                "all",
+                True,
+                is_authenticated=True,
+                exact_identifier_not_found=True,
+            )
+        )
+
+        assert "Add @missingstudio to ViralVibes" not in html
+        assert "@missingstudio" not in html
+        assert "Request channel" in html
+        assert "https://www.youtube.com/results?search_query=MissingStudio" in html
+
+    def test_explicit_handle_miss_has_add_action(self):
+        from fasthtml.common import to_xml
+
+        from views.creators import _render_empty_state
+
+        html = to_xml(
+            _render_empty_state(
+                "@MissingStudio",
+                "all",
+                True,
+                is_authenticated=True,
+                exact_identifier_not_found=True,
+            )
+        )
+
+        assert "Add @missingstudio to ViralVibes" in html
+        assert 'name="q" value="@missingstudio"' in html
+
+    def test_channel_id_miss_keeps_id_canonical_in_add_action(self):
+        from fasthtml.common import to_xml
+
+        from views.creators import _render_empty_state
+
+        channel_id = "UCX6OQ3DkcsbYNE6H8uQQuVA"
+        html = to_xml(
+            _render_empty_state(
+                channel_id,
+                "all",
+                False,
+                is_authenticated=True,
+                exact_identifier_not_found=True,
+            )
+        )
+
+        assert f"Add {channel_id} to ViralVibes" in html
+        assert f'name="q" value="{channel_id}"' in html
+        assert f"@{channel_id}" not in html
+
+    def test_name_miss_prefills_recovery_input_and_links_to_youtube_search(self):
+        from fasthtml.common import to_xml
+
+        from views.creators import _render_empty_state
+
+        html = to_xml(
+            _render_empty_state(
+                "Missing Studio",
+                "all",
+                True,
+                is_authenticated=True,
+            )
+        )
+
+        assert 'name="q" value="Missing Studio"' in html
+        assert "YouTube channel link, @handle, or channel ID" in html
+        assert "https://www.youtube.com/results?search_query=Missing+Studio" in html
+
+    def test_related_results_offer_collapsible_channel_recovery(self):
+        from fasthtml.common import to_xml
+
+        from views.creators import _render_search_recovery
+
+        html = to_xml(_render_search_recovery("Missing Studio", is_authenticated=True))
+
+        assert "<details" in html
+        assert "Can't find the right channel? Request it" in html
+        assert "Request channel" in html
+        assert "https://www.youtube.com/results?search_query=Missing+Studio" in html
 
 
 # ===========================================================================
