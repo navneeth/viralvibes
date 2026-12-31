@@ -29,6 +29,7 @@ from db import (
     add_creator_by_handle,
     add_favourite_creator,
     calculate_creator_stats,
+    find_creator_by_channel_id,
     find_creator_by_handle,
     get_cached_category_box_stats,
     get_category_leaderboard,
@@ -56,7 +57,12 @@ from db_lists import (
 )
 
 # from services.youtube_backend_api import YouTubeBackendAPI
-from services.creator_search_intent import classify_creator_search, normalize_handle
+from services.creator_search_intent import (
+    SearchIntentKind,
+    classify_creator_search,
+    normalize_creator_identifier,
+    normalize_handle,
+)
 from utils.blueprint import score_all_actions, signals_from_row
 from utils.creator_metrics import get_country_flag, get_language_emoji, get_language_name
 from views.blueprint import render_blueprint_page
@@ -70,7 +76,6 @@ from views.creators import (
     get_topic_category_emoji,
     render_add_creator_result,
     render_add_creator_status_result,
-    render_creator_preview,
     render_creator_profile_page,
     render_creator_search_suggestions,
     render_creators_page,
@@ -142,7 +147,7 @@ def _parse_compare_id(raw: str | None) -> str:
 
 
 # Number of entries shown in the hero sidebar strips and filter dropdowns.
-# Defined once so both the handle_not_found path and the parallel fan-out
+# Defined once so both the identifier_not_found path and the parallel fan-out
 # path always request the same slice.
 _HERO_COUNTRIES_LIMIT = 8
 _HERO_LANGUAGES_LIMIT = 7
@@ -322,34 +327,41 @@ def creators_route(request, is_authenticated: bool = False, user_id: str | None 
     search = request.query_params.get("search", "").strip()
 
     # ═══════════════════════════════════════════════════════════════
-    # HANDLE SEARCH MODE (@username)
+    # Exact creator identifier mode (handle or channel ID)
     # ═══════════════════════════════════════════════════════════════
-    # Set when user searched a @handle that isn't in the DB — passed to the
-    # view so it can show the "add this creator" banner even when other
-    # creators appear in search results.
-    handle_not_found: bool = False
-    exact_handle_not_found: bool = False
+    # Identifier misses use a specific add-request recovery state; broad name
+    # searches continue through the normal result ranking path.
+    identifier_not_found: bool = False
+    exact_identifier_not_found: bool = False
     handle_add_state: str = ""
 
     raw_search = search.strip()
     search_intent = classify_creator_search(raw_search) if raw_search else None
-    if search_intent and search_intent.kind.name == "EXACT_HANDLE":
-        handle = raw_search if raw_search.startswith("@") else f"@{search_intent.normalized}"
-        logger.info(f"[HandleSearch] Detected exact handle search: {handle}")
-
-        # Check if creator already exists in DB
-        existing_creator = find_creator_by_handle(handle)
+    if search_intent and search_intent.kind in (
+        SearchIntentKind.EXACT_HANDLE,
+        SearchIntentKind.CHANNEL_ID,
+    ):
+        request_identifier = normalize_creator_identifier(raw_search)
+        if request_identifier is None:
+            raise ValueError("Classified creator identifier did not normalize")
+        if search_intent.kind is SearchIntentKind.CHANNEL_ID:
+            existing_creator = find_creator_by_channel_id(request_identifier)
+        else:
+            existing_creator = find_creator_by_handle(request_identifier)
 
         if existing_creator:
-            # Creator exists: send exact-handle intent to the canonical profile
-            # instead of paying for a broad ranked search + exact count.
+            if search_intent.kind is SearchIntentKind.CHANNEL_ID:
+                _log_search_intent_shadow(search, old_branch="redirect")
+                return RedirectResponse(
+                    f"/creator/{existing_creator['id']}",
+                    status_code=303,
+                )
+
             canonical_handle = (
-                (existing_creator.get("custom_url") or handle).strip().lstrip("@").lower()
-            )
-            logger.info(
-                "[HandleSearch] Found existing creator: %s; redirecting to /creators/@%s",
-                existing_creator.get("channel_name"),
-                canonical_handle,
+                (existing_creator.get("custom_url") or request_identifier)
+                .strip()
+                .lstrip("@")
+                .lower()
             )
             if canonical_handle:
                 _log_search_intent_shadow(search, old_branch="redirect")
@@ -358,60 +370,30 @@ def creators_route(request, is_authenticated: bool = False, user_id: str | None 
                     status_code=303,
                 )
         else:
-            # Creator not in DB — check whether an add request is already in
-            # flight so a refresh of the same search does not look like a miss.
-            job = get_creator_add_request_status(handle, if_missing="none")
+            job = get_creator_add_request_status(request_identifier, if_missing="none")
             if job and job.get("status") == "completed" and job.get("creator_id"):
-                logger.info(
-                    "[HandleSearch] Add job completed for %s; redirecting to /creator/%s",
-                    handle,
-                    job["creator_id"],
-                )
                 _log_search_intent_shadow(search, old_branch="redirect")
                 return RedirectResponse(
                     f"/creator/{job['creator_id']}",
                     status_code=303,
                 )
-            exact_handle_not_found = True
-            if raw_search.startswith("@"):
-                # Reserve handle-not-found mode for explicit @ intent only.
-                # Bare-term misses should continue to broad text search.
-                handle_not_found = True
-                if job and job.get("status") == "failed":
-                    handle_add_state = "failed"
-                elif job and job.get("status") == "processing":
-                    handle_add_state = "pending"
-                logger.info(
-                    "[HandleSearch] Creator not found in DB: %s add_state=%s",
-                    handle,
-                    handle_add_state or "none",
-                )
-            else:
-                logger.info(
-                    "[HandleSearch] Bare-term exact-handle miss for %s; continuing broad search",
-                    handle,
-                )
 
-            try:
-                youtube_api = None  # YouTubeBackendAPI()
-                channel_info = None  # youtube_api.get_channel_by_handle(handle)
-
-                if channel_info:
-                    # Show preview card with "Add to Database" option
-                    return render_creator_preview(
-                        handle=handle,
-                        channel_info=channel_info,
-                        search=search,
-                    )
-                # else: fall through to normal search with banner
-
-            except Exception as e:
-                logger.exception(f"[HandleSearch] Error fetching handle {handle}: {e}")
-                # Fall through to normal search
+            exact_identifier_not_found = True
+            explicit_identifier = (
+                search_intent.kind is SearchIntentKind.CHANNEL_ID
+                or raw_search.startswith("@")
+                or "/" in raw_search
+            )
+            if explicit_identifier:
+                identifier_not_found = True
+            if job and job.get("status") == "failed":
+                handle_add_state = "failed"
+            elif job and job.get("status") == "processing":
+                handle_add_state = "pending"
 
     if search.strip():
         _log_search_intent_shadow(
-            search, old_branch="handle_miss" if exact_handle_not_found else "text_search"
+            search, old_branch="handle_miss" if exact_identifier_not_found else "text_search"
         )
 
     # ═══════════════════════════════════════════════════════════════
@@ -423,8 +405,8 @@ def creators_route(request, is_authenticated: bool = False, user_id: str | None 
     # creators SEO-stuff @mentions of larger channels) instead of the actual
     # name/URL columns. Stripping it surfaces real matches (mrbeast2,
     # mrbeastgaming) and drops the keyword-spam noise.
-    # The original @handle is preserved in the banner via `handle_not_found`.
-    if search.startswith("@") and not handle_not_found:
+    # Keep explicit identifiers intact for the recovery state.
+    if search.startswith("@") and not identifier_not_found:
         search = search.lstrip("@").strip()
     sort = request.query_params.get("sort", "subscribers")
     grade_filter = request.query_params.get("grade", "all")
@@ -533,7 +515,7 @@ def creators_route(request, is_authenticated: bool = False, user_id: str | None 
     if _filter_params_stripped:
         _filter_gate_return_url = f"/creators?{urlencode(dict(request.query_params))}"
 
-    if handle_not_found:
+    if identifier_not_found:
         creators = []
         total_count = 0
         degraded = False
@@ -628,13 +610,18 @@ def creators_route(request, is_authenticated: bool = False, user_id: str | None 
         top_categories = _futures["categories"].result()
         favourite_ids = _futures["favs"].result() if "favs" in _futures else set()
 
-    if exact_handle_not_found and search_intent and search_intent.normalized:
-        exact_handle = search_intent.normalized
+    if (
+        exact_identifier_not_found
+        and search_intent
+        and search_intent.kind is SearchIntentKind.EXACT_HANDLE
+        and search_intent.normalized
+    ):
+        exact_identifier = search_intent.normalized
         if any(
-            normalize_handle(creator.get("custom_url") or "") == exact_handle
+            normalize_handle(creator.get("custom_url") or "") == exact_identifier
             for creator in creators
         ):
-            exact_handle_not_found = False
+            exact_identifier_not_found = False
 
     # Calculate total pages
     total_pages = (total_count + per_page - 1) // per_page if total_count > 0 else 1
@@ -714,8 +701,8 @@ def creators_route(request, is_authenticated: bool = False, user_id: str | None 
         total_pages=total_pages,
         is_authenticated=is_authenticated,
         favourite_ids=favourite_ids,
-        handle_not_found=handle_not_found,
-        exact_handle_not_found=exact_handle_not_found,
+        identifier_not_found=identifier_not_found,
+        exact_identifier_not_found=exact_identifier_not_found,
         handle_add_state=handle_add_state,
         compare_a_id=_parse_compare_id(request.query_params.get("a")),
         degraded=degraded,
@@ -1203,7 +1190,7 @@ async def creator_request_route(request, sess):
     """
     POST /creators/request
     HTMX endpoint — queues a creator add request submitted by the user.
-    Accepts form field ``q`` (@handle or UC channel ID).
+    Accepts form field ``q`` (YouTube channel URL, @handle, or UC channel ID).
     Returns an inline HTMX partial (no full page reload).
     """
     auth = sess.get("auth") if sess else None

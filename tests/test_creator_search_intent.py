@@ -73,6 +73,13 @@ def test_channel_path_does_not_treat_handle_like_value_as_handle():
     assert intent.kind is SearchIntentKind.TEXT_SEARCH
 
 
+def test_short_video_links_and_non_youtube_urls_are_not_channel_identifiers():
+    from services.creator_search_intent import normalize_creator_identifier
+
+    assert normalize_creator_identifier("https://youtu.be/SomeVideoId") is None
+    assert normalize_creator_identifier("https://example.com/youtube.com/@MrBeast") is None
+
+
 def test_legacy_custom_url_path_is_text_search_not_invalid():
     """A pasted legacy /c/ URL isn't a stable identifier — it should fall
     through to a normal text search, not be rejected as an invalid handle."""
@@ -127,3 +134,50 @@ def test_normalize_creator_identifier_rejects_handle_like_channel_path():
     from services.creator_search_intent import normalize_creator_identifier
 
     assert normalize_creator_identifier("https://youtube.com/channel/ucla") is None
+
+
+def test_channel_id_search_redirects_to_its_catalog_creator(monkeypatch):
+    from types import SimpleNamespace
+
+    import routes.creators as creator_routes
+
+    channel_id = "UCX6OQ3DkcsbYNE6H8uQQuVA"
+    monkeypatch.setattr(
+        creator_routes,
+        "find_creator_by_channel_id",
+        lambda value: {"id": "creator-123"} if value == channel_id else None,
+    )
+
+    response = creator_routes.creators_route(SimpleNamespace(query_params={"search": channel_id}))
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/creator/creator-123"
+
+
+def test_missing_channel_id_renders_identifier_recovery_without_broad_search(monkeypatch):
+    from types import SimpleNamespace
+
+    import routes.creators as creator_routes
+
+    channel_id = "UCX6OQ3DkcsbYNE6H8uQQuVA"
+    monkeypatch.setattr(creator_routes, "find_creator_by_channel_id", lambda _: None)
+    monkeypatch.setattr(
+        creator_routes, "get_creator_add_request_status", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(creator_routes, "get_creator_hero_stats", lambda: {})
+    monkeypatch.setattr(creator_routes, "get_top_countries_with_counts", lambda **kwargs: [])
+    monkeypatch.setattr(creator_routes, "get_top_languages_with_counts", lambda **kwargs: [])
+    monkeypatch.setattr(creator_routes, "get_top_categories_with_counts", lambda **kwargs: [])
+    monkeypatch.setattr(creator_routes, "calculate_creator_stats", lambda creators: {})
+
+    def fail_broad_search(**kwargs):
+        raise AssertionError("broad search should be skipped")
+
+    monkeypatch.setattr(creator_routes, "get_creators", fail_broad_search)
+    monkeypatch.setattr(creator_routes, "render_creators_page", lambda **kwargs: kwargs)
+
+    result = creator_routes.creators_route(SimpleNamespace(query_params={"search": channel_id}))
+
+    assert result["search"] == channel_id
+    assert result["identifier_not_found"] is True
+    assert result["exact_identifier_not_found"] is True
