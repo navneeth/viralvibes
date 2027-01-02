@@ -72,6 +72,10 @@ from services.channel_utils import (
     is_valid_https_url,
 )
 from services.contact_extractor import ContactExtractorService
+from services.creator_metric_history import (
+    creator_metric_history_in_rollout,
+    persist_creator_metric_snapshot,
+)
 from services.monetization_checker import build_monetization_checker_cache
 from services.schema_detector import schema_detector
 from services.youtube_config import get_creator_worker_api_key
@@ -2619,6 +2623,21 @@ async def handle_sync_job(
                 logger.error(f"   Full error:     {update_error}")
                 logger.error(f"   Fallback error: {fallback_error}")
                 raise Exception("DB update completely failed after fallback")
+
+        history_rollout_percent = os.getenv("CREATOR_GROWTH_HISTORY_ROLLOUT_PERCENT", "0")
+        if (
+            core_written
+            and not is_invalid
+            and creator_metric_history_in_rollout(creator_id, history_rollout_percent)
+        ):
+            persist_creator_metric_snapshot(
+                supabase_client,
+                creator_id=creator_id,
+                sampled_at=snapshot_started_at,
+                subscriber_count=None if hidden_subscriber_count else subs,
+                view_count=views,
+                video_count=videos,
+            )
 
         if snapshot_enabled:
             _persist_recent_video_snapshot(
