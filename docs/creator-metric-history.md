@@ -2,7 +2,7 @@
 
 ## Rollout
 
-1. Apply `db/migrations/122_creator_metric_history.sql` before deploying the worker code.
+1. Apply `db/migrations/122_creator_metric_history.sql` before deploying the worker code. Apply `db/migrations/123_creator_history_import_atomic.sql` before enabling the historical import API.
 2. Confirm creator workers use the Supabase service-role key. Direct snapshot-table access and the history RPC are restricted to `service_role`; any later profile read must remain server-side.
 3. Set `CREATOR_GROWTH_HISTORY_ROLLOUT_PERCENT` to `1` for the pilot cohort. The same stable hash bucket gates both worker collection and profile exposure. Ramp gradually, for example 1, 5, 10, 25, then 100, while watching insert volume, table size, and purge results. Set it to `0` to stop collection and hide the profile feature.
 4. Collection uses metrics already fetched during a successful creator sync; it makes no additional YouTube API call. A writer failure does not fail the creator sync. History writes are best-effort: if the worker terminates after the creator update commits but before the separate history insert, that sync may have no history point. Durable outbox or transactional persistence is deferred.
@@ -13,6 +13,8 @@ The profile hides the chart until it has enough real observations. Its range thr
 ## Historical Import API
 
 `POST /api/admin/creator-history/import` accepts one active channel and up to 500 observations per request. It requires `Authorization: Bearer $CREATOR_HISTORY_IMPORT_TOKEN`; configure the token in the deployment secret store and never put it in a query string, source control, or logs. The route is excluded from OAuth-beforeware session redirects, but remains independently bearer-token protected.
+
+The endpoint additionally requires a synced or partially synced creator with a channel name that is not archived or unavailable, matching the history RPC's visibility rules. Duplicate eligible creator rows for a channel ID are rejected as ambiguous. The database function locks the eligible creator row and inserts the observations in the same transaction so an archival or eligibility change cannot race the import.
 
 The endpoint does not fetch or scrape competitor pages. Submit data only from an export or source that ViralVibes is authorized to use and display. Each payload must include `rights_attested: true` and a concise `rights_basis`. Imported values are tagged with their source, precision, and source URL; URL query strings and fragments are stripped. The generated source key includes a hash of the normalized label and URL so distinct sources with similar labels remain distinct. Duplicate channel/source/timestamp observations are idempotent.
 

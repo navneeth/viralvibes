@@ -31,7 +31,7 @@ async def import_creator_metric_history_route(req) -> JSONResponse:
     if (
         not separator
         or scheme.lower() != "bearer"
-        or not hmac.compare_digest(supplied_token, expected_token)
+        or not hmac.compare_digest(supplied_token.encode("utf-8"), expected_token.encode("utf-8"))
     ):
         return JSONResponse(
             {"error": "unauthorized"},
@@ -66,13 +66,20 @@ async def import_creator_metric_history_route(req) -> JSONResponse:
             headers={"Cache-Control": "no-store"},
         )
 
+    if not isinstance(payload, dict):
+        return JSONResponse(
+            {"error": "JSON body must be an object"},
+            status_code=400,
+            headers={"Cache-Control": "no-store"},
+        )
+
     try:
         channel_id, points = prepare_historical_metric_import(
             payload,
             imported_at=datetime.now(timezone.utc),
             retention_approval_reference=payload.get("retention_approval_reference"),
         )
-    except ValueError as error:
+    except (ValueError, OverflowError) as error:
         return JSONResponse(
             {"error": str(error)},
             status_code=400,
@@ -88,42 +95,42 @@ async def import_creator_metric_history_route(req) -> JSONResponse:
         )
 
     try:
-        creator_response = _db._db_execute_readonly(
-            lambda: client.table("creators")
-            .select("id,archived_at")
-            .eq("channel_id", channel_id)
-            .limit(1)
-            .execute()
+        import_response = _db._db_execute(
+            lambda: client.rpc(
+                "import_creator_metric_snapshots",
+                {"p_channel_id": channel_id, "p_rows": points},
+            ).execute()
         )
     except Exception:
-        logger.exception("Creator history import channel lookup failed")
+        logger.exception("Creator history import write failed for %s", channel_id)
         return JSONResponse(
-            {"error": "database unavailable"},
+            {"error": "history import could not be stored"},
             status_code=503,
             headers={"Cache-Control": "no-store"},
         )
 
-    creator = (creator_response.data or [None])[0]
-    if not creator or creator.get("archived_at") is not None:
+    import_result = import_response.data
+    if not isinstance(import_result, dict):
+        logger.error("Creator history import returned an invalid result for %s", channel_id)
         return JSONResponse(
-            {"error": "active creator channel not found"},
+            {"error": "history import could not be stored"},
+            status_code=503,
+            headers={"Cache-Control": "no-store"},
+        )
+    if import_result.get("status") == "not_found":
+        return JSONResponse(
+            {"error": "eligible creator channel not found"},
             status_code=404,
             headers={"Cache-Control": "no-store"},
         )
-
-    rows = [{"creator_id": creator["id"], **point} for point in points]
-    try:
-        _db._db_execute(
-            lambda: client.table("creator_metric_snapshots")
-            .upsert(
-                rows,
-                on_conflict="creator_id,sampled_at,source_key",
-                ignore_duplicates=True,
-            )
-            .execute()
+    if import_result.get("status") == "ambiguous":
+        return JSONResponse(
+            {"error": "multiple eligible creators share this channel ID"},
+            status_code=409,
+            headers={"Cache-Control": "no-store"},
         )
-    except Exception:
-        logger.exception("Creator history import write failed for %s", channel_id)
+    if import_result.get("status") != "imported":
+        logger.error("Creator history import returned an unknown status for %s", channel_id)
         return JSONResponse(
             {"error": "history import could not be stored"},
             status_code=503,
@@ -134,7 +141,8 @@ async def import_creator_metric_history_route(req) -> JSONResponse:
         {
             "status": "imported",
             "channel_id": channel_id,
-            "points_submitted": len(rows),
+            "points_submitted": len(points),
+            "points_inserted": import_result.get("points_inserted", 0),
             "source_key": points[0]["source_key"],
             "retention_basis": points[0]["retention_basis"],
             "retention_expires_at": points[0]["retention_expires_at"],

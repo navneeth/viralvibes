@@ -59,13 +59,18 @@ def prepare_historical_metric_import(
         raise ValueError("source_url must be an HTTPS URL no longer than 500 characters")
     try:
         parsed_url = urlsplit(source_url.strip())
+        port = parsed_url.port
+        hostname = parsed_url.hostname
+        username = parsed_url.username
+        password = parsed_url.password
     except ValueError as error:
         raise ValueError("source_url must be a valid HTTPS URL") from error
     if (
         parsed_url.scheme != "https"
-        or not parsed_url.hostname
-        or parsed_url.username is not None
-        or parsed_url.password is not None
+        or not hostname
+        or (port is not None and not 1 <= port <= 65535)
+        or username is not None
+        or password is not None
     ):
         raise ValueError("source_url must use HTTPS and must not contain credentials")
     source_url = urlunsplit(("https", parsed_url.netloc, parsed_url.path, "", ""))
@@ -117,11 +122,11 @@ def prepare_historical_metric_import(
             raise ValueError("each point requires an ISO-8601 sampled_at")
         try:
             sampled_at = datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
-        except ValueError as error:
+            if sampled_at.tzinfo is None:
+                sampled_at = sampled_at.replace(tzinfo=timezone.utc)
+            sampled_at = sampled_at.astimezone(timezone.utc)
+        except (ValueError, OverflowError) as error:
             raise ValueError("sampled_at must be valid ISO-8601") from error
-        if sampled_at.tzinfo is None:
-            sampled_at = sampled_at.replace(tzinfo=timezone.utc)
-        sampled_at = sampled_at.astimezone(timezone.utc)
         if sampled_at > now + timedelta(minutes=5):
             raise ValueError("sampled_at cannot be in the future")
         sampled_at_iso = sampled_at.isoformat()
