@@ -10,6 +10,9 @@ Create a UTF-8 Markdown file in `posts/`. The filename becomes the URL slug:
 title: "A descriptive title"
 date: 2026-12-03
 excerpt: "A short summary for the blog index and search results."
+slug: /blog/example-topic
+meta_title: "A descriptive SEO title"
+meta_description: "A concise description for search and social previews."
 tags: ["research", "strategy"]
 placeholder: false
 ---
@@ -25,6 +28,10 @@ Use Markdown for paragraphs, lists, links, tables, and images.
   from the blog index, RSS feed, and sitemap. `placeholder: true` shows the
   existing coming-soon page instead of the article and is excluded from those
   published surfaces.
+- The Markdown filename determines the route (`posts/example-topic.md` becomes
+  `/blog/example-topic`). Keep a frontmatter `slug`, when supplied, aligned with
+  that route. `meta_title` and `meta_description` override the page's SEO and
+  social-preview text; they default to `title` and `excerpt`.
 - Use descriptive headings starting with `##`, and relative links for local
   pages. Check claims and pricing against the current site before publishing.
 - Place approved, optimized images under `static/` and reference them with

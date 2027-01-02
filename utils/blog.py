@@ -33,6 +33,8 @@ class Post:
         title       (str)  — display title
         date        (date) — publication date used for sort order
         excerpt     (str)  — one-paragraph teaser shown on the index
+        meta_title  (str)  — optional SEO title
+        meta_description (str) — optional SEO description; defaults to excerpt
         tags        (list) — optional tag list e.g. ["strategy", "data"]
         placeholder (bool) — when true the post renders the coming-soon SVG
                              instead of the markdown body
@@ -49,12 +51,14 @@ class Post:
         self.meta: dict = post.metadata
 
         self.title: str = self.meta.get("title", self.slug.replace("-", " ").title())
+        self.meta_title: Optional[str] = self.meta.get("meta_title") or None
 
         raw_date = self.meta.get("date")
         self.date: Optional[date] = raw_date if isinstance(raw_date, date) else None
         self.datestr: str = self.date.strftime("%d %b %Y") if self.date else ""
 
         self.excerpt: str = self.meta.get("excerpt", "")
+        self.meta_description: str = self.meta.get("meta_description") or self.excerpt
         raw_tags = self.meta.get("tags", [])
         if isinstance(raw_tags, list):
             self.tags: list[str] = [str(t) for t in raw_tags]

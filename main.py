@@ -3340,9 +3340,15 @@ def blog_post_route(req, sess, slug: str):
             ),
             footer(),
         )
+    seo_title = post.meta_title or post.title
+    page_title = post.meta_title or f"{post.title} — ViralVibes Blog"
     page = Titled(
-        f"{post.title} — ViralVibes Blog",
-        *page_seo_tags(post.title, post.excerpt, f"/blog/{post.slug}"),
+        page_title,
+        *page_seo_tags(
+            seo_title,
+            post.meta_description,
+            f"/blog/{post.slug}",
+        ),
         Container(
             NavComponent(oauth, req, sess),
             blog_post_content(post),
