@@ -48,6 +48,7 @@ AUTH_SKIP_ROUTE_PATTERNS: list[str] = [
     "/newsletter",
     "/debug/supabase",
     "/avatar",
+    "/api/admin/creator-history/import",
     # Browse routes — guests can explore without signing in.
     # Persistence (save/export) is soft-gated per-action, not at route level.
     "/creators",

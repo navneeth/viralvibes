@@ -10,13 +10,13 @@
 
 The profile hides the chart until it has enough real observations. Its range thresholds are intentionally conservative: 7D requires 3 points spanning 6 days; 28D requires 4 points spanning 21 days; 3M requires 4 points spanning 75 days; 1Y requires 12 points spanning 300 days; Max requires 2 points spanning 7 days. Unsupported ranges remain disabled. Max means all history still available to ViralVibes, not the channel's lifetime. Under default public-data retention, only the shorter windows can normally become available.
 
-## Historical Import Preparation (No HTTP Endpoint Yet)
+## Historical Import API
 
-The history-import HTTP endpoint is not implemented in this tranche. `prepare_historical_metric_import()` only validates and normalizes a payload into rows; it does not persist them or register `POST /api/admin/creator-history/import`. Do not send requests to that URL. A later tranche must implement authenticated route handling, resolve the channel ID to the creator row, and persist the prepared rows.
+`POST /api/admin/creator-history/import` accepts one active channel and up to 500 observations per request. It requires `Authorization: Bearer $CREATOR_HISTORY_IMPORT_TOKEN`; configure the token in the deployment secret store and never put it in a query string, source control, or logs. The route is excluded from OAuth-beforeware session redirects, but remains independently bearer-token protected.
 
-The preparation helper accepts one channel and up to 500 observations. It does not fetch or scrape competitor pages. Submit data only from an export or source that ViralVibes is authorized to use and display. Each payload must include `rights_attested: true` and a concise `rights_basis`. Prepared values are tagged with their source, precision, and source URL; URL query strings and fragments are stripped. The generated source key includes a hash of the normalized label and URL so distinct sources with similar labels remain distinct. Duplicate channel/source/timestamp observations are intended to be idempotent when persisted.
+The endpoint does not fetch or scrape competitor pages. Submit data only from an export or source that ViralVibes is authorized to use and display. Each payload must include `rights_attested: true` and a concise `rights_basis`. Imported values are tagged with their source, precision, and source URL; URL query strings and fragments are stripped. The generated source key includes a hash of the normalized label and URL so distinct sources with similar labels remain distinct. Duplicate channel/source/timestamp observations are idempotent.
 
-Example payload for a future authorized import integration:
+Example payload:
 
 ```json
 {
@@ -37,8 +37,16 @@ Example payload for a future authorized import integration:
 }
 ```
 
+Send it from a trusted integration using an authorization header:
 
-Imported observations are marked for expiry after 29 days by default. Worker collection cannot opt into longer retention. A later import API must require a specific `retention_approval_reference` on any row marked `youtube_approved`; a global environment flag is not sufficient. Keep the written approval reference in both the row and deployment records.
+```sh
+curl -X POST "$VIRALVIBES_BASE_URL/api/admin/creator-history/import" \
+  -H "Authorization: Bearer $CREATOR_HISTORY_IMPORT_TOKEN" \
+  -H "Content-Type: application/json" \
+  --data-binary @history.json
+```
+
+Imported observations are marked for expiry after 29 days by default. Worker collection cannot opt into longer retention. An imported row marked `youtube_approved` requires a specific `retention_approval_reference` and must not use a global environment flag. Keep the written approval reference in both the row and deployment records.
 
 The history RPC only returns unexpired rows whose source has `redistribution_allowed=true`; it also hides subscriber values for channels that hide subscriber counts. Metric values are displayed as observations, not converted into derived growth-rate claims. Upload markers use the existing bounded recent-video snapshot. No news-event source or causal attribution is implemented.
 

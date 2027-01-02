@@ -137,6 +137,7 @@ from routes.blog import (
     build_rss_feed,
 )
 from routes.contact import contact_page_content, post_contact
+from routes.creator_history import import_creator_metric_history_route
 from routes.creators import (
     creators_search_suggest_route,
     CreatorProfileResult,
@@ -3438,6 +3439,12 @@ def admin_jobs(req, sess):
 def admin_rescue_quota(req, sess):
     """Reset all quota-failed jobs back to pending."""
     return admin_rescue_quota_jobs(req, sess)
+
+
+@rt("/api/admin/creator-history/import", methods=["POST"])
+async def admin_import_creator_history(req, sess):
+    """Import licensed historical channel metrics using a dedicated bearer token."""
+    return await import_creator_metric_history_route(req)
 
 
 @rt("/admin/outreach/export")
