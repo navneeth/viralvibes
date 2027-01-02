@@ -38,9 +38,12 @@ if project_root not in sys.path:
 load_dotenv()
 
 # ✅ ONE DEFAULT SYSTEM - NO CONFLICTS
-os.environ.setdefault("YOUTUBE_API_KEY", "mock-api-key-for-testing")
-os.environ.setdefault("NEXT_PUBLIC_SUPABASE_URL", "http://localhost:54321")
-os.environ.setdefault("NEXT_PUBLIC_SUPABASE_ANON_KEY", "anon-key-for-tests")
+if not os.environ.get("YOUTUBE_API_KEY"):
+    os.environ["YOUTUBE_API_KEY"] = "mock-api-key-for-testing"
+if not os.environ.get("NEXT_PUBLIC_SUPABASE_URL"):
+    os.environ["NEXT_PUBLIC_SUPABASE_URL"] = "http://localhost:54321"
+if not os.environ.get("NEXT_PUBLIC_SUPABASE_ANON_KEY"):
+    os.environ["NEXT_PUBLIC_SUPABASE_ANON_KEY"] = "anon-key-for-tests"
 
 # ============================================================================
 # ✅ CONSTANTS (Add before fixtures that use them)

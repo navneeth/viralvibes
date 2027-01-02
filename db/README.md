@@ -2,6 +2,15 @@
 
 Sequential SQL migrations for the ViralVibes database schema.
 
+## Creator Metric History (122)
+
+Migration 122 creates a service-role-only append table, bounded service-role read
+RPC, and purge function for creator metric history. Public API observations
+expire after 29 days and are purged hourly when `pg_cron` is available. Apply
+it before deploying the worker code. See
+[Creator Metric History rollout and import preparation](../docs/creator-metric-history.md)
+for the staged cohort, retention requirements, and later import/profile tranches.
+
 ## Category statistics canary
 
 The manually dispatched **Category Stats Canary** workflow measures one approved
