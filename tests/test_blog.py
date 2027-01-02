@@ -42,6 +42,40 @@ def test_empty_article_is_not_published():
     assert "/blog/engagement-rate-vs-subscribers" not in client.get("/rss.xml").text
 
 
+def test_article_frontmatter_sets_seo_title_and_description():
+    client = TestClient(main.app)
+    slug = "youtube-partner-program-requirements-2027"
+    response = client.get(f"/blog/{slug}")
+
+    assert response.status_code == 200
+    assert (
+        "<title>YouTube Partner Program Requirements 2027: Official Thresholds</title>"
+        in response.text
+    )
+    assert (
+        'name="description" content="YouTube\'s official pages list 1,000 subscribers '
+        "plus 4,000 watch hours or 10 million Shorts views. See the expanded YPP tier "
+        'and what is—and is not—confirmed for 2027."'
+    ) in response.text
+    assert (
+        'rel="canonical" href="https://www.viralvibes.fyi/blog/'
+        'youtube-partner-program-requirements-2027"'
+    ) in response.text
+    assert 'src="/static/youtube-creator-filming.webp"' in response.text
+    image = client.get("/static/youtube-creator-filming.webp")
+    assert image.status_code == 200
+    assert image.headers["content-type"] == "image/webp"
+    assert (
+        "https://www.viralvibes.fyi/sponsor-rates?utm_source=blog&amp;utm_medium=seo&amp;"
+        "utm_campaign=youtube-partner-program-requirements-2027"
+    ) in response.text
+    assert (
+        "https://www.viralvibes.fyi/tools/youtube-monetization-checker?utm_source=blog&amp;"
+        "utm_medium=seo&amp;utm_campaign=youtube-partner-program-requirements-2027"
+    ) in response.text
+    assert f'href="/blog/{slug}"' in client.get("/blog").text
+
+
 def test_comparison_drafts_are_separate_from_blog_and_rss():
     client = TestClient(main.app)
     assert blog.get_comparison_page("social-blade").placeholder is True
