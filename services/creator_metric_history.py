@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import logging
 import hashlib
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit, urlunsplit
@@ -15,6 +15,7 @@ _PRECISIONS = {"exact", "rounded", "estimated"}
 _MAX_IMPORT_POINTS = 500
 _MAX_BIGINT = 9_223_372_036_854_775_807
 _MAX_INTEGER = 2_147_483_647
+_PUBLIC_DATA_RETENTION_DAYS = 29
 
 
 def creator_metric_history_in_rollout(creator_id: str, rollout_percent: int | str = 1) -> bool:
@@ -68,6 +69,8 @@ def prepare_historical_metric_import(
     ):
         raise ValueError("source_url must use HTTPS and must not contain credentials")
     source_url = urlunsplit(("https", parsed_url.netloc, parsed_url.path, "", ""))
+    source_identity = f"{source_label.casefold()}|{source_url}"
+    source_identity_hash = hashlib.sha256(source_identity.encode("utf-8")).hexdigest()[:16]
 
     if payload.get("rights_attested") is not True:
         raise ValueError("rights_attested must be true before importing or displaying history")
@@ -97,8 +100,12 @@ def prepare_historical_metric_import(
         now = now.replace(tzinfo=timezone.utc)
     retention_approved = retention_approval_reference is not None
     retention_basis = "youtube_approved" if retention_approved else "public_api_30d"
-    expires_at = None if retention_approved else (now + timedelta(days=30)).isoformat()
-    source_key = f"import:{source_key_slug}"
+    expires_at = (
+        None
+        if retention_approved
+        else (now + timedelta(days=_PUBLIC_DATA_RETENTION_DAYS)).isoformat()
+    )
+    source_key = f"import:{source_key_slug[:90]}:{source_identity_hash}"
     seen_timestamps: set[str] = set()
     rows = []
 
@@ -169,9 +176,7 @@ def persist_creator_metric_snapshot(
     video_count: int | None,
 ) -> bool:
     """Idempotently append a successful observation; never fail the parent sync."""
-    if not client or all(
-        value is None for value in (subscriber_count, view_count, video_count)
-    ):
+    if not client or all(value is None for value in (subscriber_count, view_count, video_count)):
         return False
 
     if sampled_at.tzinfo is None:
@@ -187,7 +192,9 @@ def persist_creator_metric_snapshot(
         "source_label": "YouTube Data API",
         "metric_precision": "reported",
         "retention_basis": "public_api_30d",
-        "retention_expires_at": (sampled_at + timedelta(days=30)).isoformat(),
+        "retention_expires_at": (
+            sampled_at + timedelta(days=_PUBLIC_DATA_RETENTION_DAYS)
+        ).isoformat(),
         "retention_approval_reference": None,
         "redistribution_allowed": True,
     }

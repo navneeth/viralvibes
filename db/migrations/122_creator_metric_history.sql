@@ -56,9 +56,25 @@ CREATE INDEX IF NOT EXISTS idx_creator_metric_snapshots_expiry
     ON public.creator_metric_snapshots (retention_expires_at)
     WHERE retention_expires_at IS NOT NULL;
 
+CREATE OR REPLACE FUNCTION public.reject_creator_metric_snapshot_update()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+    RAISE EXCEPTION 'creator metric snapshots are append-only';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS creator_metric_snapshots_append_only
+    ON public.creator_metric_snapshots;
+CREATE TRIGGER creator_metric_snapshots_append_only
+    BEFORE UPDATE ON public.creator_metric_snapshots
+    FOR EACH ROW EXECUTE FUNCTION public.reject_creator_metric_snapshot_update();
+
 ALTER TABLE public.creator_metric_snapshots ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.creator_metric_snapshots FROM PUBLIC, anon, authenticated;
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.creator_metric_snapshots TO service_role;
+GRANT SELECT, INSERT ON public.creator_metric_snapshots TO service_role;
 GRANT USAGE, SELECT ON SEQUENCE public.creator_metric_snapshots_id_seq TO service_role;
 
 COMMENT ON TABLE public.creator_metric_snapshots IS
@@ -151,24 +167,25 @@ GRANT EXECUTE ON FUNCTION public.purge_expired_creator_metric_snapshots(integer)
 COMMIT;
 
 -- If pg_cron is enabled and the migration role can schedule jobs, purge expired
--- public observations daily. Otherwise schedule this RPC through the deployment's
+-- public observations hourly. Otherwise schedule this RPC through the deployment's
 -- existing maintenance runner: SELECT public.purge_expired_creator_metric_snapshots();
 DO $$
 DECLARE
     purge_command text := 'SELECT public.purge_expired_creator_metric_snapshots()';
-    already_scheduled boolean := false;
+    existing_job_id bigint;
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'pg_cron') THEN
         BEGIN
-            EXECUTE 'SELECT EXISTS (SELECT 1 FROM cron.job WHERE command = $1)'
-                INTO already_scheduled USING purge_command;
-            IF NOT already_scheduled THEN
-                PERFORM cron.schedule(
-                    'creator-metric-history-retention',
-                    '17 3 * * *',
-                    purge_command
-                );
+            EXECUTE 'SELECT jobid FROM cron.job WHERE jobname = $1'
+                INTO existing_job_id USING 'creator-metric-history-retention';
+            IF existing_job_id IS NOT NULL THEN
+                PERFORM cron.unschedule(existing_job_id);
             END IF;
+            PERFORM cron.schedule(
+                'creator-metric-history-retention',
+                '17 * * * *',
+                purge_command
+            );
         EXCEPTION WHEN OTHERS THEN
             RAISE WARNING 'Could not schedule creator metric history retention; schedule the purge RPC manually: %', SQLERRM;
         END;
